@@ -75,8 +75,19 @@ async function prepareAssets() {
 
   const serverBundle = path.join(ROOT, 'packages', 'server', 'main.mjs');
   const webDist = path.join(ROOT, 'packages', 'web', 'dist');
-  if (!fs.existsSync(serverBundle)) fail('缺少 packages/server/main.mjs，请先执行 npm run build:server');
-  if (!fs.existsSync(webDist)) fail('缺少 packages/web/dist，请先执行 npm run build:web:npm');
+
+  // packages/ 整个目录被 .gitignore 排除，新克隆 / 清理后产物必然不存在。
+  // 这里自动补跑对应构建脚本，避免 Android 打包因为「忘了先构建」直接失败。
+  const ensureBuild = (script, args, label) => {
+    log(`缺少构建产物，自动执行 ${label} …`);
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', script), ...args], {
+      cwd: ROOT, stdio: 'inherit',
+    });
+    if (r.error) throw r.error;
+    if (r.status !== 0) fail(`${label} 失败，已中止 Android 打包`);
+  };
+  if (!fs.existsSync(serverBundle)) ensureBuild('build-server.mjs', [], 'npm run build:server');
+  if (!fs.existsSync(webDist)) ensureBuild('ensure-web.mjs', ['build', '--force'], 'npm run build:web:npm');
 
   // server bundle
   mkdirp(path.join(ASSETS_DIR, 'packages/server'));
