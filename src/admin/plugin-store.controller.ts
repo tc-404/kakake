@@ -14,7 +14,11 @@ import {
   withInstallSlot,
   type StoreOrigin,
 } from '../plugin/plugin-store.service.js';
-import { mirrorPrefixFor, getActiveMirrorId } from './update-check.service.js';
+import { mirrorPrefixFor, getActiveMirrorId, MIRRORS } from './update-check.service.js';
+
+/** 「我要上传」教程视频，与前端 plugin-store-origin.ts 保持一致 */
+const UPLOAD_GUIDE_VIDEO_URL =
+  'https://github.com/tc-404/kakake-plugin-main/releases/download/444/kakake-PR.720p.60hz.mp4';
 import { readSessionId } from './auth.middleware.js';
 import { registerImportedPluginByKind } from './admin-api.shared.js';
 
@@ -59,6 +63,29 @@ export class PluginStoreController {
       origin: pluginStoreService.getOrigin(),
       customIndexUrl: pluginStoreService.getCustomIndexUrl(),
     };
+  }
+
+  /**
+   * 「我要上传」教程视频的候选下载地址。
+   * 当前选中的镜像排第一，其余镜像依次兜底，最后才直连 GitHub。
+   * Android 端按这个顺序逐个尝试，避免直连抖动导致整个下载失败。
+   */
+  @Get('upload-guide-urls')
+  uploadGuideUrls(@Req() req: Request, @Query('mirror') mirror?: string) {
+    const selected = (mirror || '').trim() || getActiveMirrorId(updateSessionKey(req));
+    const prefixes = [
+      mirrorPrefixFor(selected),
+      ...MIRRORS.map((m) => mirrorPrefixFor(m.id)),
+      '',
+    ];
+    const urls: string[] = [];
+    for (const p of prefixes) {
+      if (!p) continue;
+      const url = `${p}${UPLOAD_GUIDE_VIDEO_URL}`;
+      if (!urls.includes(url)) urls.push(url);
+    }
+    if (!urls.includes(UPLOAD_GUIDE_VIDEO_URL)) urls.push(UPLOAD_GUIDE_VIDEO_URL);
+    return { ok: true, urls };
   }
 
   @Post('origin')

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
+import { useBrandTitle } from '@/hooks/use-brand-title';
 import type {
   OpenPlatformAccount, OpenPlatformState, OpenPlatformInsight, OpenPlatformChannel,
 } from '@/lib/types';
@@ -81,8 +82,31 @@ function AccountCard({
       type="button"
       data-tour="op-card"
       onClick={onClick}
-      className="kk-glass group flex w-full flex-col gap-3 rounded-2xl border border-white/40 p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400/50 hover:bg-white/25"
+      className="kk-glass group relative flex w-full flex-col gap-3 rounded-2xl border border-white/40 p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400/50 hover:bg-white/25"
     >
+      {/* 环境标签 + 启动状态点：覆盖层钉死在卡片右上角，不参与内容行排版 */}
+      <div className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1.5">
+        {!account.pending && (
+          <span
+            className={cn(
+              'inline-flex h-1.5 w-1.5 shrink-0 rounded-full ring-1 ring-white/60',
+              account.connected ? 'bg-emerald-500' : 'bg-slate-300',
+            )}
+            title={account.connected ? t('open-platform.tipConnected') : t('open-platform.tipNotConnected')}
+          />
+        )}
+        <span
+          className={cn(
+            'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium shadow-sm',
+            account.pending
+              ? 'bg-slate-500/15 text-slate-600'
+              : account.sandbox ? 'bg-amber-500/15 text-amber-700' : 'bg-teal-500/15 text-teal-700',
+          )}
+        >
+          {account.pending ? t('open-platform.badgeNotConnected') : account.sandbox ? t('open-platform.badgeSandbox') : t('open-platform.badgeOfficial')}
+        </span>
+      </div>
+
       <div className="flex items-center gap-4">
         {account.avatar ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -95,23 +119,17 @@ function AccountCard({
             {account.pending ? <KeyRound className="h-8 w-8" /> : <Bot className="h-8 w-8" />}
           </div>
         )}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="flex min-w-0 items-baseline gap-1 text-base font-semibold leading-tight text-slate-800">
-              <span className="truncate">{title}</span>
-              {account.appId ? (
-                <span className="shrink-0 font-normal text-slate-400">（{account.appId}）</span>
-              ) : null}
+        <div className="min-w-0 flex-1 pr-16 sm:pr-20">
+          {/* 名字不再 truncate：完整显示；AppID 同行但固定不压缩，放不下时名字自动换行 */}
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="min-w-0 break-all text-base font-semibold leading-tight text-slate-800">
+              {title}
             </span>
-            {!account.pending && (
-              <span
-                className={cn(
-                  'inline-flex h-1.5 w-1.5 shrink-0 rounded-full',
-                  account.connected ? 'bg-emerald-500' : 'bg-slate-300',
-                )}
-                title={account.connected ? t('open-platform.tipConnected') : t('open-platform.tipNotConnected')}
-              />
-            )}
+            {account.appId ? (
+              <span className="shrink-0 font-mono text-[11px] font-normal text-slate-400">
+                （{account.appId}）
+              </span>
+            ) : null}
           </div>
           <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
             <span>
@@ -120,21 +138,11 @@ function AccountCard({
             <span className="opacity-0 transition-opacity group-hover:opacity-100">· {t('open-platform.details')}</span>
           </div>
         </div>
-        <span
-          className={cn(
-            'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium',
-            account.pending
-              ? 'bg-slate-500/15 text-slate-600'
-              : account.sandbox ? 'bg-amber-500/15 text-amber-700' : 'bg-teal-500/15 text-teal-700',
-          )}
-        >
-          {account.pending ? t('open-platform.badgeNotConnected') : account.sandbox ? t('open-platform.badgeSandbox') : t('open-platform.badgeOfficial')}
-        </span>
       </div>
 
       {account.pending ? (
         <p className="rounded-xl bg-white/10 px-3 py-2 text-[11px] text-slate-500">
-          {t('open-platform.pendingNote')}
+          {t('open-platform.pendingNote', { brand: brandTitle })}
         </p>
       ) : (
         <div className="grid grid-cols-4 gap-1.5">
@@ -150,6 +158,7 @@ function AccountCard({
 
 export default function OpenPlatformPage() {
   const t = useT();
+  const brandTitle = useBrandTitle();
   const [state, setState] = useState<OpenPlatformState | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -593,7 +602,7 @@ export default function OpenPlatformPage() {
 
                 {selected.pending ? (
                   <div className="rounded-xl border border-white/30 bg-white/15 p-3 text-xs leading-relaxed text-slate-600">
-                    {t('open-platform.pendingDetailNote')}
+                    {t('open-platform.pendingDetailNote', { brand: brandTitle })}
                   </div>
                 ) : (
                   <>
@@ -768,7 +777,7 @@ export default function OpenPlatformPage() {
           <DialogHeader>
             <DialogTitle>{addAppId ? t('open-platform.addTitleConnected') : t('open-platform.addTitle')}</DialogTitle>
             <DialogDescription>
-              {t('open-platform.addDesc')}
+              {t('open-platform.addDesc', { brand: brandTitle })}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3">

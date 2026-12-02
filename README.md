@@ -2,17 +2,19 @@
 
 简体中文 | [English](./README.en-US.md)
 
-[![version](https://img.shields.io/badge/version-0.6.11-2dd4bf?style=flat-square)](../../releases)
-[![download](https://img.shields.io/badge/下载-Releases-0ea5e9?style=flat-square&logo=github&logoColor=white)](../../releases/latest)
+[![version](https://img.shields.io/badge/version-0.7.0--rc.1-2dd4bf?style=flat-square)](https://github.com/tc-404/kakake/releases)
+[![license](https://img.shields.io/badge/license-MIT-2dd4bf?style=flat-square)](./README.md#开源许可与授权)
+[![download](https://img.shields.io/badge/下载-Releases-0ea5e9?style=flat-square&logo=github&logoColor=white)](https://github.com/tc-404/kakake/releases/latest)
 [![Node](https://img.shields.io/badge/Node-%E2%89%A5%2020%20%C2%B7%20%E6%8E%A8%E8%8D%90%2022%20LTS-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux%20x64%20%E4%BE%BF%E6%90%BA%20%7C%20macOS%20%E6%BA%90%E7%A0%81-64748b?style=flat-square)](#环境要求)
+[![platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux%20x64%20%7C%20Android%20arm64-64748b?style=flat-square)](#环境要求)
 [![QQ group](https://img.shields.io/badge/QQ群-955682835-1e90ff?style=flat-square&logo=tencentqq&logoColor=white)](https://qm.qq.com/q/ja7l7wLSjC)
 
-TypeScript **插件平台框架**：本地部署、Web 控制台运维，通过 OneBot（如 NapCat）、QQ 开放平台、KOOK、微信 AI×BOT、Telegram Bot 等多种载体接入机器人能力，并兼容 NapCat 插件规范。
+TypeScript **多平台机器人插件框架**：本地部署、Web 控制台运维，基于各平台**官方开放接口**适配 OneBot（如 NapCat）、QQ 官方机器人、KOOK、Telegram Bot 等载体，另提供微信 AI×BOT 接入（非官方、高风险）；内置统一 API 代理层，把数百个上游接口收敛为插件可直调的短名，并兼容 NapCat 插件规范。提供 Windows / Linux 便携版、源码版与 Android APK。
 
-> 📦 **[前往 Releases 下载 / 查看最新发布版 →](../../releases/latest)**　·　所有发布与更新说明都在仓库的 **Releases** 页。
+> 🏠 **主仓库**：[github.com/tc-404/kakake](https://github.com/tc-404/kakake) — 源码、版本发布（Releases）、问题反馈（Issues）均以此为准。
+> 📦 **[前往 Releases 下载最新发布版 →](https://github.com/tc-404/kakake/releases/latest)**
 
-> **定位说明**：咔咔珂是插件平台与运维后台，**不是**独立机器人协议框架，也不替代 NapCat / NoneBot / AstrBot / Koishi 等项目。连接载体与上游协议由你自行配置。
+> **定位说明**：咔咔珂是**基于平台官方开放接口的多平台机器人插件框架**，提供连接适配、统一 API 抽象、事件分发与插件运行时；**不实现任何私有登录协议，不抓包、不逆向、不提供 OneBot 11 协议端实现**，因此不是协议端，也不是机器人协议框架。与 NoneBot / AstrBot / Koishi / MaiBot 等外部框架无隶属、无官方合作、无衍生关系。
 
 ---
 
@@ -21,15 +23,18 @@ TypeScript **插件平台框架**：本地部署、Web 控制台运维，通过 
 - [功能概览](#功能概览)
 - [环境要求](#环境要求)
 - [快速开始](#快速开始)
+- [Android 版](#android-版)
 - [目录结构](#目录结构)
 - [管理后台](#管理后台)
 - [连接方式](#连接方式)
+- [统一 API 代理层](#统一-api-代理层)
 - [插件系统](#插件系统)
 - [配置与数据](#配置与数据)
 - [常用命令](#常用命令)
 - [开发说明](#开发说明)
 - [常见问题](#常见问题)
 - [官方渠道与协议](#官方渠道与协议)
+- [开源许可与授权](#开源许可与授权)
 
 ---
 
@@ -37,21 +42,23 @@ TypeScript **插件平台框架**：本地部署、Web 控制台运维，通过 
 
 | 能力 | 说明 |
 |------|------|
-| Web 控制台 | Vite + React SPA 管理后台：概览、连接、插件、资源商店、工具、日志、设置、协议等 |
+| Web 控制台 | Vite + React SPA 管理后台：概览、连接、插件、插件商店、工具、渲染工具、开放平台、接口代理、AI、模拟消息、日志、赞助、设置、协议等 |
 | OneBot 接入 | 反向 / 正向 WebSocket，HTTP / HTTP SSE / HTTP 客户端 |
 | QQ 官方机器人 | Gateway WebSocket、HTTPS Webhook |
 | KOOK 机器人 | Bot Token 接入（`Authorization: Bot <token>`），按账号隔离 |
-| 微信 AI×BOT | iLink bot_token 扫码登录接入 |
 | Telegram Bot | `getUpdates` 长轮询 / `setWebhook` HTTPS 回调，可切本地 Bot API Server 与测试环境；BotFather 开关、限频与隐私模式全套支持 |
+| 微信 AI×BOT | iLink bot_token 扫码登录接入。**非官方接口，合规性无保障、风险显著更高，非本项目认可或鼓励的使用方式** |
+| 统一 API 代理层 | 把 OneBot11 / NapCat、SnowLuma、QQ 官方 API v2 三套协议收敛为统一短名入口 `ctx.kakake_api`；另有 `/api/v1/<短名>` HTTP 外放（详见专章） |
 | 插件平台 | 兼容 NapCat 插件规范；按账号隔离运行副本；含插件商店与「插件开发」教程 |
-| 本地持久化 | 配置、密钥、连接、插件状态保存在本机 `data/` |
+| 本地持久化 | 配置、密钥、连接、插件状态保存在本机 `data/`；维护者不托管账号与聊天数据 |
 | 界面外观 | 三组可调配色（字体 / 组件 / Logo）、竖横两份背景（图片或循环视频）、卡片与背景模糊、动效速度、**自定义标题名** |
 | 系统信息 | 概览页实时监控 CPU / 内存 / 磁盘占用与运行时长，识别发行版 |
 | 模拟消息 | 本地模拟 OneBot 群聊 / 私聊上报，真实触发已加载插件，发送与 API 调用被拦截展示、不外发 |
 | 工具 · 视频解析 | 粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / YouTube / X（推特）/ Telegram 分享链接，解析标题、封面、图集与直链，支持服务端代理下载 |
 | 工具 · 编码转换 | Base64 / Base32 / Hex / URL / Unicode / HTML 实体 / 进制 / gzip 互转，纯本地 |
-| AI 助手 | 控制台「AI」页：自定义 OpenAI / Anthropic 上游（多档案），连续执行式任务——分析 `plugins/` `log/` 内容、创作与修改插件；文件操作限定白名单目录并逐文件展示 diff，改动需人工确认后才部署 |
-| 一键启动 | Windows `start.bat` / 类 Unix `start.sh`，自动装依赖并构建 Web UI |
+| 渲染工具 | 独立的渲染工具页（截图 / 图片处理等），与「工具」页分开 |
+| AI 助手 | 控制台「AI」页：OpenAI 兼容 / Anthropic 两类上游（多档案，含 DeepSeek 峰谷计费支持），连续执行式任务——分析 `plugins/` `log/` 内容、创作与修改插件；文件操作限定白名单目录并逐文件展示 diff，改动需人工确认后才部署 |
+| 多平台运行 | Windows `start.bat` / 类 Unix `start.sh` 一键启动；便携版免装 Node；**Android APK**（arm64）把框架完整跑在手机本地 |
 
 ---
 
@@ -59,7 +66,8 @@ TypeScript **插件平台框架**：本地部署、Web 控制台运维，通过 
 
 - **Node.js** ≥ 20（**推荐 22 LTS**：Node 20 已 EOL、不再有安全补丁，便携发行版内置的就是 Node 22）
 - 依赖管理统一使用 **npm**（Node 自带，无需单独安装）
-- Windows / Linux / macOS 均可运行源码版；**便携发行版仅提供 Windows / Linux x64**，macOS 请用源码方式运行
+- Windows / Linux / macOS 均可运行源码版；**桌面便携版提供 Windows / Linux x64**，macOS 请用源码方式运行
+- **Android 11+ arm64-v8a**（`minSdk = 30`，因 `libnode.so` 所限）可直接使用 APK 版（`dist/kakake-android-arm64.apk`），无需 Node
 - Windows 可直接双击 `start.bat`
 
 可选配套：
@@ -122,7 +130,23 @@ npm run dev
 - 初始化 `data/` 等本地目录
 - 生成后台登录密钥（`data/auth-key.json`）
 - 按需安装 / 构建 Web UI（Vite 产物在可删除的 `packages/web/dist`）
-- 用户协议同意记录写入 `data/agreement/<框架版本>.json`（本机实例共享；换版本或缺文件才再弹）
+- 用户协议同意记录写入 `data/agreement/<package.json 版本>.json`（如 `0.7.0-rc.1.json`；换版本或缺文件才再弹）
+
+---
+
+## Android 版
+
+Android 版把插件框架与 Web 控制台完整运行在手机本地，`dist/kakake-android-arm64.apk` 为已构建产物（约 105 MB，arm64-v8a 单 ABI，**Android 11+ / minSdk 30**）。**最终用户安装 APK 即可，无需 Node、无需电脑。**
+
+- 源码：`src/Android/`（Kotlin + JNI，内置 `libnode.so`），`applicationId` 为 `com.xiaoxiao.kakake.android`
+- 打包：开发机双击根目录 `Android打包.bat`（需 Android SDK / JDK，脚本见 `scripts/android-build.mjs`）
+- 数据目录：`/storage/emulated/0/kakake/`，跨版本升级保留配置、插件与日志
+
+**后台保活与功耗（安装前务必了解）**：为让连接在熄屏后继续运行，App 使用前台服务常驻通知 + `PARTIAL_WAKE_LOCK` 阻止休眠 + 申请忽略电池优化。**长时间后台运行必然持续耗电并导致机身发热**，这是保活机制的必然结果而非故障；管理后台「完整特效」模式会进一步加剧耗电发热，移动端建议切「性能模式」。保活效果依赖设备厂商与系统版本，不保证任何设备上都不断线。
+
+**权限**：`INTERNET`、`ACCESS_NETWORK_STATE`、`FOREGROUND_SERVICE`、`POST_NOTIFICATIONS`、`WAKE_LOCK`、外部存储读写与「所有文件访问权限」、忽略电池优化、开机启动。权限仅用于本机运行与保存你自己的数据，维护者不借此收集或上传账号密钥与聊天内容。完整清单、用途与免责见用户协议第十六条（`src/web/content/announcement-fallback.md`）。
+
+> 因授予「所有文件访问权限」而将密钥、配置放在公共目录，可能被其他应用读取或误删；请自行备份并注意访问控制。Android 系统 1024 以下端口不可用，控制台保持默认 `8787` 即可。
 
 ---
 
@@ -131,14 +155,20 @@ npm run dev
 ```text
 kakake/
 ├── start.bat / start.sh     # 一键启动
+├── 打包.bat                 # 构建 Windows / Linux 桌面便携版
+├── Android打包.bat          # 构建 Android APK
 ├── package.json             # 后端依赖与脚本
-├── scripts/                 # bootstrap、Web 构建辅助
-├── src/                     # 后端与 Web 源码
+├── scripts/                 # bootstrap、Web 构建、Android 构建辅助
+├── src/                     # 后端、Web 与 Android 源码
 │   ├── main.ts              # 入口
 │   ├── connection/          # OneBot / QQ 官方 / KOOK / 微信 / Telegram Bot 连接
+│   ├── proxy/               # 统一 API 代理层（协议收敛 + HTTP 外放）
 │   ├── plugin/              # 插件加载与管理
 │   ├── admin/               # 鉴权与管理 API
+│   ├── ai/                  # AI 助手（上游、技能包、写入门控）
+│   ├── tools/               # 视频解析、编码转换等工具
 │   ├── core/                # 配置、日志、类型
+│   ├── Android/             # Kotlin + JNI Android 工程
 │   └── web/                 # Vite + React 控制台源码
 ├── plugins/                 # 插件安装目录
 ├── plugins_two/             # 按账号隔离的插件运行副本
@@ -171,11 +201,18 @@ kakake/
 
 主要页面能力（随版本可能增减）：
 
+- **概览**：系统资源监控、运行入口
 - **连接管理**：添加 / 启用 OneBot、QQ 官方、KOOK、微信、Telegram Bot 连接
 - **插件管理 / 插件商店**：安装、启用、配置插件
+- **工具 / 渲染工具**：视频解析、编码转换、图片渲染处理
+- **开放平台**：开放能力相关配置
+- **接口代理**：统一 API 短名的目录、调试与原生接口清单
+- **AI**：配置上游档案、执行插件创作 / 分析任务
+- **模拟消息**：本地模拟上报并拦截 API 调用
 - **日志**：查看运行与动作日志
-- **设置**：主机端口、日志级别、API 超时等
-- **公告 / 用户协议**：首次（或框架版本升级后）需同意；记录在 `data/agreement/<版本>.json`，同一实例任意设备共享
+- **赞助**：项目支持信息
+- **设置**：主机端口、日志级别、API 超时、界面外观、图片引擎环境等
+- **公告 / 用户协议**：首次（或 `package.json` 版本升级后）需同意；记录在 `data/agreement/<版本>.json`，同一实例任意设备共享
 
 > 控制台端口（如 8787）与 OneBot 监听口（如 6700 / 6701）不是同一回事，请勿混用。Telegram Webhook 回调走控制台对外地址 `/tgbot/<连接id>`，与 OneBot 监听口也不是一回事。
 
@@ -268,6 +305,20 @@ NapCat 在 Docker、咔咔在宿主机时，容器内访问宿主机常见网关
 
 ---
 
+## 统一 API 代理层
+
+这是本框架的核心能力之一：**插件只写一套短名，框架负责分发到实际协议**。不用为每个平台分别写调用代码。
+
+- **收敛范围**：OneBot11 / NapCat（180 接口）、SnowLuma（200 接口）、QQ 官方 API v2（65 接口），原始 445 个接口合并为约 300 个统一短名。具体短名目录以控制台「接口代理」页与 `src/proxy/registry/` 为准（数量随版本变化，勿以旧文档数字为准）。
+- **插件调用**：`ctx.kakake_api(短名, 'GET' | 'POST', 参数)`，支持 before / after / error 钩子与 `list` / `get` / `native` 接口。当前连接用哪种协议、该分发到哪条链路，由框架自动判定。
+- **三条铁律**：返回值原样透传（元信息挂 `_proxy`，不改原始字段）；永不空返回（超时 / 报错 / 协议不支持都合成失败信封，不 reject）；协议不支持即报错（同传输族可 `force` 探索，跨族不可）。
+- **HTTP 外放**：`/api/v1/<短名>` 可对外调用统一接口，另有 `/api/public` 与 framework / in / out 三类非代理接口目录，详见 `src/proxy/README.md`。
+- **自检**：`npm run check:proxy` 检查覆盖率与一致性；`npm run build:proxy-sources` 从上游快照重建源数据。
+
+> 注意：代理层只是统一调用入口，**不代表所有平台具备等价能力**。官方专属能力在 OneBot 连接上会返回失败信封；插件应处理失败结果，不要假设某接口在所有连接上都可用。
+
+---
+
 ## 插件系统
 
 - 安装目录：`plugins/`
@@ -322,6 +373,10 @@ NapCat 在 Docker、咔咔在宿主机时，容器内访问宿主机常见网关
 | `npm run build:web` | 仅构建 Web 控制台 |
 | `npm run dev` | 后端 `tsx watch` 热重载 |
 | `npm run dev:web` | Web 开发相关辅助（见 `scripts/ensure-web.mjs`） |
+| `npm run check:proxy` | 检查统一 API 代理层的覆盖率与一致性 |
+| `npm run build:proxy-sources` | 从上游快照重建代理源数据 |
+| `npm run build:server` | 构建服务端产物 |
+| `Android打包.bat` | 构建 Android APK（需 Android SDK / JDK） |
 
 环境变量示例：
 
@@ -411,20 +466,31 @@ Linux `mk` 脚本用法见 [`使用教程/MK工具教程.txt`](./使用教程/MK
 
 ## 官方渠道与协议
 
-- 官方交流 QQ 群：[955682835](https://qm.qq.com/q/ja7l7wLSjC)
-- 用户协议与公告：控制台公告页，源稿见 `src/web/content/announcement-fallback.md`
-- 本软件为**本地部署**工具：维护者不托管你的账号与聊天数据；合规与账号安全由使用者自行负责
+- **主渠道**：[GitHub 仓库 tc-404/kakake](https://github.com/tc-404/kakake) — 源码、Releases、Issues 均以此为准
+- 辅助渠道：哔哩哔哩宣传页、官方 QQ 群 [955682835](https://qm.qq.com/q/ja7l7wLSjC)、蓝奏云下载云盘
+- 用户协议与公告：控制台公告页，源稿见 `src/web/content/announcement-fallback.md`（协议正文亦由 GitHub raw 等镜像同步展示）
+- 本软件为**本地部署**工具：维护者不托管你的账号与聊天数据；不收集、不上传账号密钥与聊天内容
+- **合规与账号安全由使用者自行负责**：须遵守各平台服务条款与法律法规；自动化运行存在账号封禁与合规风险；本项目**不提供、不承诺规避平台风控的能力**；微信 AI×BOT 属非官方接入，风险显著更高，非本协议认可或鼓励的使用方式
+- 本项目与腾讯 QQ、微信、KOOK、Telegram、NapCat 等平台或框架**无隶属、无官方授权、无背书**；「咔咔珂 / kakake」为临时项目名称，未注册商标，不主张专用权
 
 使用本项目即表示你已阅读并理解相关协议条款。若不同意，请停止使用并删除相关文件。
 
 ---
 
+## 开源许可与授权
+
+源码依 **MIT License** 开源，版权所有人为 **TC - 404（2026）**，可自由使用、复制、修改、合并、发布、分发、再许可和/或销售，**包括商业用途**，唯一条件是保留版权声明与许可声明。完整许可文本见仓库根目录 [`LICENSE`](./LICENSE)，用户协议第十七条（`src/web/content/announcement-fallback.md`）亦附有同一文本。
+
+MIT 只覆盖软件著作权，**不授予任何商标、名称或第三方产品的授权**，也不免除使用者在用户协议项下的合规义务与风险自担责任。
+
+---
+
 ## 版本
 
-- 当前 `package.json` 版本：`0.6.11`
+- 当前 `package.json` 版本：`0.7.0-rc.1`
 - GitHub Release 资产附有 Ed25519 签名（`<资产>.sig`），由 CI 工作流在发版后自动生成
 - 文档随仓库更新；连接步骤以 `使用教程/连接教程.txt` 为准；Telegram Bot 以 `使用教程/Telegram Bot 接入教程.md` 为准；`mk` 脚本以 `使用教程/MK工具教程.txt` 为准
 
 ---
 
-**咔咔珂 · kakake** — 本地插件平台，连上载体，管好插件。
+**咔咔珂 · kakake** — 本地多平台机器人插件框架，连上载体，管好插件。

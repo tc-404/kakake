@@ -68,10 +68,10 @@ function run(cmd, args, opts = {}) {
  *
  * esbuild 的 JS 端要把内容交给 Go 二进制时，会先在 os.tmpdir() 下写一个临时文件
  * （名字形如 esbuild-<64 位随机>），Go 端处理完负责 os.Remove 掉。Windows 上
- * os.tmpdir() 就是 %TEMP%（C:\Users\<你>\AppData\Local\Temp），一旦这个目录被
+ * os.tmpdir() 就是 %TEMP%（C:\Users\<用户名>\AppData\Local\Temp），一旦这个目录被
  * 「受控文件夹访问」、杀软实时扫描或同步盘占用，Go 端删除就会拿到 ERROR_ACCESS_DENIED，
  * 错误原文是：
- *   remove C:\Users\<你>\AppData\Local\Temp\esbuild-xxxx: Access is denied
+ *   remove C:\Users\<用户名>\AppData\Local\Temp\esbuild-xxxx: Access is denied
  * vite 构建随即 exit 1 —— 控制台起不来，但项目代码其实一个错都没有。
  *
  * 这是系统临时目录的策略问题，改不动 esbuild；能让它的临时文件换个地方落盘即可：

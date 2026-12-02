@@ -18,6 +18,11 @@ import { errText } from '@/lib/server-error';
 
 type Phase = 'boot' | 'form' | 'submitting' | 'done';
 
+/** Android APK 内嵌 WebView：登录已免密，设密码页也允许空值直接确认。 */
+function isKakakeAndroid(): boolean {
+  return typeof navigator !== 'undefined' && /KakakeAndroid/i.test(navigator.userAgent);
+}
+
 export default function SetupPasswordPage() {
   const navigate = useNavigate();
   const t = useT();
@@ -35,7 +40,8 @@ export default function SetupPasswordPage() {
   const confirmTouched = confirm.length > 0;
   const confirmOk = confirmTouched && password === confirm;
   const confirmMismatch = confirmTouched && password !== confirm;
-  const canSubmit = allRulesOk && confirmOk;
+  // Android 版：删除一切前置判断，空值也能点确认；桌面端保持强度/一致性校验。
+  const canSubmit = isKakakeAndroid() || (allRulesOk && confirmOk);
 
   useEffect(() => {
     if (canSubmit) setReadyAnimKey((k) => k + 1);

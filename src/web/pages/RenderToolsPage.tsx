@@ -159,7 +159,9 @@ function SharpCard() {
   return (
     <section className="kk-glass rounded-[1.25rem] p-4">
       <header className="mb-3 flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{t('render.sharp.title')}</h3>
+        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+          {env?.vips === 'pure-js' ? t('render.sharp.title.js') : t('render.sharp.title')}
+        </h3>
         <span className={cn(
           'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-foreground',
           STATUS_TONE[tone].chip,
@@ -170,25 +172,35 @@ function SharpCard() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={!env?.canInstall || starting || running} onClick={install}>
-          {starting || running
-            ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            : <Wrench className="h-3.5 w-3.5" />}
-          {running ? t('settings.installing')
-            : env?.loadable ? t('settings.reinstall') : t('settings.install')}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void copyToClipboard(`cd "${env?.installDir ?? ''}"\nnpm install --omit=dev --include=optional --no-audit --no-fund`);
-            toast.success(t('settings.commandCopied'));
-          }}
-        >
-          <Copy className="h-3.5 w-3.5" />{t('settings.copyCommand')}
-        </Button>
+        {/* Android 用内置纯 JS 引擎，无需也不能 npm 安装：隐藏安装/命令按钮，只显示状态 */}
+        {env?.vips !== 'pure-js' ? (
+          <>
+            <Button size="sm" disabled={!env?.canInstall || starting || running} onClick={install}>
+              {starting || running
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                : <Wrench className="h-3.5 w-3.5" />}
+              {running ? t('settings.installing')
+                : env?.loadable ? t('settings.reinstall') : t('settings.install')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void copyToClipboard(`cd "${env?.installDir ?? ''}"\nnpm install --omit=dev --include=optional --no-audit --no-fund`);
+                toast.success(t('settings.commandCopied'));
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />{t('settings.copyCommand')}
+            </Button>
+          </>
+        ) : null}
+        {!env?.canInstall && env?.note && env?.vips !== 'pure-js' ? (
+          <span className="text-[11px] text-slate-500">{env.note}</span>
+        ) : null}
         {env?.loadable ? (
-          <span className="font-mono text-[11px] text-slate-500">sharp {env.version} · libvips {env.vips}</span>
+          <span className="font-mono text-[11px] text-slate-500">
+            {env.vips === 'pure-js' ? t('render.sharp.builtin') : 'sharp'} {env.version} · {env.vips === 'pure-js' ? 'pure-js' : `libvips ${env.vips}`}
+          </span>
         ) : null}
         {env?.npmRegistry ? (
           <span className="text-[11px] text-slate-500">npm: {env.npmRegistry}</span>
@@ -421,6 +433,7 @@ function BrowserCard({
   setting,
   job,
   installBlock,
+  webviewMode,
   speedBps,
   stalled,
   busy,
@@ -441,6 +454,7 @@ function BrowserCard({
   setting: BrowserSetting;
   job: BrowserInstallJob;
   installBlock?: InstallBlock;
+  webviewMode?: boolean;
   speedBps: number;
   stalled: boolean;
   busy: boolean;
@@ -631,6 +645,11 @@ function BrowserCard({
                 <RotateCcw aria-hidden className="h-3.5 w-3.5" />{t('render.browser.restart')}
               </button>
             </>
+          ) : webviewMode ? (
+            // Android：不需要下载浏览器，系统 WebView 即渲染引擎；隐藏安装按钮。
+            <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
+              WebView
+            </span>
           ) : !info.found ? (
             <Button
               size="sm"
@@ -897,6 +916,9 @@ export default function RenderToolsPage() {
     if (tier === 'degraded') toast.message(t('render.warn.degraded'));
     setBusy(true);
     try {
+      // 先清掉上一次失败残留的半解压目录：不清理的话 resume/覆盖会卡在
+      // "解压完成但未找到可执行文件"，重试多少次都一样。
+      await api.browser.uninstall(id).catch(() => void 0);
       const r = await api.browser.install(id);
       if (!r.ok) toast.error(r.message || t('settings.cannotStartInstall'));
       else toast.success(t('settings.installStarted'));
@@ -973,11 +995,22 @@ export default function RenderToolsPage() {
             </Button>
           }
         />
-        {status?.browsers.every((b) => !b.found && !b.runningProcess && !b.verified) ? (
+        {status?.engine === 'webview' ? (
+          <p className="mb-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-400">
+            {t('render.browser.engine.webview')}
+          </p>
+        ) : status?.browsers.every((b) => !b.found && !b.runningProcess && !b.verified) ? (
           <p className="mb-3 text-xs text-[#D97706]">{t('render.browser.needInstall')}</p>
         ) : null}
         <div className="flex w-full min-w-0 flex-col gap-2.5">
           {[...BROWSER_ORDER]
+            // Android 上 Edge 没有可用便捷包（官方只发 msi/deb/rpm/pkg），
+            // 仅在本机确实检测到 Edge 时才显示，避免点了装不上。
+            .filter((id) => {
+              if (id !== 'edge') return true;
+              const b = status?.browsers.find((x) => x.id === id);
+              return !!(b && (b.found || b.managed || b.verified));
+            })
             .sort((a, b) => {
               // 排序按「启动成功」优先：真正运行中的排最前；其次已装但未运行；再系统自带；最后未装/异常
               const score = (id2: BrowserId): number => {
@@ -1005,6 +1038,7 @@ export default function RenderToolsPage() {
                 setting={settingOf(id)}
                 job={status?.job ?? EMPTY_JOB}
                 installBlock={status?.installBlocks?.[id] ?? info.installBlock}
+                webviewMode={status?.engine === 'webview'}
                 speedBps={speedBps}
                 stalled={stalled}
                 busy={busy}

@@ -70,6 +70,8 @@ registerMessages({
   'plugin-store.source': { zh: '源站', en: 'Source' },
   'plugin-store.wantUpload': { zh: '我要上传', en: 'Upload' },
   'plugin-store.uploadGuideDownloading': { zh: '教程视频下载中', en: 'Downloading tutorial video…' },
+  'plugin-store.uploadGuideAndroid': { zh: '教程视频已开始下载，进度和保存位置请看通知栏', en: 'Download started. Check notifications for progress and save location.' },
+  'plugin-store.uploadGuideFailed': { zh: '无法开始下载，请检查存储权限或稍后重试', en: 'Could not start download. Check storage permission or retry.' },
 
   // ───────── 安装 / 更新按钮 ─────────
   'plugin-store.installed': { zh: '已安装', en: 'Installed' },

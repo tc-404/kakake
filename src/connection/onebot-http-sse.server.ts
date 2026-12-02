@@ -202,7 +202,7 @@ export class OneBotHttpSseServer implements OneBotEndpoint {
       res.writeHead(204);
       res.end();
     } catch (e) {
-      // 体积超限单独回 413：这是「你发太大了」，不是「你发错了」，混在一起
+      // 体积超限单独回 413：这是「请求体过大」，不是「请求内容有误」，混在一起
       // 会让协议端把限流当成解析错误去重试，反而放大压力。
       if (e instanceof BodyTooLargeError) {
         logger.warn(`HTTP SSE 上报体超限（>${e.limitBytes} 字节），已拒绝`, e);

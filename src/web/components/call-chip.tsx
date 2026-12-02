@@ -43,7 +43,7 @@ export interface CallChipProps {
    * 完成 / 失败仍由 status 决定：done 铺满、error 冻在当前位置。
    */
   progress?: number;
-  /** 填充擦到 90% 停泊位所需毫秒，按你预计的耗时给 */
+  /** 填充擦到 90% 停泊位所需毫秒，按预估耗时设置 */
   expectedMs?: number;
   /** 胶囊高度（px），字号 / 内距 / 字形跟着走 */
   size?: number;

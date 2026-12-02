@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
 import { CheckCircle2, CircleAlert, Loader2, RotateCw, XCircle } from 'lucide-react';
 import { getPortalRoot } from '@/lib/portal-root';
 import { api, type MaintenanceReport } from '@/lib/api';
 import { beginRestarting, watchRestartThenReload } from '@/components/update-install-overlay';
+import { isKakakeAndroid } from '@/lib/android-download';
+import { getKakakeRuntimeBridge } from '@/lib/android-runtime';
 import { useT } from '@/lib/i18n';
+import { useBrandTitle } from '@/hooks/use-brand-title';
 import { cn } from '@/lib/utils';
 
 /** 清浏览器存储：localStorage / sessionStorage / Cache Storage / 自建 IndexedDB 全清。
@@ -35,12 +39,34 @@ function purgeBrowserStorage(): void {
  */
 export function MaintenanceRestartButton() {
   const t = useT();
+  const brandTitle = useBrandTitle();
   const [confirming, setConfirming] = useState(false);
   const [clearBrowserStorage, setClearBrowserStorage] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const doRestart = async () => {
     setBusy(true);
+    const android = isKakakeAndroid();
+
+    if (android) {
+      // Android 没有桌面启动器接收退出码 86：先让后端做临时文件清理与自检
+      // （它返回的「不支持自动重启」在这里是预期结果，不算失败），再交给原生桥接重启应用。
+      try {
+        await api.maintenance.restart({ cleanTemp: true, clearBrowserStorage: false }).catch(() => null);
+      } catch { /* 后端清理失败也不能挡住重启，原生侧仍会给出反馈 */ }
+      const bridge = getKakakeRuntimeBridge();
+      if (!bridge?.restart) {
+        toast.error(t('settings.maintenanceAndroidNoBridge'));
+        setBusy(false);
+        return;
+      }
+      toast.message(t('settings.maintenanceAndroidStarted', { brand: brandTitle }));
+      // Android 上不再亮全局「重启中」遮罩：应用马上被拉起重启，旧页面的遮罩
+      // 没有关闭时机，万一进程没被杀掉就会把界面卡死。Toast + 原生通知足够反馈。
+      bridge.restart(clearBrowserStorage);
+      return;
+    }
+
     if (clearBrowserStorage) purgeBrowserStorage();
     try {
       const res = await api.maintenance.restart({ cleanTemp: true, clearBrowserStorage });
@@ -55,6 +81,7 @@ export function MaintenanceRestartButton() {
       setBusy(false);
     }
   };
+  const android = isKakakeAndroid();
 
   return (
     <>
@@ -82,11 +109,17 @@ export function MaintenanceRestartButton() {
               >
                 <div className="mb-3 flex items-center gap-2">
                   <RotateCw className="h-5 w-5 shrink-0 text-teal-600" />
-                  <h2 className="text-base font-bold text-slate-800">{t('settings.maintenanceConfirmTitle')}</h2>
+                  <h2 className="text-base font-bold text-slate-800">
+                    {t(android ? 'settings.maintenanceAndroidTitle' : 'settings.maintenanceConfirmTitle')}
+                  </h2>
                 </div>
                 <p className="flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
                   <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-amber-600" />
-                  <span>{t('settings.maintenanceScope')}</span>
+                  <span>
+                    {t(android
+                      ? (clearBrowserStorage ? 'settings.maintenanceAndroidClearScope' : 'settings.maintenanceAndroidScope')
+                      : 'settings.maintenanceScope')}
+                  </span>
                 </p>
                 <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-slate-700">
                   <input
@@ -95,7 +128,7 @@ export function MaintenanceRestartButton() {
                     onChange={(e) => setClearBrowserStorage(e.target.checked)}
                     className="h-3.5 w-3.5 accent-teal-600"
                   />
-                  {t('settings.maintenanceClearBrowser')}
+                  {t(android ? 'settings.maintenanceAndroidClear' : 'settings.maintenanceClearBrowser')}
                 </label>
                 <div className="mt-4 flex items-center gap-2">
                   <button
@@ -118,7 +151,7 @@ export function MaintenanceRestartButton() {
                     )}
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
-                    {t('settings.maintenanceConfirm')}
+                    {t(android ? 'settings.maintenanceAndroidTitle' : 'settings.maintenanceConfirm')}
                   </button>
                 </div>
               </div>

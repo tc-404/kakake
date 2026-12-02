@@ -82,12 +82,20 @@ export function AnnouncementUpdateDialog() {
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        // 只允许通过「我知道了」关闭，避免误触后不再记录已读
-        if (!next && !busy) void onConfirm();
-      }}
+      // 关闭只走 onConfirm 里的 setOpen(false)：遮罩点击 / ESC / 点空白一律忽略，
+      // 误触关闭会漏记已读、下次进后台又弹一遍。onInteractOutside / onEscapeKeyDown
+      // 已在源头拦下 dismiss，这里不再响应任何关闭意图。
+      onOpenChange={() => {}}
     >
-      <DialogContent hideClose className="max-w-2xl">
+      <DialogContent
+        hideClose
+        className="max-w-2xl"
+        // 从根源拦住 Radix 的两种 dismiss 路径：点遮罩/外部、按 ESC。
+        // 不 preventDefault 的话会触发 onOpenChange(false)，哪怕那里忽略了，
+        // Radix 内部也会尝试收起焦点/恢复滚动，留下一闪而过的抖动。
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Megaphone className="h-5 w-5 text-teal-600" />

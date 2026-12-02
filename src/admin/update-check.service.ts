@@ -10,6 +10,16 @@ import { getFrameworkVersion } from './agreement.service.js';
  * 正式版只跟踪正式版；已安装预发布版的用户继续跟踪预发布通道。
  */
 
+/**
+ * Android 版更新规则：只认带 kakake-android-arm64.apk 的 release。
+ * 忽略 win/linux 便携包与开发版数据，避免 Android 用户看到错误的版本号。
+ */
+function androidReleaseOk(r: { assets?: Array<{ name?: string }> }): boolean {
+  if (process.platform !== 'android') return true;
+  const assets = Array.isArray(r.assets) ? r.assets : [];
+  return assets.some((a) => /^kakake-android-arm64\.apk$/i.test(String(a.name || '').trim()));
+}
+
 /** 目标仓库 owner/name */
 export const REPO = 'tc-404/kakake';
 /** 发行版列表接口（取全部版本，用于版本下拉；各镜像以此为基准拼前缀） */
@@ -195,6 +205,9 @@ function publishedMs(iso: string): number {
  */
 const BUILD_SUFFIXES = new Set([
   'source', 'portable',
+  // 历史 Android 包曾带 -android 后缀（现已取消，与桌面版共用同一版本号）。
+  // 保留识别老包，避免老用户升级后被判成 unknown 或误报"发现新版本"。
+  'android',
   'win', 'win32', 'win64', 'windows',
   'linux', 'linux64', 'darwin', 'mac', 'macos', 'osx',
   'x64', 'x86', 'x86_64', 'arm64', 'aarch64', 'amd64',
@@ -415,6 +428,11 @@ function sortVersions(list: VersionInfo[]): VersionInfo[] {
 
 /** 从镜像响应体解析出完整版本列表（统一按版本号高→低、同版本按时间新→旧排序） */
 function parseVersions(kind: MirrorKind, body: string): VersionInfo[] {
+  // Android 版更新只认带 kakake-android-arm64.apk 的 release，而只有 gh-api 源
+  // 的响应里带 assets 列表（jsdelivr 只给版本号、gh-atom 只有标题没有附件信息）。
+  // 若让后两者参与，会把没有 APK 包体的版本也算进版本列表 → 误报"有新版本"。
+  // 因此在解析入口直接拦截：Android 上非 gh-api 源一律不产出版本。
+  if (process.platform === 'android' && kind !== 'gh-api') return [];
   if (kind === 'jsdelivr') {
     // jsDelivr 只给版本号数组（已按语义化版本从新到旧），无精确 tag/标题，
     // 下载地址退回发行版列表页。
@@ -455,8 +473,10 @@ function parseVersions(kind: MirrorKind, body: string): VersionInfo[] {
         created_at?: string;
         draft?: boolean;
         prerelease?: boolean;
+        assets?: Array<{ name?: string }>;
       };
       if (!r || r.draft) continue;
+      if (!androidReleaseOk(r)) continue;
       const tag = String(r.tag_name || '').trim();
       if (!tag) continue;
       out.push({
@@ -524,7 +544,18 @@ async function probeMirror(def: MirrorDef): Promise<ProbeResult> {
     const body = await resp.text();
     const versions = parseVersions(def.kind, body);
     if (versions.length === 0) {
-      return { id: def.id, latencyMs, reachable: false, version: '', versions: [], error: '未解析到版本号', lastCheckedAt: at };
+      // HTTP 已 200 → 网络是通的，reachable 应为 true（如实反映给用户）。
+      // Android 上非 gh-api 源不含 APK 附件信息，产不出版本是预期行为，
+      // 文案要说清"源可达但无包体信息"，而不是"未解析到版本号"这种像故障的提示。
+      const onAndroid = process.platform === 'android';
+      const noApkInfo = onAndroid && def.kind !== 'gh-api';
+      return {
+        id: def.id, latencyMs, reachable: onAndroid, version: '', versions: [],
+        error: noApkInfo
+          ? '源可达 · 该源不提供 Android 包体信息'
+          : onAndroid ? '源可达 · 暂无带 APK 的新版本' : '未解析到版本号',
+        lastCheckedAt: at,
+      };
     }
     return { id: def.id, latencyMs, reachable: true, version: versions[0].version, versions, error: '', lastCheckedAt: at };
   } catch (e) {
@@ -543,6 +574,8 @@ async function probeMirror(def: MirrorDef): Promise<ProbeResult> {
 
 /** 并发探测选定镜像（不传则全部） */
 async function pingMirrors(mirrorIds?: string[]): Promise<ProbeResult[]> {
+  // 全部源都保留：网络可达性由各人网络环境决定，不能替用户砍掉选择。
+  // 某源能否产出 Android 包体是另一回事（见 probeMirror 的 error 文案），不在此过滤。
   const defs =
     mirrorIds && mirrorIds.length ? MIRRORS.filter((m) => mirrorIds.includes(m.id)) : MIRRORS;
   const results = await Promise.allSettled(defs.map((d) => probeMirror(d)));
@@ -681,7 +714,14 @@ export function getSessionUpdateView(key: string) {
   const state = getOrInit(key);
   refreshDerived(state);
 
-  const mirrors = MIRRORS.map((m) => {
+  // Android 版更新只认带 APK 附件的 release，只有 gh-api 源的 JSON 带 assets 列表；
+  // gh-atom 只有标题、产不出 Android 包体信息，选中它永远没有版本。
+  // 与其让用户选了踩坑（看到空列表以为不能更新），不如在 Android 上直接不展示该源。
+  // 桌面端保留全部源：不同网络环境可达的源不同，由用户自行切换。
+  const visibleMirrors = process.platform === 'android'
+    ? MIRRORS.filter((m) => m.kind !== 'gh-atom')
+    : MIRRORS;
+  const mirrors = visibleMirrors.map((m) => {
     const p = state.probes[m.id];
     return {
       id: m.id,

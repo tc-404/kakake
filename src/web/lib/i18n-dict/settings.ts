@@ -205,6 +205,12 @@ registerMessages({
   'settings.maintenanceHasIssue': { zh: '存在问题', en: 'issues found' },
   'settings.maintenanceNone': { zh: '尚未运行过自检', en: 'No self-check yet' },
   'settings.maintenanceHeaderHint': { zh: '重启入口在页面顶栏；重启前会自动做一轮全方面自检。', en: 'The restart action lives in the page header; a full self-check runs before each restart.' },
+  'settings.maintenanceAndroidTitle': { zh: '重启{brand}', en: 'Restart {brand}' },
+  'settings.maintenanceAndroidScope': { zh: '在线重启框架：清理运行期临时文件并自检，不清除应用缓存，/storage/emulated/0/kakake 中的数据原样保留。重启期间会有通知提示。', en: 'Restart the framework online: clean runtime temp files and run self-check. App cache is untouched and data under /storage/emulated/0/kakake stays as-is. A notification shows the restart.' },
+  'settings.maintenanceAndroidClear': { zh: '清除应用缓存后再重启（不删除 /storage/emulated/0/kakake 中的数据）', en: 'Clear app cache before restarting (data under /storage/emulated/0/kakake is kept)' },
+  'settings.maintenanceAndroidClearScope': { zh: '清理运行期临时文件并自检，然后只清除应用缓存（不含用户数据目录），退出应用后重新拉起。', en: 'Cleans runtime temp files and runs self-check, then clears app cache only (never the user data directory), exits and relaunches the app.' },
+  'settings.maintenanceAndroidStarted': { zh: '正在重启{brand}，请看通知栏', en: 'Restarting {brand}. Check notifications for details.' },
+  'settings.maintenanceAndroidNoBridge': { zh: '当前 Android 环境没有重启接口，请手动重启应用', en: 'Restart bridge unavailable in this Android build; please restart the app manually.' },
 
   'settings.versionDrift': { zh: '框架已更新到 {v}，当前页面还是旧版', en: 'Framework updated to {v}; this page is outdated' },
   'settings.versionDriftRefresh': { zh: '刷新', en: 'Refresh' },

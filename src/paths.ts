@@ -115,6 +115,12 @@ export const PATHS = {
   updateStaging: path.join(DATA_DIR, 'update-staging'),
   /** 在线更新：待应用清单（apply-update.mjs 在两次进程之间读取） */
   updatePending: path.join(DATA_DIR, 'update-pending.json'),
+  /**
+   * 在线更新：源码包无官方签名、已下载完成但等待用户确认「自担风险」的包清单。
+   * 它把 tag / 镜像选择持久化，使用户点确认时可直接复用 update-staging 里已下载的包，
+   * 不必把同一个 tarball 再下载一遍。
+   */
+  updateUnsignedPending: path.join(DATA_DIR, 'update-unsigned-pending.json'),
   /** 资源商店来源开关（kakake / github）持久化 */
   pluginStoreState: path.join(DATA_DIR, 'plugin-store.json'),
   /** GitHub API Token（可选；仅直连官方域名时附带，用于提升匿名限流额度） */

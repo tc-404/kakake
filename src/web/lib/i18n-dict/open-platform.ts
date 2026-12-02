@@ -19,7 +19,7 @@ const openPlatformMessages = {
 
   'open-platform.unnamedAccount': { zh: '未命名账号', en: 'Unnamed account' },
   'open-platform.unnamedBot': { zh: '未命名机器人', en: 'Unnamed bot' },
-  'open-platform.pendingNote': { zh: '仅登记了 AppID，补上密钥即可接入咔咔珂', en: 'Only AppID registered — add the secret to connect to Kakake' },
+  'open-platform.pendingNote': { zh: '仅登记了 AppID，补上密钥即可接入{brand}', en: 'Only AppID registered — add the secret to connect to {brand}' },
 
   // ───────── 日活小标签 ─────────
   'open-platform.dauToday': { zh: '今日', en: 'Today' },
@@ -59,7 +59,7 @@ const openPlatformMessages = {
   'open-platform.sandboxEnv': { zh: '沙箱环境', en: 'Sandbox environment' },
   'open-platform.officialEnv': { zh: '正式环境', en: 'Production environment' },
   'open-platform.websocketGateway': { zh: 'WebSocket 网关', en: 'WebSocket gateway' },
-  'open-platform.pendingDetailNote': { zh: '该账号只登记了 AppID，还没有接入咔咔珂，因此无法拉取机器人资料、频道列表与日活。补上 AppSecret 后即可接入并解锁全部能力。', en: 'This account only has its AppID registered and is not yet connected to Kakake, so bot profile, channel list and DAU cannot be fetched. Add the AppSecret to connect and unlock all features.' },
+  'open-platform.pendingDetailNote': { zh: '该账号只登记了 AppID，还没有接入{brand}，因此无法拉取机器人资料、频道列表与日活。补上 AppSecret 后即可接入并解锁全部能力。', en: 'This account only has its AppID registered and is not yet connected to {brand}, so bot profile, channel list and DAU cannot be fetched. Add the AppSecret to connect and unlock all features.' },
   'open-platform.dauTitle': { zh: '日活（DAU）', en: 'Daily active (DAU)' },
   'open-platform.noDau': { zh: '暂无日活数据（收到消息后自动统计）', en: 'No DAU data yet (auto-counted after messages are received)' },
   'open-platform.officialApiData': { zh: '官方接口数据', en: 'Official API data' },
@@ -80,7 +80,7 @@ const openPlatformMessages = {
   // ───────── 添加 / 接入账号 ─────────
   'open-platform.addTitleConnected': { zh: '接入机器人', en: 'Connect bot' },
   'open-platform.addTitle': { zh: '添加机器人账号', en: 'Add bot account' },
-  'open-platform.addDesc': { zh: '填 AppID 即可先登记为「未接入」；同时填 AppSecret 会直接创建连接并接入咔咔珂。', en: 'Entering an AppID registers it as "unconnected"; also entering an AppSecret creates the connection and connects to Kakake.' },
+  'open-platform.addDesc': { zh: '填 AppID 即可先登记为「未接入」；同时填 AppSecret 会直接创建连接并接入{brand}。', en: 'Entering an AppID registers it as "unconnected"; also entering an AppSecret creates the connection and connects to {brand}.' },
   'open-platform.appIdPlaceholder': { zh: '开放平台机器人的 AppID', en: "Open Platform bot's AppID" },
   'open-platform.namePlaceholder': { zh: '留空则用机器人昵称', en: 'Leave blank to use the bot nickname' },
   'open-platform.secretPlaceholder': { zh: '填写后立即接入并拉取真实资料', en: 'Connects immediately and fetches real profile once filled' },

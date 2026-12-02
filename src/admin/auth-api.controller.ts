@@ -8,6 +8,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { kakakeApp } from '../kakake-app.js';
 import { configService } from '../core/config.service.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { PATHS } from '../paths.js';
 import { createSession, destroySession, isRequestAuthed, sessionCookieValue, clearSessionCookie, clearAllSessions, touchSession, readSessionId, getSessionRecord, SESSION_IDLE_MS, SESSION_ABSOLUTE_MS, createLoginTicket } from './auth.middleware.js';
 import { ensureAuthKey, isInitialAuthKey, matchesAuthKey, setCustomAuthKey } from './auth-key.js';
@@ -76,7 +77,7 @@ export class AuthApiController {
       return;
     }
 
-    if (!input || !matchesAuthKey(input)) {
+    if (!matchesAuthKey(input)) {
       recordLoginFailure(clientIp, '后台登录', input);
       // 失败越多响应越慢：真人无感，脚本成本抬一个量级
       if (verdict.delayMs > 0) await pauseLoginResponse(verdict.delayMs);
@@ -168,20 +169,26 @@ export class AuthApiController {
     }
     const password = (body.password ?? '').trim();
     const confirm = (body.confirm ?? '').trim();
-    if (password !== confirm) {
-      res.status(400).json({ ok: false, message: '两次输入的密码不一致' });
-      return;
+    if (!IS_ANDROID) {
+      // 桌面端保留全部强度与一致性校验
+      if (password !== confirm) {
+        res.status(400).json({ ok: false, message: '两次输入的密码不一致' });
+        return;
+      }
+      if (matchesAuthKey(password)) {
+        res.status(400).json({ ok: false, message: '新密码不能与初始密码相同' });
+        return;
+      }
+      const ruleError = validateCustomPassword(password);
+      if (ruleError) {
+        res.status(400).json({ ok: false, message: ruleError });
+        return;
+      }
     }
-    if (matchesAuthKey(password)) {
-      res.status(400).json({ ok: false, message: '新密码不能与初始密码相同' });
-      return;
-    }
-    const ruleError = validateCustomPassword(password);
-    if (ruleError) {
-      res.status(400).json({ ok: false, message: ruleError });
-      return;
-    }
-    setCustomAuthKey(password);
+    // Android 版本机独占、登录已免密：不校验强度与一致性，空值也允许确认。
+    // matchesAuthKey 在 Android 上恒为 true，存什么值都不影响鉴权；setCustomAuthKey
+    // 不接受空串，故用一个固定占位值满足其非空约束（界面上仍显示"已设置"）。
+    setCustomAuthKey(IS_ANDROID && !password ? 'android-no-password' : password);
     clearAllSessions();
     const session = createSession();
     const rec = getSessionRecord(session);

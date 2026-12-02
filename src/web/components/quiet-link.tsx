@@ -6,6 +6,7 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
+import { openExternalUrl } from '@/lib/external-link';
 
 type QuietNavProps = {
   to: string;
@@ -65,7 +66,7 @@ export function QuietExternal({ href, children, className, title, ...props }: Qu
       type="button"
       title={title}
       className={cn('cursor-pointer text-left', className)}
-      onClick={() => window.open(href, '_blank', 'noopener,noreferrer')}
+      onClick={() => openExternalUrl(href)}
       {...props}
     >
       {children}

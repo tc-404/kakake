@@ -7,6 +7,7 @@ import { api, type UpdateChannel, type UpdateInstallState } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { errText, resText } from '@/lib/server-error';
+import { getKakakeDownloadBridge } from '@/lib/android-download';
 
 /** 取文案的函数签名（= i18n 的 t），用于把模块级函数也接进双语 */
 type TFn = (key: string, params?: Record<string, string | number | undefined>) => string;
@@ -26,6 +27,7 @@ type TFn = (key: string, params?: Record<string, string | number | undefined>) =
 
 let installState: UpdateInstallState | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let lastPublishedApkTag = '';
 
 type RiskState = {
   open: boolean;
@@ -39,6 +41,8 @@ let risk: RiskState = { open: false, tag: '', version: '', mirrorId: null, chann
 
 /** 源码包无签名：后端要求用户显式确认「自担风险」后才继续 */
 let unsignedRisk: RiskState | null = null;
+/** 最近一次「安装此版本」选的镜像（页面刷新后以后端持久化的清单为准） */
+let lastInstallMirrorId: string | null = null;
 
 /** 就绪弹窗「本次会话隐藏」标记；出现新的待应用版本时自动复位 */
 let stagedHidden = false;
@@ -80,17 +84,26 @@ export async function refreshInstall(): Promise<UpdateInstallState | null> {
   try {
     const s = await api.updateInstallState();
     installState = s;
+    // Android APK：后端验签并复制到公共下载目录后，发一条「点击安装」通知。
+    // 只发一次，安装权限在用户点通知时才由系统流程索取。
+    if (s.job?.phase === 'staged' && s.apkPath && s.pending?.format === 'apk'
+      && lastPublishedApkTag !== s.job.tag) {
+      lastPublishedApkTag = s.job.tag;
+      try { getKakakeDownloadBridge()?.apkReady?.(s.apkPath, s.job.version); } catch { /* 桌面端无桥接 */ }
+    }
     // 源码包缺签名 → 拦下并弹「自担风险」确认（同一 tag 只弹一次，用户关掉就停在错误态）
     if (
       s.job?.phase === 'error'
       && s.job.errorCode === 'unsigned_source_update'
       && !(unsignedRisk && unsignedRisk.tag === s.job.tag)
     ) {
+      const up = s.unsignedPending;
       unsignedRisk = {
         open: true,
         tag: s.job.tag,
         version: s.job.version,
-        mirrorId: null,
+        // 沿用发起下载时选的镜像：后端已持久化到清单，页面刷新后也不会丢
+        mirrorId: up && up.tag === s.job.tag ? up.mirrorId : lastInstallMirrorId,
         channel: 'stable',
       };
     }
@@ -111,11 +124,11 @@ export async function refreshInstall(): Promise<UpdateInstallState | null> {
 /** 用户确认自担风险：带 acknowledgeRisk 重发安装请求 */
 async function confirmUnsignedInstall() {
   if (!unsignedRisk) return;
-  const { tag } = unsignedRisk;
+  const { tag, mirrorId } = unsignedRisk;
   unsignedRisk = null;
   emit();
   try {
-    installState = await api.updateInstall(tag, lastInstallMirrorId, true);
+    installState = await api.updateInstall(tag, mirrorId, true);
     managePolling();
     emit();
   } catch (e) {
@@ -145,8 +158,6 @@ function closeRisk() {
 }
 
 /** 风险确认通过：真正开始下载并暂存 */
-let lastInstallMirrorId: string | null = null;
-
 async function confirmRiskAndInstall(t: TFn) {
   const { tag, version, mirrorId } = risk;
   lastInstallMirrorId = mirrorId;

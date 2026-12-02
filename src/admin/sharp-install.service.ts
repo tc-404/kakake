@@ -350,8 +350,10 @@ export function expectedSharpPlatformPackage(): string {
   const arch = process.arch;
   if (process.platform === 'win32') return `sharp-win32-${arch}`;
   if (process.platform === 'darwin') return `sharp-darwin-${arch}`;
-  if (process.platform === 'linux') {
-    return linuxLibc() === 'musl' ? `sharp-linuxmusl-${arch}` : `sharp-linux-${arch}`;
+  // Android 没有专属 sharp 预编译包，用 linux 版本（libnode 按 glibc 兼容层构建）
+  if (process.platform === 'android' || process.platform === 'linux') {
+    if (process.platform === 'linux' && linuxLibc() === 'musl') return `sharp-linuxmusl-${arch}`;
+    return `sharp-linux-${arch}`;
   }
   return `sharp-${process.platform}-${arch}`;
 }

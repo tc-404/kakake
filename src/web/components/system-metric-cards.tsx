@@ -29,9 +29,16 @@ function clampPct(n: number): number {
   return Math.max(0, Math.min(100, n));
 }
 
+/** 小于 0.1% 显示 <0.1，避免四舍五入成 0 与进度条不一致 */
+function fmtPct(v: number): string {
+  const p = clampPct(v);
+  if (p > 0 && p < 0.1) return '<0.1';
+  return p >= 10 ? String(Math.round(p)) : String(Math.round(p * 10) / 10);
+}
+
 function CardHead({ label, value, unit = '%' }: { label: string; value: number; unit?: string }) {
   const pct = clampPct(value);
-  const display = pct >= 10 ? Math.round(pct) : Math.round(pct * 10) / 10;
+  const display = fmtPct(pct);
   return (
     <div className="flex items-baseline justify-between">
       <span className="text-[13px] font-medium text-slate-500">{label}</span>
@@ -151,15 +158,27 @@ function valueAtTime(times: number[], vals: number[], target: number): number | 
   return vals[0];
 }
 
-/** 动画时钟：active 时每一 rAF 帧回传一次 Date.now()（随显示器刷新率，通常 45–60Hz），
- *  驱动按真实时间平滑左滚；标签页切后台时浏览器会自动暂停 rAF，不空耗 CPU。 */
+/**
+ * 动画时钟：驱动趋势图按真实时间平滑左滚。
+ *
+ * 桌面端每 rAF 帧刷新（45–120fps）；移动端降到 15fps —— 手机上 120Hz 全速
+ * 重渲染会让 CPU 持续满载、十几分钟就烫手掉帧。15fps 下曲线滚动依然顺滑
+ * （人眼对缓慢位移分辨不出 15/60fps 差异），但 React 重渲染降到 1/8。
+ * 曲线位置按 Date.now() 真实时间插值，降帧不会让滚动速度变慢。
+ */
+const ANDROID_FPS_MS = 1000 / 15;
 function useAnimationClock(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
+    const isAndroid = /KakakeAndroid/i.test(navigator.userAgent);
     let raf = 0;
-    const loop = () => {
-      setNow(Date.now());
+    let last = 0;
+    const loop = (ts: number) => {
+      if (!isAndroid || ts - last >= ANDROID_FPS_MS) {
+        last = ts;
+        setNow(Date.now());
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -246,7 +265,7 @@ export function SparklineCard({
   const gid = `spark-${uid}`;
   const gid2 = `spark2-${uid}`;
   const clipId = `sparkclip-${uid}`;
-  const fmt = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10);
+  const fmt = (v: number) => fmtPct(v);
 
   // —— 悬浮读数：十字线钉在鼠标所在的屏幕位置（不随数据流左移漂走）；
   //    位置固定 → 「多久以前」固定（最右=此刻，最左=整窗），每帧按此位置取当前落在这里的数据。 ——

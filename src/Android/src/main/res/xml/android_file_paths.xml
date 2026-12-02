@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 只允许跨应用分享公共下载目录里的文件，别把整个外部存储都放开 -->
+    <external-path name="kakake_downloads" path="kakake/downloads/" />
+</paths>

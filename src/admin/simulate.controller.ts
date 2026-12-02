@@ -19,8 +19,29 @@ import {
 } from '../tools/simulate/simulate.service.js';
 import type { SimulateEventInput, SimulateInput } from '../tools/simulate/simulate.types.js';
 
+/**
+ * 临时目录的真实路径。Android 上 os.tmpdir() 返回 "/tmp"，但该目录不存在，
+ * 直接 realpathSync 会抛 ENOENT 并在模块顶层把整个进程带崩。
+ * 这里安全降级：目录不存在 / realpath 失败时不加入白名单（临时文件回显功能
+ * 在移动端不可用即可），绝不让启动失败。
+ */
+function resolveTmpRoot(): string | null {
+  try {
+    const dir = os.tmpdir();
+    if (!fs.existsSync(dir)) return null;
+    return fs.realpathSync(dir);
+  } catch {
+    return null;
+  }
+}
+
 /** 允许 asset 代理读取的根目录（防目录穿越/任意文件读取） */
-const ASSET_ROOTS = [PATHS.data, PATHS.plugins, PATHS.pluginsTwo, fs.realpathSync(os.tmpdir())];
+const ASSET_ROOTS = [
+  PATHS.data,
+  PATHS.plugins,
+  PATHS.pluginsTwo,
+  ...(() => { const t = resolveTmpRoot(); return t ? [t] : []; })(),
+];
 
 function isUnderAllowedRoot(abs: string): boolean {
   const target = path.resolve(abs);

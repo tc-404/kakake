@@ -293,7 +293,21 @@ function extractZipSafe(filePath: string, destDir: string): void {
     // 会写出 `\` 分隔的条目名。`/` 之外的 `\` 必须归一化：Linux/Mac 上 `\` 只是
     // 普通文件名字符，不归一会导致整包解成「名字带反斜杠的怪文件」而找不到插件根
     //（Windows 因 path.resolve 认 `\` 而侥幸正常）。
-    const rawName = String(entry.entryName ?? '').replace(/\\/g, '/');
+    // 文件名编码修正：ZIP 条目名若未设置 UTF-8 标志位（bit 11 / 0x800），
+    // adm-zip 会按 cp437 解码。Windows 中文环境打的包常用 GBK/GB18030 编码文件名，
+    // 直接解压会得到乱码（"插件文档.md" → "????ĵ.md"），插件按中文名找资源就失败。
+    // 这里在检测到未设 UTF-8 标志时，用 adm-zip 保留的原始字节按 GB18030 重新解码；
+    // 解码失败/无原始字节则沿用 adm-zip 的结果，不影响正常 UTF-8 压缩包。
+    let decodedName = String(entry.entryName ?? '');
+    const utf8Flag = Number(entry.header?.flags ?? 0) & 0x800;
+    const rawBytes = (entry as unknown as { rawEntryName?: Buffer }).rawEntryName;
+    if (!utf8Flag && Buffer.isBuffer(rawBytes) && rawBytes.length > 0) {
+      try {
+        const gb = new TextDecoder('gb18030').decode(rawBytes);
+        if (gb && !gb.includes('\uFFFD')) decodedName = gb;
+      } catch { /* 运行环境无 GB18030 解码支持，沿用 adm-zip 结果 */ }
+    }
+    const rawName = decodedName.replace(/\\/g, '/');
     if (!rawName || rawName === '.' || rawName.includes('\0')) {
       throw new Error('压缩包内存在非法条目名，已拒绝解压');
     }

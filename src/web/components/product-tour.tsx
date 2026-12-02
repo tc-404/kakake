@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useT } from '@/lib/i18n';
+import { useBrandTitle } from '@/hooks/use-brand-title';
 import { cn } from '@/lib/utils';
 import { closeConnDialog, closeSimConfig, suppressTourEscape } from './product-tour-dom';
 import { STEPS } from './product-tour-steps';
@@ -236,6 +237,7 @@ export function ProductTour() {
   const navigate = useNavigate();
   const location = useLocation();
   const t = useT();
+  const brandTitle = useBrandTitle();
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [stepIndex, setStepIndex] = useState(0);
@@ -707,7 +709,7 @@ export function ProductTour() {
             <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-500/15 text-teal-600">
               <Compass className="h-7 w-7" />
             </span>
-            <h2 className="text-xl font-bold tracking-tight text-slate-800">{t('tour.welcomeTitle')}</h2>
+            <h2 className="text-xl font-bold tracking-tight text-slate-800">{t('tour.welcomeTitle', { brand: brandTitle })}</h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
               {t('tour.welcomeP1')}
               <span className="font-semibold text-teal-700">{t('tour.welcomeTour')}</span>
@@ -850,11 +852,11 @@ export function ProductTour() {
             </button>
           </div>
 
-          <h3 className="text-base font-bold tracking-tight text-slate-800">{step ? t(step.title) : ''}</h3>
+          <h3 className="text-base font-bold tracking-tight text-slate-800">{step ? t(step.title, { brand: brandTitle }) : ''}</h3>
           <div className="mt-1.5 space-y-1.5">
             {step?.body.map((line, i) => (
               <p key={i} className="text-[13px] leading-relaxed text-slate-600">
-                {renderRich(t(line), `l${i}`)}
+                {renderRich(t(line, { brand: brandTitle }), `l${i}`)}
               </p>
             ))}
           </div>
@@ -873,7 +875,7 @@ export function ProductTour() {
               ) : (
                 <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
               )}
-              <span>{renderRich(t(step.callout.text), 'co')}</span>
+              <span>{renderRich(t(step.callout.text, { brand: brandTitle }), 'co')}</span>
             </div>
           ) : null}
 

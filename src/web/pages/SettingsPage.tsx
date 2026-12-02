@@ -68,6 +68,15 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select-menu';
 
+/**
+ * Android APK 内嵌 WebView 的标记（Kotlin 侧在 UA 里追加 KakakeAndroid/1.0）。
+ * 仅用于 UI 分支：APK 是本机独占使用，不需要外放 API / 接口代理 / 入站保护 /
+ * 登录保护这些面向多机共享场景的卡片，故在 Android 上隐藏。
+ */
+function isKakakeAndroid(): boolean {
+  return typeof navigator !== 'undefined' && /KakakeAndroid/i.test(navigator.userAgent);
+}
+
 function SettingsCard({
   title,
   description,
@@ -97,12 +106,14 @@ function SettingsCard({
       )}
     >
       <header className={cn('shrink-0', compact ? 'mb-3' : 'mb-5')}>
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-800">
+        {/* 窄屏（手机竖屏）下标题与 extra 各占一行，避免配额徽章/说明文字把标题挤到截断；
+            宽屏（sm 及以上）仍保持标题在左、extra 在右的同一行布局 */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <h2 className="min-w-0 basis-full truncate text-lg font-semibold tracking-tight text-slate-800 sm:basis-auto">
             {title}
           </h2>
           {extra ? (
-            <div className="flex min-w-0 items-center gap-2">{extra}</div>
+            <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto">{extra}</div>
           ) : null}
         </div>
         {description ? (
@@ -546,29 +557,35 @@ function RuntimeSection() {
         </div>
       </SettingsCard>
 
-      <SwitchSettingCard
-        id="publicApi"
-        title={t('settings.publicApi')}
-        description={t('settings.publicApiDesc')}
-        checked={config.publicApiEnabled}
-        onChange={(v) => setConfig((c) => ({ ...c, publicApiEnabled: v }))}
-      />
+      {/* Android 版：外放 API / 接口代理外放 API / 入站保护面向多机共享场景，
+          手机本机独占用不到，隐藏以免误开暴露本机服务 */}
+      {isKakakeAndroid() ? null : (
+        <>
+          <SwitchSettingCard
+            id="publicApi"
+            title={t('settings.publicApi')}
+            description={t('settings.publicApiDesc')}
+            checked={config.publicApiEnabled}
+            onChange={(v) => setConfig((c) => ({ ...c, publicApiEnabled: v }))}
+          />
 
-      <SwitchSettingCard
-        id="proxyApi"
-        title={t('settings.proxyApi')}
-        description={t('settings.proxyApiDesc')}
-        checked={config.proxyApiEnabled}
-        onChange={(v) => setConfig((c) => ({ ...c, proxyApiEnabled: v }))}
-      />
+          <SwitchSettingCard
+            id="proxyApi"
+            title={t('settings.proxyApi')}
+            description={t('settings.proxyApiDesc')}
+            checked={config.proxyApiEnabled}
+            onChange={(v) => setConfig((c) => ({ ...c, proxyApiEnabled: v }))}
+          />
 
-      <SwitchSettingCard
-        id="inboundGuard"
-        title={t('settings.inboundGuard')}
-        description={t('settings.inboundGuardDesc')}
-        checked={config.inboundGuard !== false}
-        onChange={(v) => setConfig((c) => ({ ...c, inboundGuard: v }))}
-      />
+          <SwitchSettingCard
+            id="inboundGuard"
+            title={t('settings.inboundGuard')}
+            description={t('settings.inboundGuardDesc')}
+            checked={config.inboundGuard !== false}
+            onChange={(v) => setConfig((c) => ({ ...c, inboundGuard: v }))}
+          />
+        </>
+      )}
 
       <SwitchSettingCard
         id="logToFile"
@@ -578,7 +595,7 @@ function RuntimeSection() {
         onChange={(v) => setConfig((c) => ({ ...c, logToFile: v }))}
       />
 
-      <LoginGuardCard />
+      {isKakakeAndroid() ? null : <LoginGuardCard />}
     </SettingsSection>
   );
 }

@@ -5,6 +5,7 @@ import { t, useT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { copyToClipboard } from '@/lib/clipboard';
 import { bindCodeScrollPassthrough } from '@/lib/code-scroll';
+import { androidSaveBlob } from '@/lib/android-download';
 
 type Props = {
   title: string;
@@ -15,6 +16,7 @@ type Props = {
 
 function downloadText(filename: string, text: string) {
   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  if (androidSaveBlob(blob, filename, blob.type)) return;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

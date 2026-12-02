@@ -68,7 +68,7 @@ export const PLUGIN_STORE_ORIGIN =
 /** 仅对接此分类名 */
 export const PLUGIN_STORE_CAT_NAME = '咔咔插件';
 
-/** GitHub 源：index.json raw 直链（可改成你自己的商店仓库） */
+/** GitHub 源：index.json raw 直链（可替换为自定义商店仓库） */
 export const GITHUB_INDEX_URL =
   'https://raw.githubusercontent.com/tc-404/kakake-plugin-main/main/index.json';
 

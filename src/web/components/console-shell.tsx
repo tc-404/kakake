@@ -5,6 +5,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, Suspense, lazy, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/utils';
+import { openExternalUrl } from '@/lib/external-link';
+import { useBrandTitle } from '@/hooks/use-brand-title';
 import { useT } from '@/lib/i18n';
 import { api, setStoredToken } from '@/lib/api';
 import { getAppearanceSnapshot, subscribeAppearance } from '@/lib/appearance';
@@ -470,6 +472,15 @@ function SidebarNav({
   );
 }
 
+/**
+ * Android APK 内嵌 WebView 的标记：Kotlin 侧在 userAgent 里追加了 KakakeAndroid/1.0。
+ * 桌面浏览器中不含此串。用于隐藏 Android 上无意义的退出登录（APK 自动登录、无登录页）。
+ */
+function isKakakeAndroid(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /KakakeAndroid/i.test(navigator.userAgent);
+}
+
 /** 取咔咔珂版本号（协议门禁接口顺带返回，轻量） */
 function useFrameworkVersion(): string {
   const [version, setVersion] = useState('');
@@ -490,31 +501,20 @@ const REPO_URL = 'https://github.com/tc-404/kakake';
 function GitHubRepoLink({ className }: { className?: string }) {
   const t = useT();
   return (
-    <a
-      href={REPO_URL}
-      target="_blank"
-      rel="noreferrer"
+    <button
+      type="button"
+      onClick={() => openExternalUrl(REPO_URL)}
       title={t('components.githubRepo')}
       aria-label={t('components.githubRepo')}
       className={cn(
-        'inline-flex items-center justify-center rounded-lg text-muted-foreground transition-colors',
+        'inline-flex cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors',
         'hover:bg-white/35 hover:text-slate-800',
         className,
       )}
     >
       <Github className="h-4 w-4" />
-    </a>
+    </button>
   );
-}
-
-/**
- * 品牌字：优先用自定义标题名；没改过（默认）时跟随语言——
- * 中文「咔咔珂」、英文「Kakake」，而不是英文界面里还顶着一个中文名。
- */
-function useBrandTitle(): string {
-  const appearance = useSyncExternalStore(subscribeAppearance, getAppearanceSnapshot, getAppearanceSnapshot);
-  const t = useT();
-  return appearance.customTitle?.trim() || t('brand.kakake');
 }
 
 function Brand({ version, title }: { version: string; title: string }) {
@@ -934,25 +934,30 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
                   < 80px → 文字也放不下，只留图标
                 - 手机 < 40%   → 两字短名；< 25% → 只留文字（收图标）；< 20% → 只留图标
               */}
-              <Button
-                variant="ghost"
-                size="sm"
-                // 图标被收掉时文字居中：这里的对齐写在 .kk-sidebar-logout 里，
-                // 用不上 Tailwind 的 justify 工具类，得走专门的两条覆盖规则
-                className={cn(
-                  'kk-sidebar-logout',
-                  mobileCenter && 'kk-sidebar-logout--center',
-                  pcCenter && 'kk-sidebar-logout--center-md',
-                )}
-                onClick={logout}
-                title={t('components.logout')}
-              >
-                <LogOut className={navIconClass} />
-                <span className={cn('min-w-0 truncate', navTextWrapClass)}>
-                  <span className={navFullClass}>{t('components.logout')}</span>
-                  <span className={navShortClass}>{t('components.logoutShort')}</span>
-                </span>
-              </Button>
+              {/* Android 版用固定密钥自动登录、没有登录页，退出登录后用户无法重新登录
+                  （App 内不给输密码的入口），会出现"退回 splash 后再也进不去"的死局。
+                  由 Kotlin 注入的 UA 标记识别，直接隐藏退出登录按钮。 */}
+              {isKakakeAndroid() ? null : (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  // 图标被收掉时文字居中：这里的对齐写在 .kk-sidebar-logout 里，
+                  // 用不上 Tailwind 的 justify 工具类，得走专门的两条覆盖规则
+                  className={cn(
+                    'kk-sidebar-logout',
+                    mobileCenter && 'kk-sidebar-logout--center',
+                    pcCenter && 'kk-sidebar-logout--center-md',
+                  )}
+                  onClick={logout}
+                  title={t('components.logout')}
+                >
+                  <LogOut className={navIconClass} />
+                  <span className={cn('min-w-0 truncate', navTextWrapClass)}>
+                    <span className={navFullClass}>{t('components.logout')}</span>
+                    <span className={navShortClass}>{t('components.logoutShort')}</span>
+                  </span>
+                </Button>
+              )}
             </div>
           </div>
         </aside>

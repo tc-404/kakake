@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 全部文件管理权限：kakake 数据必须落在 /storage/emulated/0/kakake/，
+         更新/卸载/重启都不清理，故需要外部存储读写 + 管理权限 -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- 电池优化白名单：后台 Node 服务不被系统冻结 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 仅声明能力；真正授权在用户点「安装」通知时才走系统设置 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/android_ic_launcher"
+        android:label="@string/Android_app_name"
+        android:roundIcon="@mipmap/android_ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Android_Theme"
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/android_network_security">
+
+        <activity
+            android:name=".Android_MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 新版 APK 安装中转页：透明，只判断权限并拉起系统安装器 -->
+        <activity
+            android:name=".Android_InstallApkActivity"
+            android:exported="false"
+            android:theme="@style/Android_TransparentActivity" />
+
+        <!-- 把公共下载目录里的文件以 content:// 授权给播放器/文件管理器 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/android_file_paths" />
+        </provider>
+
+        <service
+            android:name=".Android_ResourceDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 后台保活：前台服务 + WakeLock，进程退后台不被冻结 -->
+        <service
+            android:name=".Android_KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+
+</manifest>

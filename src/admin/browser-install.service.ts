@@ -99,8 +99,24 @@ function emptyJob(): InstallJob {
   };
 }
 
+/**
+ * 更新安装进度。关键并发约束：一旦本轮任务已被取消/超时（errorCode 落地），
+ * 任何后台异步回调（preflightTotal / resolveDownload 等）都不得再把 phase
+ * 覆盖回 downloading/extracting，否则会出现"phase=downloading 但 errorCode=cancelled"
+ * 的错乱状态——前端刷新会误判仍在下载，且 startInstall 被永久锁死在"进行中"。
+ * 只有 startInstall 显式重置 errorCode 后才允许写入新阶段。
+ */
 function setJob(patch: Partial<InstallJob>): void {
+  const settled = job.errorCode === 'cancelled' || job.errorCode === 'timeout';
+  if (settled && patch.phase && patch.phase !== 'error' && patch.phase !== 'idle') {
+    return;
+  }
   job = { ...job, ...patch };
+}
+
+/** 后台任务在每个 await 节点后调用：已取消则中止后续阶段推进 */
+function aborted(controller: AbortController): boolean {
+  return cancelRequested || controller.signal.aborted;
 }
 
 export function getInstallJob(): InstallJob {
@@ -415,6 +431,11 @@ async function probeInstallBlock(id: BrowserId): Promise<InstallBlock> {
 
 /** force=true 绕过缓存重新探测，用于 UI「重试探测」 */
 export async function getInstallBlocks(force = false): Promise<InstallBlocks> {
+  // Android 用 WebView 渲染引擎，不下载桌面浏览器。直接返回 OK，避免每次 status 刷新
+  // 都去请求版本 API（无意义且拖慢响应）。
+  if (process.platform === 'android') {
+    return Object.fromEntries(BROWSER_IDS.map((id) => [id, { ...BLOCK_OK }])) as InstallBlocks;
+  }
   const now = Date.now();
   if (!force && blockCache && now - blockCache.at < BLOCK_TTL_MS) return { ...blockCache.blocks };
   const entries = await Promise.all(BROWSER_IDS.map(async (id) => [id, await probeInstallBlock(id)] as const));
@@ -434,11 +455,18 @@ async function preflightTotal(url: string, signal: AbortSignal): Promise<number>
   }
 }
 
-/** total 无法从响应头 / HEAD 预检取得时为 0：percent 保持 0，前端显示不定态，不编造百分比 */
+/**
+ * 流式下载：边收边写盘，不把整包堆在内存里。
+ * 背景：CFT chrome 压缩包约 200MB，旧实现把所有 chunk 留在数组最后 Buffer.concat，
+ * 内存峰值 = 2×包体；在 Android/libnode 这种受限堆上极易 OOM 或被系统杀进程，
+ * 表现为"下载到一半就没了 / 一直无法成功"。改为 fs write stream 逐块落盘，内存恒定。
+ * total 无法从响应头 / HEAD 预检取得时为 0：percent 保持 0，前端显示不定态，不编造百分比。
+ */
 function downloadFile(url: string, dest: string, signal: AbortSignal, fallbackTotal = 0): Promise<void> {
   return new Promise((resolve, reject) => {
     const doFetch = async () => {
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      let fd: number | null = null;
       try {
         const res = await fetch(url, { signal });
         if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}`);
@@ -446,8 +474,10 @@ function downloadFile(url: string, dest: string, signal: AbortSignal, fallbackTo
         const total = Number.isFinite(headerTotal) && headerTotal > 0 ? headerTotal : fallbackTotal;
         setJob({ totalBytes: total });
         if (!res.body) throw new Error('下载响应无内容');
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        // 截断旧文件（重试场景），以追加 fd 方式逐块写入
+        fd = fs.openSync(dest, 'w');
         reader = res.body.getReader();
-        const chunks: Uint8Array[] = [];
         let received = 0;
         let lastAt = Date.now();
         let lastBytes = 0;
@@ -456,7 +486,7 @@ function downloadFile(url: string, dest: string, signal: AbortSignal, fallbackTo
           const { done, value } = await reader.read();
           if (done) break;
           if (!value) continue;
-          chunks.push(value);
+          fs.writeSync(fd, value);
           received += value.length;
           // 真实进度：已接收字节 / 总字节；总量未知时保持 0（前端按 total<=0 显示「—」）
           const patch: Partial<InstallJob> = {
@@ -473,11 +503,14 @@ function downloadFile(url: string, dest: string, signal: AbortSignal, fallbackTo
           setJob(patch);
         }
         if (signal.aborted) throw new Error('cancelled');
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, Buffer.concat(chunks));
+        fs.closeSync(fd);
+        fd = null;
         resolve();
       } catch (e) {
         try { await reader?.cancel(); } catch { /* 已中止时 cancel 可能抛错，忽略 */ }
+        if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } }
+        // 下载失败/取消后清理半截文件，避免下次误当作完整包
+        try { fs.rmSync(dest, { force: true }); } catch { /* ignore */ }
         reject(e);
       }
     };
@@ -535,6 +568,10 @@ function installDeps(): Promise<void> {
 /** 开始安装。同步校验后立即返回，下载在后台跑；进度写入 job，日志写 rootLogger。
  *  关键：不能 await 整个下载，否则 HTTP 请求会挂到安装结束，前端拿不到响应就无法即时显示进度。 */
 export async function startInstall(id: BrowserId): Promise<{ ok: boolean; message?: string }> {
+  // Android 无需下载：系统 WebView 即渲染引擎。即使有人绕过前端直接调 API 也在此拦截。
+  if (process.platform === 'android') {
+    return { ok: false, message: 'Android 版使用系统 WebView 渲染引擎，无需下载浏览器' };
+  }
   if (running || activeController || (job.phase !== 'idle' && job.phase !== 'done' && job.phase !== 'error')) {
     return { ok: false, message: '已有安装任务进行中' };
   }
@@ -545,6 +582,8 @@ export async function startInstall(id: BrowserId): Promise<{ ok: boolean; messag
     return { ok: false, message: block.reason || '当前没有可用的官方自动安装包' };
   }
   const dir = managedBrowserDir(id);
+  // 清掉上次失败残留的半解压目录，避免新包覆盖到旧结构上导致校验失败
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略清理失败 */ }
   const lock = acquireSharpInstallLock(dir, 'kakake-browser');
   if (!lock.acquired) {
     return { ok: false, message: lock.reason || '无法获取安装锁' };
@@ -581,21 +620,26 @@ async function runInstall(id: BrowserId, dir: string, controller: AbortControlle
 
   try {
     const info = await resolveDownload(id);
+    if (aborted(controller)) throw new Error('cancelled');
     // 总量优先级：流式响应 content-length → HEAD 预检 Content-Length → 都拿不到则 total=0（前端 archiveBytes 仅作展示估算）
     const preflightBytes = await preflightTotal(info.url, controller.signal);
+    if (aborted(controller)) throw new Error('cancelled');
     setJob({
       phase: 'downloading', percent: 0, totalBytes: preflightBytes,
       message: `正在下载 ${BROWSER_DEFS[id].label} ${info.version || ''}…`,
     });
     rootLogger.info(`[渲染工具] ${id} 下载地址: ${info.url.slice(0, 120)}…`);
     await downloadFile(info.url, archive, controller.signal, preflightBytes);
+    if (aborted(controller)) throw new Error('cancelled');
 
     // 下载完成后 percent 保持 100；后续阶段由前端切成 pulse 不定态 + 阶段文字，不展示假的中间百分比。
     setJob({ phase: 'extracting', percent: 100, message: '正在解压…' });
     await extract(archive, dir, BROWSER_DEFS[id].download.archive);
+    if (aborted(controller)) throw new Error('cancelled');
 
     setJob({ phase: 'deps', percent: 100, message: '正在检查运行依赖…' });
     await installDeps();
+    if (aborted(controller)) throw new Error('cancelled');
 
     setJob({ phase: 'verifying', percent: 100, message: '正在校验…' });
     if (!fs.existsSync(managedBrowserExecutable(id))) {

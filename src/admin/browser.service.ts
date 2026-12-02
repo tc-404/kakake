@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PATHS } from '../paths.js';
 import { rootLogger } from '../core/logger.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
 import {
   BROWSER_DEFS,
@@ -137,6 +138,8 @@ interface Runtime {
   idleTimer: NodeJS.Timeout | null;
   /** 是否曾有过操作（决定用 graceSec 还是 activeSec） */
   everActive: boolean;
+  /** Android WebView 渲染引擎是否已就绪（无子进程，靠 CDP 桥接） */
+  webViewActive: boolean;
 }
 
 function newRuntime(): Runtime {
@@ -149,6 +152,7 @@ function newRuntime(): Runtime {
     holders: new Map(),
     idleTimer: null,
     everActive: false,
+    webViewActive: false,
   };
 }
 
@@ -231,7 +235,7 @@ class BrowserService {
       id,
       label: BROWSER_DEFS[id].label,
       setting: { ...s },
-      running: !!r.child && !r.child.killed,
+      running: IS_ANDROID ? r.webViewActive : (!!r.child && !r.child.killed),
       pid: r.browserPid || r.child?.pid || null,
       cdpUrl: `http://127.0.0.1:${s.port}`,
       holders: [...r.holders.keys()],
@@ -245,9 +249,38 @@ class BrowserService {
   }
 
   /** 拉起浏览器进程。source 用于 plugin 模式的持有者标识 */
+  /**
+   * Android 渲染引擎：系统 WebView 经 Kotlin 桥接把 CDP 暴露在 127.0.0.1:<port>。
+   * 桌面 Chrome 二进制依赖 glibc + X11，Android 上无法运行，因此这里不 spawn 进程，
+   * 只确认桥接端口的 /json/version 就绪，把 cdpUrl 返回给插件（契约不变）。
+   */
+  private async androidStartWebView(id: BrowserId, port: number, mode: BrowserMode, source: string): Promise<StartResult> {
+    const r = this.rt(id);
+    const ready = await this.waitCdp(port, 5000);
+    if (!ready) {
+      return { ok: false, message: 'WebView 渲染引擎未就绪，请确认应用已开启调试桥接' };
+    }
+    r.startedAt = Date.now();
+    r.lastActiveAt = Date.now();
+    r.everActive = true;
+    r.browserPid = 0;
+    r.webViewActive = true;
+    if (mode === 'plugin' && source !== 'system' && source !== 'manual') {
+      r.holders.set(source, Date.now());
+    }
+    rootLogger.info(`[渲染工具] ${id} 使用 Android WebView 渲染引擎，CDP port=${port} mode=${mode}`);
+    this.scheduleIdle(id);
+    return { ok: true, id, cdpUrl: `http://127.0.0.1:${port}`, pid: 0, mode };
+  }
+
   async start(id: BrowserId, source = 'manual'): Promise<StartResult> {
     const r = this.rt(id);
     const s = this.getSettings()[id];
+
+    // Android：不下载/不启动桌面 Chrome，直接用 WebView 的 CDP 桥接端口。
+    if (IS_ANDROID) {
+      return this.androidStartWebView(id, s.port, s.mode, source);
+    }
 
     if (r.child && !r.child.killed && r.child.exitCode === null) {
       this.markActive(id);
@@ -435,6 +468,16 @@ class BrowserService {
 
   private stopProcess(id: BrowserId): boolean {
     const r = this.rt(id);
+    // Android WebView 是共享渲染引擎，不随单个 id 停止；只清本 id 的运行标记。
+    if (IS_ANDROID && r.webViewActive) {
+      r.webViewActive = false;
+      r.holders.clear();
+      r.startedAt = 0;
+      r.lastActiveAt = 0;
+      r.everActive = false;
+      if (r.idleTimer) { clearTimeout(r.idleTimer); r.idleTimer = null; }
+      return true;
+    }
     const watchdog = r.child;
     if (!watchdog) return false;
     const browserPid = r.browserPid;

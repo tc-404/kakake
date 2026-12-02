@@ -25,7 +25,7 @@ registerMessages({
   // ───────── 页面级错误边界 ─────────
   'components.errorChunk': { zh: '界面资源已更新，需要重新加载', en: 'The interface resources have been updated; a reload is required' },
   'components.errorGeneric': { zh: '这个界面加载失败了', en: 'This page failed to load' },
-  'components.errorChunkDesc': { zh: '咔咔珂刚更新过，你看到的还是上一版页面。重新加载后即可正常切换。', en: 'Kakake has just been updated; you are still viewing the previous version. Reload to switch to the new one.' },
+  'components.errorChunkDesc': { zh: '{brand}刚更新过，你看到的还是上一版页面。重新加载后即可正常切换。', en: '{brand} has just been updated; you are still viewing the previous version. Reload to switch to the new one.' },
   'components.errorGenericDesc': { zh: '已拦下这次异常，界面不会白屏。可以先重试，不行再整页刷新。', en: 'The error was caught so the screen will not go blank. You can retry first, or reload the whole page if that does not work.' },
   'components.reload': { zh: '重新加载', en: 'Reload' },
   'components.errorDetail': { zh: '错误详情（请复制后发给我）', en: 'Error details (please copy and send to me)' },

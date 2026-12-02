@@ -263,6 +263,43 @@ export class ApiController {
   }
 
   /**
+   * 图片引擎自测：用当前引擎渲染一张含中文的 SVG，返回 PNG 尺寸/字节数。
+   * 用于快速验证 SVG→PNG 全链路（字体/WASM/原生模块）是否真的可用，
+   * 而不是只看「包在不在」。前端图片引擎卡片可选展示。
+   */
+  @Post('system/sharp/selftest')
+  async systemSharpSelfTest(@Req() req: Request, @Res() res: Response) {
+    if (!checkApiAuth(req)) {
+      res.status(401).json({ code: -1, message: 'Unauthorized' });
+      return;
+    }
+    try {
+      const { requireSharp } = await import('../tools/sharp-loader.js');
+      const sharp = await requireSharp();
+      const svg = Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120">' +
+        '<rect width="320" height="120" fill="#1E3FFF"/>' +
+        '<text x="16" y="50" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="22" fill="#ffffff">Hello 中文 12345</text>' +
+        '<text x="16" y="90" font-family="Consolas, monospace" font-size="16" fill="#ffffff">STARS 1,234</text>' +
+        '</svg>', 'utf8');
+      // 诊断：报告底层用的引擎工厂名（判断 WASM sharp 是否生效）
+      const engineName = (sharp as { name?: string; versions?: { sharp?: string } }).name
+        || (sharp as { versions?: { sharp?: string } }).versions?.sharp
+        || 'unknown';
+      // density 是 sharp 渲染 SVG 的常用选项，类型里未声明（shim/原生都接受）
+      const png = await sharp(svg, { density: 144 } as Parameters<typeof sharp>[1]).png().toBuffer();
+      // 诊断用：把自测图存到 data/tmp（Android 上是公共存储软链），方便目视确认文字/颜色
+      try {
+        fs.mkdirSync(PATHS.tmp, { recursive: true });
+        fs.writeFileSync(path.join(PATHS.tmp, 'sharp-selftest.png'), png);
+      } catch { /* 写文件失败不影响自测结果 */ }
+      res.json({ ok: true, engine: engineName, bytes: png.length, width: 320, height: 120, signature: png.subarray(0, 8).toString('hex') });
+    } catch (e) {
+      res.json({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /**
    * 手动安装 / 修复图片引擎依赖（执行 npm install，单飞）。
    * 立即返回当前状态，前端轮询 GET /api/system/sharp 看进度。
    * 为什么是手动：服务器上跑 npm install 属于会动 node_modules 的重操作，
@@ -335,13 +372,15 @@ export class ApiController {
    * TTL 内直接复用已有结果。响应立即返回当前已知状态，前端可轮询几次拿到结果。
    */
   @Get('update/state')
-  updateState(@Req() req: Request, @Res() res: Response) {
+  updateState(@Req() req: Request, @Res() res: Response, @Query('skipAuto') skipAuto?: string) {
     if (!checkApiAuth(req)) {
       res.status(401).json({ code: -1, message: 'Unauthorized' });
       return;
     }
     const key = updateSessionKey(req);
-    triggerAutoCheck(key);
+    // 性能模式（低端机/安卓省电）只读本地缓存状态，不触发网络探测；
+    // 否则镜像列表会因为「不自动检查」而一直是空的，用户以为镜像源没了。
+    if (skipAuto !== '1') triggerAutoCheck(key);
     res.json(getSessionUpdateView(key));
   }
 

@@ -20,20 +20,30 @@ function applyTierClass(): void {
   document.documentElement.classList.toggle('kk-lowtier', currentTier === 'low');
 }
 
+/** 咔咔珂 Android 客户端的 WebView UA 带 KakakeAndroid 标识 */
+function isKakakeAndroid(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /KakakeAndroid/i.test(navigator.userAgent);
+}
+
 export function getPerfMode(): PerfMode {
   try {
     const raw = localStorage.getItem(MODE_KEY);
+    // 用户显式选过（包括「自动」）就完全尊重，不再套平台默认值
     if (raw === 'low' || raw === 'normal' || raw === 'auto') return raw;
   } catch {
-    return 'auto';
+    return isKakakeAndroid() ? 'low' : 'auto';
   }
-  return 'auto';
+  // Android 版默认走性能模式；桌面仍保持自动。
+  // 用户从未手动设置过时生效，一旦在设置里选过就按选择来。
+  return isKakakeAndroid() ? 'low' : 'auto';
 }
 
 export function setPerfMode(mode: PerfMode): void {
   try {
-    if (mode === 'auto') localStorage.removeItem(MODE_KEY);
-    else localStorage.setItem(MODE_KEY, mode);
+    // 「自动」也显式落盘，否则在 Android 上会重新回落到默认的性能模式，
+    // 用户选了自动却看不出效果。
+    localStorage.setItem(MODE_KEY, mode);
   } catch {
     void 0;
   }

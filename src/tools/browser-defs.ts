@@ -74,7 +74,10 @@ export const BROWSER_DEFS: Record<BrowserId, BrowserDef> = {
     managedExecutable:
       process.platform === 'win32' ? 'chrome-win64/chrome.exe'
         : process.platform === 'darwin' ? 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
-          : 'chrome-linux64/chrome',
+          // CFT 的 linux 包解压目录名随架构不同：linux64 → chrome-linux64，
+          // linux-arm64 → chrome-linux-arm64（实测 zip 中央目录确认）。写死 chrome-linux64
+          // 会导致 arm64（含 Android）解压成功后校验找不到可执行文件。
+          : (process.arch === 'arm64' ? 'chrome-linux-arm64/chrome' : 'chrome-linux64/chrome'),
     download: {
       versionApi: 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json',
       archive: 'zip',
@@ -126,9 +129,8 @@ export const BROWSER_DEFS: Record<BrowserId, BrowserDef> = {
           ? (process.arch === 'arm64'
             ? 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
             : 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing')
-          : (process.arch === 'arm64'
-            ? 'chrome-linux64/chrome'
-            : 'chrome-linux64/chrome'),
+          // 同 chrome：CFT arm64 包解压目录为 chrome-linux-arm64
+          : (process.arch === 'arm64' ? 'chrome-linux-arm64/chrome' : 'chrome-linux64/chrome'),
     download: {
       versionApi: 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json',
       archive: 'zip',

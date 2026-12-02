@@ -1,4 +1,32 @@
 import { errText } from '@/lib/server-error';
+
+/** 是否运行在 Kakake Android APK 内嵌 WebView（UA 由 Kotlin 注入） */
+function isKakakeAndroid(): boolean {
+  return typeof navigator !== 'undefined' && /KakakeAndroid/i.test(navigator.userAgent);
+}
+
+/**
+ * Android 下把字节经 JS 桥接写到公共下载目录 /storage/emulated/0/kakake/downloads/。
+ * blob: URL 的 <a download> 在 WebView 里不会触发 DownloadListener，也不落到外部存储，
+ * 用户点了下载却找不到文件——所以 Android 一律走桥接保存。
+ * @return 是否已由桥接处理（true 时调用方不要再走 <a download>）
+ */
+function saveViaKakakeBridge(bytes: Uint8Array, name: string, mime: string): boolean {
+  if (!isKakakeAndroid()) return false;
+  const bridge = (window as unknown as {
+    KakakeDownload?: { saveBytes(name: string, mime: string, base64: string): string };
+  }).KakakeDownload;
+  if (!bridge?.saveBytes) return false;
+  // 分块转 base64，避免大数组一次 spread 造成栈溢出
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  bridge.saveBytes(name, mime, btoa(binary));
+  return true;
+}
+
 export type MediaKind = 'image' | 'video' | 'audio';
 
 export type MediaDetect = {
@@ -402,6 +430,8 @@ export function localDateTxtName(d = new Date()): string {
 }
 
 export function downloadTextAsDateFile(text: string): void {
+  const name = localDateTxtName();
+  if (saveViaKakakeBridge(new TextEncoder().encode(text), name, 'text/plain;charset=utf-8')) return;
   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -417,10 +447,12 @@ export function downloadTextAsDateFile(text: string): void {
 /** 把解码出来的字节按真实类型存成文件（扩展名依据 MIME 推断） */
 export function downloadBytes(bytes: Uint8Array, mime: string, baseName = 'decoded'): void {
   const ext = EXT_BY_MIME[mime] ?? 'bin';
+  const fileName = `${baseName}-${localDateStamp()}.${ext}`;
+  if (saveViaKakakeBridge(bytes, fileName, mime || 'application/octet-stream')) return;
   const url = bytesToObjectUrl(bytes, mime || 'application/octet-stream');
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${baseName}-${localDateStamp()}.${ext}`;
+  a.download = fileName;
   a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();

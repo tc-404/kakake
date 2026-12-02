@@ -244,9 +244,20 @@ export class PluginLoader {
     PluginLoader.esmHooksRegistered = true;
     try {
       const hooksPath = path.join(PATHS.data, 'runtime', 'plugin-esm-hooks.mjs');
+      // Android 上 sharp 的原生二进制依赖 glibc，无法在 bionic 加载；
+      // 插件里 `import sharp from 'sharp'` 走 ESM 裸导入，绕不过运行时的 requireSharp 适配器。
+      // 这里把裸 specifier 'sharp' 重定向到构建时注入的纯 JS 兼容垫片，插件零改动即可用。
+      // 用 pathToFileURL 生成 file: URL，specifier 只能是精确匹配（不误伤 sharp/xxx 子路径除已知情况）。
+      const androidSharpUrl = process.platform === 'android'
+        ? pathToFileURL(path.join(PATHS.root, 'sharp-shim.mjs')).href
+        : '';
       const source = [
         "import { fileURLToPath } from 'node:url';",
         "import path from 'node:path';",
+        '',
+        ...(androidSharpUrl ? [
+          `const ANDROID_SHARP_URL = ${JSON.stringify(androidSharpUrl)};`,
+        ] : []),
         '',
         '// 咔咔珂插件 ESM 代次传播钩子（由 plugin.loader.ts 运行期生成，勿手改）：',
         '// 把父模块 URL 上的 kkg=<代次> 传播给同一插件包内的相对 import，',
@@ -257,6 +268,12 @@ export class PluginLoader {
         '// 跨兄弟目录的 import 若不传播，同一文件会裂成带 kkg / 不带 kkg 两份实例，',
         '// 各自执行顶层代码并错乱求值顺序，触发 TDZ。',
         'export async function resolve(specifier, context, next) {',
+        ...(androidSharpUrl ? [
+          '  // Android：把插件的裸 sharp 导入重定向到纯 JS 兼容垫片（sharp 原生二进制在 bionic 上加载不了）',
+          "  if (specifier === 'sharp' && ANDROID_SHARP_URL) {",
+          '    return { url: ANDROID_SHARP_URL, shortCircuit: true };',
+          '  }',
+        ] : []),
         '  const r = await next(specifier, context);',
         '  try {',
         "    if (!r || typeof r.url !== 'string' || !r.url.startsWith('file:')) return r;",

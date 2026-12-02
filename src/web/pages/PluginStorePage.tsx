@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
+import { useBrandTitle } from '@/hooks/use-brand-title';
 import type { PluginItem, StoreComment, StoreOrigin, StoreResource } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import {
@@ -29,6 +30,7 @@ import { StorePagination } from '@/components/store-pagination';
 import { QuietExternal } from '@/components/quiet-link';
 import { OPEN_GLOBAL_UPDATE_EVENT, usePageHeader } from '@/components/header-actions';
 import { errText, resText, svcText } from '@/lib/server-error';
+import { androidDownloadUrls, getKakakeDownloadBridge } from '@/lib/android-download';
 import { isEditableElement, isTourActive } from '@/lib/tour-state';
 import {
   Dialog,
@@ -376,6 +378,7 @@ const btnBareReinstall =
 
 export default function PluginStorePage() {
   const t = useT();
+  const brandTitle = useBrandTitle();
   const [origin, setOrigin] = useState<StoreOrigin>('github');
   const [customIndexUrl, setCustomIndexUrl] = useState('');
   const [resources, setResources] = useState<StoreResource[]>([]);
@@ -469,7 +472,23 @@ export default function PluginStorePage() {
     }
   }, [refreshing, load, loadInstalled]);
 
-  const handleDownloadGuide = useCallback(() => {
+  const handleDownloadGuide = useCallback(async () => {
+    // Android：先向本地后端拿「当前镜像优先 + 其他镜像 + 直连」的候选列表，
+    // 交给原生下载器逐个尝试。进度与完成路径都走任务栏通知。
+    if (getKakakeDownloadBridge()) {
+      let urls = [UPLOAD_GUIDE_VIDEO_URL];
+      try {
+        const mirror = localStorage.getItem('kakake_update_mirror') || '';
+        const r = await api.pluginStore.uploadGuideUrls(mirror);
+        if (r.ok && r.urls?.length) urls = r.urls;
+      } catch { /* 后端不可用时退回直连 */ }
+      if (androidDownloadUrls(urls, 'kakake-PR.720p.60hz.mp4', 'video/mp4')) {
+        toast.message(t('plugin-store.uploadGuideAndroid'));
+      } else {
+        toast.error(t('plugin-store.uploadGuideFailed'));
+      }
+      return;
+    }
     toast.message(t('plugin-store.uploadGuideDownloading'));
     const a = document.createElement('a');
     a.href = UPLOAD_GUIDE_VIDEO_URL;
@@ -1226,7 +1245,7 @@ export default function PluginStorePage() {
                           <div className="flex items-center justify-between gap-3">
                             <dt className="text-slate-400">{t('plugin-store.minVersionReq')}</dt>
                             <dd className={cn('font-medium', minKakakeUnmet ? 'text-rose-600' : 'text-slate-700')}>
-                              咔咔珂 ≥ {detail.min_kakake}
+                              {brandTitle} ≥ {detail.min_kakake}
                               {minKakakeUnmet ? t('plugin-store.versionTooLow') : ''}
                             </dd>
                           </div>

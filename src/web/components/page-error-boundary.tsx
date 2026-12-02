@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { t } from '@/lib/i18n';
+import { getBrandTitle } from '@/hooks/use-brand-title';
 
 /**
  * 页面级错误边界。
@@ -96,7 +97,7 @@ export class PageErrorBoundary extends Component<Props, State> {
           </p>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
             {chunk
-              ? t('components.errorChunkDesc')
+              ? t('components.errorChunkDesc', { brand: getBrandTitle() })
               : t('components.errorGenericDesc')}
           </p>
           <div className="mt-4 flex items-center justify-center gap-2">

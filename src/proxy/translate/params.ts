@@ -173,7 +173,7 @@ export interface VariantPick {
  * `variantBy` 指向的参数缺失时返回 `'*'` 变体（单变体条目）；
  * 若条目既有 variantBy 又取不到 '*'，说明调用方漏了必填的场景参数 ——
  * 这属于 missing-param，不是 unsupported，两者要区分开：
- * 前者是「你少传了东西」，后者是「这条路根本不通」。
+ * 前者是「调用方漏传了必填参数」，后者是「该协议路径本身不支持」。
  */
 export function pickVariant(
   impl: { variantBy?: string; variants: Record<string, ProxyVariant> },
@@ -330,7 +330,7 @@ export interface IdSpaceIssue {
  *
  * 野生（QQ 号）与官方（openid）之间没有官方互转通道，这是硬限制。
  * 与其假装能转换，不如在发请求前拦下来并明确告知——
- * 「你传的 123456 看着像 QQ 群号，但这条连接是官方机器人，需要群 openid」。
+ * 「传入的 123456 看着像 QQ 群号，但这条连接是官方机器人，需要群 openid」。
  * 虚假的智能比明确的报错更坑人。
  */
 export function checkIdSpaces(

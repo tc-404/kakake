@@ -13,6 +13,7 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useSessionActivity } from '@/lib/session-activity';
 import { getDeviceTier } from '@/lib/device-tier';
 import { useT } from '@/lib/i18n';
+import { installAndroidDownloadInterceptor } from '@/lib/android-download';
 // 首屏路径保持静态引入（登录页 / 登录后落地页），其余页面全部按需加载，
 // 降低低端设备首屏 JS 解析体积（LogsPage 等单页超过 1000 行源码）。
 import DashboardPage from '@/pages/DashboardPage';
@@ -165,6 +166,9 @@ function PluginHostLayout() {
 }
 
 export function App() {
+  // Android 上把所有 <a download> 兜底接到 KakakeDownload 桥接，
+  // 保证文件落到公共下载目录，进度/路径走系统通知。只装一次。
+  useEffect(() => { installAndroidDownloadInterceptor(); }, []);
   // 登录页、设置密码页、控制台共用同一套外观：在路由根部同步一次即可
   useAppearanceSync();
   // 标签标题同样挂在路由根部：插件后台 / 登录页 / 公告页都绕过 ConsoleShell，

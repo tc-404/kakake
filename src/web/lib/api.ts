@@ -37,6 +37,7 @@ import type {
 } from './simulate-types';
 import type { NavLayout } from './nav-layout';
 import { DEFAULT_API_TIMEOUT_MS } from './types';
+import { androidSaveBlob } from './android-download';
 
 const TOKEN_KEY = 'token';
 
@@ -142,6 +143,7 @@ async function downloadBlob(res: Response, fallbackName: string): Promise<void> 
   const dispo = res.headers.get('Content-Disposition') || '';
   const match = dispo.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
   const filename = match?.[1] || fallbackName;
+  if (androidSaveBlob(blob, filename, blob.type || 'application/octet-stream')) return;
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objUrl;
@@ -241,7 +243,11 @@ export type UpdateInstallState = {
   launchNote: string;
   inflight: boolean;
   job: UpdateInstallJob | null;
-  pending: { tag: string; version: string; edition: 'source' | 'portable' } | null;
+  pending: { tag: string; version: string; edition: 'source' | 'portable'; format?: string; publicPath?: string } | null;
+  /** Android APK 已复制到公共下载目录的绝对路径 */
+  apkPath?: string;
+  /** 无签名、已下载完成等待用户确认的包；确认后直接复用，不会重新下载 */
+  unsignedPending: { tag: string; version: string; mirrorId: string | null } | null;
 };
 
 export type UpdateRestartResp = {
@@ -385,6 +391,8 @@ export type BrowserRuntime = {
 
 export type BrowserStatusResponse = {
   ok: boolean;
+  /** 渲染引擎：webview=Android 系统 WebView（无需下载浏览器）；native=桌面原生 Chrome */
+  engine?: 'webview' | 'native';
   browsers: SystemBrowser[];
   /** 三浏览器安装前置校验事实 */
   installBlocks?: InstallBlocks;
@@ -503,7 +511,8 @@ export const api = {
     }),
 
   /** 更新检查（GitHub 路线）状态：进入后台读一次，后端本次会话自动检查一次 */
-  updateState: () => request<UpdateStateResp>('/api/update/state'),
+  updateState: (skipAuto = false) =>
+    request<UpdateStateResp>(`/api/update/state${skipAuto ? '?skipAuto=1' : ''}`),
   /** 手动 ping / 测试访问：不传 mirrorIds = 一键 Ping 全部；传单个 = 测试该镜像 */
   updatePing: (mirrorIds?: string[]) =>
     request<UpdateStateResp>('/api/update/ping', {
@@ -1294,6 +1303,11 @@ export const api = {
   },
 
   pluginStore: {
+    /** 教程视频候选下载地址：当前镜像优先，其余镜像与直连兜底 */
+    uploadGuideUrls: (mirror?: string) =>
+      request<{ ok: boolean; urls: string[] }>(
+        `/api/plugin-store/upload-guide-urls${mirror ? `?mirror=${encodeURIComponent(mirror)}` : ''}`,
+      ),
     origin: () =>
       request<{ ok: boolean; origin?: 'kakake' | 'github' | 'custom'; customIndexUrl?: string; message?: string }>(
         '/api/plugin-store/origin',

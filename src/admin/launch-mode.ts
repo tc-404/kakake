@@ -43,6 +43,10 @@ export function detectEdition(): Edition {
 }
 
 /** 便携包 / 源码包对应的平台标识（用于选择 Release 资产） */
+export function isAndroidRuntime(): boolean {
+  return process.platform === 'android';
+}
+
 export function currentPlatformToken(): 'win' | 'linux' | 'other' {
   if (process.platform === 'win32') return 'win';
   if (process.platform === 'linux' || process.platform === 'android') return 'linux';

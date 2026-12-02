@@ -34,6 +34,7 @@ import {
 import { usePageHeader } from '@/components/header-actions';
 import { t, useT } from '@/lib/i18n';
 import { errText, resText } from '@/lib/server-error';
+import { androidSaveBlob } from '@/lib/android-download';
 
 function randomAccessToken(): string {
   const bytes = new Uint8Array(16);
@@ -56,6 +57,7 @@ function connectionsExportName(): string {
 /** 把对象当 JSON 文件存下来 */
 function downloadJson(filename: string, data: unknown): void {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  if (androidSaveBlob(blob, filename, blob.type)) return;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

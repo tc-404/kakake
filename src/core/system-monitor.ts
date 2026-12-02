@@ -1,5 +1,6 @@
 import os from 'node:os';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import { PATHS } from '../paths.js';
 import { getFrameworkVersion } from '../admin/agreement.service.js';
 import {
@@ -10,8 +11,25 @@ import {
   getPhysicalCpuCount,
   getRuntimeKind,
   getRuntimeLabel,
+  IS_ANDROID,
 } from './runtime-env.js';
 import { collectProcessTreeMemory } from './process-tree.js';
+
+/**
+ * Android 上 process.cpuUsage() 恒为 0（libnode 的 UV 拿不到 ru_utime/ru_stime）。
+ * 改读 /proc/self/stat 的 utime+stime（字段 14/15，单位 clock tick，通常 100Hz）。
+ */
+function readSelfCpuTicks(): number {
+  try {
+    const s = fsSync.readFileSync('/proc/self/stat', 'utf8');
+    // comm 字段可能含空格/括号，从最后一个 ')' 之后切
+    const fields = s.slice(s.lastIndexOf(')') + 2).trim().split(/\s+/);
+    return (Number(fields[11]) || 0) + (Number(fields[12]) || 0);
+  } catch {
+    return 0;
+  }
+}
+const CPU_CLK_TCK = 100;
 
 export type SystemMetrics = {
   time: number;
@@ -83,30 +101,37 @@ export type SystemMetrics = {
   }[];
 };
 
-let prevCpu = process.cpuUsage();
+let prevCpu: number | NodeJS.CpuUsage = process.cpuUsage();
 let prevHr = process.hrtime.bigint();
 let cpuPrimed = false;
 
 function sampleProcessCpuPercent(): number {
+  const read = (): number | NodeJS.CpuUsage =>
+    IS_ANDROID ? readSelfCpuTicks() : process.cpuUsage();
   if (!cpuPrimed) {
-    prevCpu = process.cpuUsage();
+    prevCpu = read();
     prevHr = process.hrtime.bigint();
     cpuPrimed = true;
     return 0;
   }
 
-  const diff = process.cpuUsage(prevCpu);
+  const nowCpu = read();
   const nowHr = process.hrtime.bigint();
   const elapsedNs = Number(nowHr - prevHr);
-  prevCpu = process.cpuUsage();
+  let usedUs: number;
+  if (IS_ANDROID) {
+    usedUs = ((nowCpu as unknown as number) - (prevCpu as unknown as number)) / CPU_CLK_TCK * 1e6;
+  } else {
+    const diff = process.cpuUsage(prevCpu as NodeJS.CpuUsage);
+    usedUs = diff.user + diff.system;
+  }
+  prevCpu = nowCpu;
   prevHr = nowHr;
 
   if (!Number.isFinite(elapsedNs) || elapsedNs <= 0) return 0;
-  // user/system 为微秒；elapsed 为纳秒
   const elapsedUs = elapsedNs / 1000;
-  // 用物理核数归一：安卓的在线核数会随负载抖动，拿它做分母会让曲线无故跳动
   const cores = getPhysicalCpuCount();
-  const percent = ((diff.user + diff.system) / elapsedUs) * 100 / cores;
+  const percent = (usedUs / elapsedUs) * 100 / cores;
   return Math.max(0, Math.min(100, Math.round(percent * 10) / 10));
 }
 
@@ -116,7 +141,28 @@ function clampPercent(n: number): number {
 }
 
 /** 累计所有核心的 idle 与 total 时钟节拍 */
+/** Android 的 libnode 上 os.cpus() 返回空数组/全 0，改读 /proc/stat 的 cpu 总行 */
+function readProcStatTotals(): { idle: number; total: number } | null {
+  try {
+    const line = fsSync.readFileSync('/proc/stat', 'utf8').split('\n')[0] || '';
+    const m = line.match(/^cpu\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/);
+    if (!m) return null;
+    const v = m.slice(1).map(Number);
+    // user nice system idle iowait irq softirq steal guest guest_nice
+    const user = v[0] + v[1] + v[7] + v[8]; // guest 已含在 user 里，避免重复
+    const idle = v[3] + v[4];
+    const total = user + v[2] + idle + v[5] + v[6];
+    return { idle, total };
+  } catch {
+    return null;
+  }
+}
+
 function cpuTotals(): { idle: number; total: number } {
+  if (IS_ANDROID) {
+    const p = readProcStatTotals();
+    if (p) return p;
+  }
   let idle = 0;
   let total = 0;
   for (const cpu of os.cpus()) {
@@ -340,7 +386,7 @@ function platformLabel(platform: string, release: string): string {
  * 若共用基线，两个不同节奏的调用方会互相把对方的「上一帧」冲掉，占用率就会乱跳。
  * ────────────────────────────────────────────────────────────────────────── */
 
-let liveProcPrevCpu = process.cpuUsage();
+let liveProcPrevCpu: number | NodeJS.CpuUsage = process.cpuUsage();
 let liveProcPrevHr = process.hrtime.bigint();
 let liveProcPrimed = false;
 let liveSysPrevTotals = cpuTotals();
@@ -373,21 +419,30 @@ export type LiveMetrics = {
 };
 
 function sampleLiveProcessCpuPercent(reset: boolean): number {
+  const read = (): number | NodeJS.CpuUsage =>
+    IS_ANDROID ? readSelfCpuTicks() : process.cpuUsage();
   if (reset || !liveProcPrimed) {
-    liveProcPrevCpu = process.cpuUsage();
+    liveProcPrevCpu = read();
     liveProcPrevHr = process.hrtime.bigint();
     liveProcPrimed = true;
     return 0;
   }
-  const diff = process.cpuUsage(liveProcPrevCpu);
+  const nowCpu = read();
   const nowHr = process.hrtime.bigint();
   const elapsedNs = Number(nowHr - liveProcPrevHr);
-  liveProcPrevCpu = process.cpuUsage();
+  let usedUs: number;
+  if (IS_ANDROID) {
+    usedUs = ((nowCpu as unknown as number) - (liveProcPrevCpu as unknown as number)) / CPU_CLK_TCK * 1e6;
+  } else {
+    const diff = process.cpuUsage(liveProcPrevCpu as NodeJS.CpuUsage);
+    usedUs = diff.user + diff.system;
+  }
+  liveProcPrevCpu = nowCpu;
   liveProcPrevHr = nowHr;
   if (!Number.isFinite(elapsedNs) || elapsedNs <= 0) return 0;
   const elapsedUs = elapsedNs / 1000;
   const cores = getPhysicalCpuCount();
-  const percent = ((diff.user + diff.system) / elapsedUs) * 100 / cores;
+  const percent = (usedUs / elapsedUs) * 100 / cores;
   return Math.max(0, Math.min(100, Math.round(percent * 10) / 10));
 }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 控制台跑在本机 127.0.0.1；头像等第三方 CDN 为 http 明文，
+         Android 9+ 默认拦截。kakake 是工具型 App，全量放行明文。 -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

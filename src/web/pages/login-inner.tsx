@@ -9,9 +9,15 @@ import { AmbientVideo } from '@/components/ambient-video';
 import { BackgroundPresetLayer } from '@/components/background-preset-layer';
 import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
+import { useBrandTitle } from '@/hooks/use-brand-title';
 import { errText, resText, svcText } from '@/lib/server-error';
 
 type Phase = 'checking' | 'form' | 'submitting' | 'entering';
+
+/** Android APK 内嵌 WebView 的标记；该版本本机独占，登录不校验密码内容，允许空输入。 */
+function isKakakeAndroid(): boolean {
+  return typeof navigator !== 'undefined' && /KakakeAndroid/i.test(navigator.userAgent);
+}
 
 function targetToast(target: string, t: (k: string) => string): { title: string; description: string } {
   if (target === '/announcement') {
@@ -26,6 +32,7 @@ function targetToast(target: string, t: (k: string) => string): { title: string;
 export default function LoginPageInner() {
   const navigate = useNavigate();
   const t = useT();
+  const brandTitle = useBrandTitle();
   const [searchParams] = useSearchParams();
   const [token, setToken] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -124,7 +131,8 @@ export default function LoginPageInner() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!token.trim() || phase === 'submitting' || phase === 'entering') return;
+    // Android 版允许空密码直接登录（服务端同样放行任意输入）；桌面端仍要求非空。
+    if ((!isKakakeAndroid() && !token.trim()) || phase === 'submitting' || phase === 'entering') return;
     setError('');
     setPhase('submitting');
     try {
@@ -188,7 +196,7 @@ export default function LoginPageInner() {
         />
 
         <div className="relative z-10 mt-1 text-center">
-          <h1 className="kk-logo-text text-3xl font-bold tracking-tight">{t('brand.kakake')}</h1>
+          <h1 className="kk-logo-text text-3xl font-bold tracking-tight">{brandTitle}</h1>
           <p className="mt-1.5 text-sm text-slate-500/80">{t('login.enterKeyPrompt')}</p>
         </div>
 
@@ -234,10 +242,10 @@ export default function LoginPageInner() {
 
           <button
             type="submit"
-            disabled={busy || !token.trim()}
+            disabled={busy || (!isKakakeAndroid() && !token.trim())}
             className={cn(
               'mt-1 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium backdrop-blur-sm transition-all duration-300',
-              token.trim()
+              (isKakakeAndroid() || token.trim())
                 ? 'border border-teal-400/60 bg-teal-500/15 text-teal-700 shadow-sm hover:-translate-y-0.5 hover:border-teal-400/80 hover:bg-teal-500/25 hover:shadow-md active:translate-y-0'
                 : 'cursor-not-allowed border border-white/30 bg-white/35 text-slate-400',
             )}

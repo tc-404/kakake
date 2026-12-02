@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Body, Req, Res, Query } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { rootLogger } from '../core/logger.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { isRequestAuthed } from './auth.middleware.js';
 import { browserService } from './browser.service.js';
 import { cancelInstall, detectBrowsers, getInstallBlocks, getInstallJob, startInstall, uninstall } from './browser-install.service.js';
@@ -37,6 +38,9 @@ export class BrowserApiController {
     });
     res.json({
       ok: true,
+      // Android 用系统 WebView 作渲染引擎（桌面 Chrome 依赖 glibc+X11 无法在 Android 运行），
+      // 前端据此隐藏下载入口并展示 WebView 引擎说明。
+      engine: IS_ANDROID ? 'webview' : 'native',
       browsers,
       installBlocks,
       runtimes,

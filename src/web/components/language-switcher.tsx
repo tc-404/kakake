@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
  *
  * 这是**实例级**设置：点了写进服务端的 data/language.json，同时经 /api/events
  * 广播给所有在线会话——改完不只有自己这边变，别人那边一起切。
- * 存盘失败会回滚并弹提示，不会出现「我这边英文、刷新又变回去」。
+ * 存盘失败会回滚并弹提示，不会出现「当前切到英文、刷新后又变回去」。
  */
 export function LanguageSwitcher({ className }: { className?: string }) {
   // 快照含 saving：只订阅 lang 的话保存结束后不重渲染，按钮会卡在 disabled

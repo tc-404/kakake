@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { createHmac, randomBytes } from 'node:crypto';
 import { getSessionSecret, matchesAuthKey } from './auth-key.js';
 import { describeRemoteAddress, remoteAddressOf } from '../core/net-address.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { rootLogger } from '../core/logger.js';
 import type { LoginBlockReason, LoginGuardVerdict } from './login-throttle.js';
 import {
@@ -17,10 +18,15 @@ import {
 
 export const SESSION_COOKIE = 'kakake_session';
 
-/** 无互动空闲超时：距上次互动满 30 分钟则失效 */
-export const SESSION_IDLE_MS = 30 * 60 * 1000;
-/** 绝对上限：自登录起最多 3 小时，即使一直操作也强制退出 */
-export const SESSION_ABSOLUTE_MS = 3 * 60 * 60 * 1000;
+/**
+ * 无互动空闲超时：桌面 30 分钟失效。
+ * Android 版（APK / Termux）：用户是本机独占使用，没有多人共机场景，
+ * 超时踢登录只会打断使用（后台保活期间被踢要重新输密码），故关闭——
+ * 用一个足够大的值等效「永不超时」。
+ */
+export const SESSION_IDLE_MS = IS_ANDROID ? 365 * 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
+/** 绝对上限：桌面自登录起最多 3 小时；Android 版同样关闭 */
+export const SESSION_ABSOLUTE_MS = IS_ANDROID ? 366 * 24 * 60 * 60 * 1000 : 3 * 60 * 60 * 1000;
 
 /** @deprecated 兼容旧引用，等同空闲超时 */
 export const SESSION_TTL_MS = SESSION_IDLE_MS;

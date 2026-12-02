@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="Android_app_name">咔咔珂</string>
+    <string name="Android_notif_channel_name">资源下载</string>
+    <string name="Android_notif_channel_desc">下载可选资源时的进度通知</string>
+</resources>

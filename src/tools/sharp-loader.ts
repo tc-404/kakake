@@ -51,9 +51,22 @@ export function projectSharpDepsDir(): string {
   return PATHS.root;
 }
 
-/** 按优先级排列的候选位置：共享目录 → 项目根 → 由 Node 自行解析（返回 null 表示裸 import） */
+/**
+ * APK 构建时预置 sharp 的位置：<项目根>/runtime-deps/node_modules。
+ * 之所以不在 data/runtime-deps：data 整个软链到公共目录 /storage/emulated/0/kakake/data，
+ * 资源解压时刻意排除 data/（避免覆盖用户数据），预置包放那里会在解压时被跳过/清掉。
+ * 因此 Android 上把它作为独立候选目录。
+ */
+export function bundledSharpDepsDir(): string {
+  return path.join(PATHS.root, SHARP_DEPS_DIR_NAME);
+}
+
+/** 按优先级排列的候选位置：共享目录 → 项目根 → APK 内置预置 → 由 Node 自行解析 */
 export function sharpSearchDirs(): string[] {
-  return [sharedSharpDepsDir(), projectSharpDepsDir()];
+  const dirs = [sharedSharpDepsDir(), projectSharpDepsDir()];
+  // Android 版：加入 APK 内置预置位置（构建时下载好打进包里的 sharp）。
+  if (process.platform === 'android') dirs.push(bundledSharpDepsDir());
+  return dirs;
 }
 
 /** 只缓存成功结果；失败立即释放，装好即生效 */
@@ -173,6 +186,22 @@ async function tryLoadFrom(dir: string | null): Promise<LoadAttempt> {
 }
 
 async function attempt(): Promise<SharpLoadResult> {
+  // Android：sharp 原生二进制依赖 glibc，无法在 bionic 上加载。
+  // 优先用零原生依赖的纯 JS 引擎（pngjs + jpeg-js），接口同形状，上层零改动。
+  if (process.platform === 'android') {
+    const { tryJsImageEngine } = await import('./js-image-engine.js');
+    const js = await tryJsImageEngine();
+    if (js) {
+      return {
+        ok: true,
+        sharp: js.sharp,
+        version: js.version,
+        vips: 'pure-js',
+        from: 'Android 纯 JS 图片引擎（pngjs + jpeg-js）',
+      };
+    }
+  }
+
   let lastError = '';
   for (const dir of sharpSearchDirs()) {
     if (!hasSharpPackageAt(dir)) continue;

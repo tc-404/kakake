@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 用 framework 主题，不用 AppCompat：AppCompatDelegate 会把 WebView 的
+         TYPE_FLOATING ActionMode 再包一层 Toolbar 式菜单，于是系统原生选择框旁边
+         还会多出几个白底方块。framework Activity + Material 主题只走系统那套。 -->
+    <style name="Android_Theme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:statusBarColor">@color/android_action_mode_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:background">@color/android_action_mode_bg</item>
+        <item name="android:colorAccent">#0F9D8A</item>
+    </style>
+
+    <!-- 安装 APK 的透明中转页：不显示界面，只判断权限并拉起系统安装器 -->
+    <style name="Android_TransparentActivity" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

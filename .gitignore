@@ -16,6 +16,17 @@ dist/
 # 配套公钥在 src/update/verify-keys.ts（公钥可公开）。
 kakake-sign.key
 
+# Android 发布签名密钥：绝不可入库！只留本地。
+src/Android/keystore/
+src/Android/local.properties
+# Android 构建产物（历史遗留：早期版本曾输出到 src/Android/build/，约 600MB）
+src/Android/build/
+src/Android/.gradle/
+src/Android/.cxx/
+src/Android/.kotlin/
+# 构建时由 scripts/android-build.mjs 从桌面端产物自动生成，不入库
+src/Android/src/main/assets/nodejs-project/
+
 # 接口代理：上游仓库的解压副本（约 1.5MB）。三份 *.json 快照是构建产物，必须入库；
 # _napcat/ _botdocs/ _raw/ 只是它们的解析输入，删掉后跑 build-proxy-sources.mjs 前需重新下载。
 src/proxy/registry/_sources/_napcat/

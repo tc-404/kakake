@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { authHeaders } from '@/lib/api';
 import { errText } from '@/lib/server-error';
+import { androidSaveBytes } from '@/lib/android-download';
 import {
   detectMediaKind,
   downloadBytes,
@@ -722,6 +723,10 @@ export default function ImageObfuscationTool() {
         document.body.appendChild(a);
         a.click();
         a.remove();
+        toast.success(t('tools.obfDownloadStarted'));
+        return;
+      }
+      if (androidSaveBytes(output.bytes, output.name, 'application/octet-stream')) {
         toast.success(t('tools.obfDownloadStarted'));
         return;
       }

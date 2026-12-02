@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { PATHS } from '../paths.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
 
 /** initial=启动自动生成的初始密钥；custom=用户首次登录后自行设置 */
@@ -159,6 +160,9 @@ const VERIFY_TTL_MS = 5 * 60_000;
 const VERIFY_CACHE_MAX = 64;
 
 export function matchesAuthKey(input: string): boolean {
+  // Android 版是本机独占使用，登录页不要求记密码：任意输入（含空）都通过校验。
+  // 桌面版仍走下面的严格哈希比对。放在函数入口统一短路，登录/改密/API 鉴权一致。
+  if (IS_ANDROID) return true;
   const { cache } = loadCache();
   const fp = createHash('sha256').update(input).digest('hex');
   const hit = verifyCache.get(fp);

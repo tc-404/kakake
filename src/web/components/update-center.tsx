@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type UpdateChannel, type UpdateStateResp, type UpdateVersionInfo } from '@/lib/api';
+import { openExternalUrl } from '@/lib/external-link';
 import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { getDeviceTier } from '@/lib/device-tier';
@@ -99,12 +100,13 @@ function setSelectedVersion(tag: string): void {
 let refreshInflight = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-async function refresh(): Promise<void> {
+async function refresh(skipAuto = false): Promise<void> {
   // 同时触发（挂载 + 切回前台 + 打开悬浮窗）时只发一次请求
   if (refreshInflight) return;
   refreshInflight = true;
   try {
-    shared = await api.updateState();
+    // 性能模式只读缓存状态，不触发网络探测；镜像列表照常显示
+    shared = await api.updateState(skipAuto);
     emit();
   } catch {
     /* 保持原状 */
@@ -237,14 +239,16 @@ function useUpdateState(): UpdateStateResp | null {
      * 所以这里不会造成额外请求风暴，却能让期间发布的新版本及时亮起 NEW。
      */
     const onWake = () => {
-      if (getDeviceTier() === 'low') return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void refreshAndPoll();
+      // 性能模式只补拉缓存状态，不做网络探测；镜像源不会因为省电而消失
+      if (getDeviceTier() === 'low') void refresh(true);
+      else void refreshAndPoll();
     };
     document.addEventListener('visibilitychange', onWake);
     window.addEventListener('focus', onWake);
-    // 性能模式：不主动检查更新（省网络、避免无 GPU 机器卡顿）；手动「检查更新」仍可用。
-    if (getDeviceTier() !== 'low') ensureAutoStarted();
+    // 性能模式：不主动 ping（省网络），但上线就要拿到镜像清单。
+    if (getDeviceTier() === 'low') void refresh(true);
+    else ensureAutoStarted();
     return () => {
       listeners.delete(l);
       document.removeEventListener('visibilitychange', onWake);
@@ -746,8 +750,9 @@ function UpdatePopover({
     // 打开悬浮窗时同步一次更新状态：若距上次检查已超过 TTL，后端会重新访问镜像，
     // 结果回来后侧边栏的 NEW 会立刻亮起；安装进度也一并同步。
     void refreshInstall();
-    // 性能模式：不主动检查更新；手动「检查更新」仍可用。
-    if (getDeviceTier() !== 'low') void refreshAndPoll();
+    // 性能模式：只读缓存状态填充镜像列表，不主动 ping；手动「检查更新」仍可用。
+    if (getDeviceTier() === 'low') void refresh(true);
+    else void refreshAndPoll();
   }, []);
 
   const doInstall = useCallback(() => {
@@ -817,7 +822,7 @@ function UpdatePopover({
         : 'bg-slate-300';
 
   // 只提醒「从别的通道切到预发布」：当前就在 beta/rc 上追同通道更新时不再重复警示；
-  // 另外 no-update + 未显式选版本时 selVersion 只是当前版本，不该弹「你选了预发布」。
+  // 另外 no-update + 未显式选版本时 selVersion 只是当前版本，不该弹「已选预发布」提示。
   const selectedPrerelease =
     !!selVersion &&
     selVersion.channel !== 'stable' &&
@@ -1062,15 +1067,14 @@ function UpdatePopover({
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
             {releaseHref ? (
-              <a
-                href={releaseHref}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded px-1 py-1 text-[12px] font-medium text-teal-700 transition-colors hover:text-teal-800 hover:underline"
+              <button
+                type="button"
+                onClick={() => openExternalUrl(releaseHref)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-1 text-[12px] font-medium text-teal-700 transition-colors hover:text-teal-800 hover:underline"
               >
                 <ExternalLink className="h-3 w-3" />
                 {t('uc.viewRelease')}
-              </a>
+              </button>
             ) : null}
             <div data-tour="uc-version" className="inline-flex items-center">
               {isCustomTarget ? (

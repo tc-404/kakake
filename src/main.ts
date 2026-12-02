@@ -33,6 +33,7 @@ import {
   resolvePublicHostSync,
 } from './core/public-address.js';
 import {
+  IS_ANDROID,
   IS_TERMUX,
   TERMUX_PREFIX,
   describeRuntime,
@@ -683,7 +684,9 @@ async function bootstrap() {
   // 原话「会话：无互动 30 分钟退出」被不少新手读成「框架会自动退出」——
   // 这里把主语说清楚：退出的是登录状态，进程一直在跑
   rootLogger.info(
-    '登录有效期：30 分钟无操作自动退出登录（仅退出登录，框架不会关闭）· 单次登录最长 3 小时 · 重启框架需重新登录',
+    IS_ANDROID
+      ? '登录有效期：Android 版不自动超时退出登录（仅退出登录，框架不会关闭）· 重启框架后需重新登录'
+      : '登录有效期：30 分钟无操作自动退出登录（仅退出登录，框架不会关闭）· 单次登录最长 3 小时 · 重启框架需重新登录',
   );
 
   // ===== 屏幕横幅：地址 / 登录密钥 / 快捷登录，不进日志文件 =====

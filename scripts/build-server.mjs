@@ -19,7 +19,7 @@ const ENTRY = path.join(ROOT, 'src', 'main.ts');
 // —— esbuild 临时目录重定向（与 scripts/ensure-web.mjs 同款修复）——
 // esbuild 的 JS 端要把内容交给 Go 二进制时，会先在 os.tmpdir() 下写一个临时文件
 // （名字形如 esbuild-<64 位随机>），Go 端处理完负责 os.Remove 掉。Windows 上
-// os.tmpdir() 就是 %TEMP%（C:\Users\<你>\AppData\Local\Temp），一旦这个目录被
+// os.tmpdir() 就是 %TEMP%（C:\Users\<用户名>\AppData\Local\Temp），一旦这个目录被
 // 「受控文件夹访问」、杀软实时扫描或同步盘占用，Go 端删除就会拿 ERROR_ACCESS_DENIED，
 // 错误原文是：remove ...\esbuild-xxxx: Access is denied —— 构建直接 exit 1。
 // 本项目在构建前把 TMP/TEMP/TMPDIR 指到项目内目录绕开；可用 KAKAKE_BUILD_TMP=<目录> 覆盖。
