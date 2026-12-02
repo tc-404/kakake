@@ -19,6 +19,8 @@ import { installAndroidDownloadInterceptor } from '@/lib/android-download';
 import DashboardPage from '@/pages/DashboardPage';
 import LoginPage from '@/pages/LoginPage';
 
+const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
+
 /**
  * 各页面的动态 import。放在一张表里，预取与渲染共用同一份 ——
  * 预取过的模块会被缓存下来，切界面时可以直接同步渲染（见 Page）。
@@ -38,7 +40,7 @@ const PAGE_LOADERS = {
   sponsors: () => import('@/pages/SponsorsPage'),
   settings: () => import('@/pages/SettingsPage'),
   announcement: () => import('@/pages/AnnouncementPage'),
-  setupPassword: () => import('@/pages/SetupPasswordPage'),
+  ...(ANDROID_NO_LOGIN ? {} : { setupPassword: () => import('@/pages/SetupPasswordPage') }),
 } as const;
 
 type LoaderKey = keyof typeof PAGE_LOADERS;
@@ -192,10 +194,10 @@ export function App() {
           组件内部 Portal 到 #kk-portal-root，才压得住同样 Portal 出去的弹窗。 */}
       <WatermarkLayer />
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
+        {ANDROID_NO_LOGIN ? null : <Route path="/login" element={<LoginPage />} />}
         {/* 独立页不套控制台外壳，保持固定布局（内容与原来一致） */}
         <Route path="/announcement" element={<LazyPage fixed><Page pageKey="announcement" /></LazyPage>} />
-        <Route path="/setup-password" element={<LazyPage fixed><Page pageKey="setupPassword" /></LazyPage>} />
+        {ANDROID_NO_LOGIN ? null : <Route path="/setup-password" element={<LazyPage fixed><Page pageKey="setupPassword" /></LazyPage>} />}
 
         {/* 插件宿主：与控制台平级的独立路由 */}
         <Route element={<PluginHostLayout />}>

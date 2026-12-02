@@ -11,6 +11,9 @@ export type KakakeDownloadBridge = {
   saveBytes?: (name: string, mime: string, base64: string) => string;
   downloadUrl?: (url: string, name: string, mime: string) => string;
   downloadUrls?: (urlsJson: string, name: string, mime: string) => string;
+  downloadMedia?: (bodyJson: string, name: string, mime: string) => string;
+  taskProgress?: (key: string, title: string, percent: number, detail: string) => string;
+  taskDone?: (key: string, title: string, ok: boolean, detail: string) => string;
   apkReady?: (path: string, version: string) => string;
   downloadsDir?: () => string;
 };
@@ -50,6 +53,27 @@ export function androidDownloadUrls(urls: string[], name: string, mime: string):
     }
   } catch { /* 桥接异常按未处理返回 */ }
   return false;
+}
+
+/** 视频解析下载：本机后端代理流式下载，原生侧显示真实进度条 */
+export function androidDownloadMedia(body: Record<string, unknown>, name: string, mime: string): boolean {
+  const bridge = getKakakeDownloadBridge();
+  if (!bridge?.downloadMedia) return false;
+  try {
+    bridge.downloadMedia(JSON.stringify(body), name, mime);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 后台任务进度（插件安装 / 在线更新），无桥接时静默 no-op */
+export function androidTaskProgress(key: string, title: string, percent: number, detail = ''): void {
+  try { getKakakeDownloadBridge()?.taskProgress?.(key, title, Math.round(percent), detail); } catch { /* ignore */ }
+}
+
+export function androidTaskDone(key: string, title: string, ok: boolean, detail = ''): void {
+  try { getKakakeDownloadBridge()?.taskDone?.(key, title, ok, detail); } catch { /* ignore */ }
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

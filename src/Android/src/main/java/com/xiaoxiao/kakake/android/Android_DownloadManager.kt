@@ -196,4 +196,95 @@ object Android_DownloadManager {
             tmp?.takeIf { it.exists() }?.delete()
         }
     }
+
+    /**
+     * 视频解析下载：字节由本机后端代理（带 Cookie/Referer），走 POST 拿流式响应。
+     * 原生侧直接读流并更新任务栏进度条，避免 Web 先把整段视频读进内存再写盘。
+     */
+    fun androidDownloadMediaPost(
+        context: Context,
+        bodyJson: String,
+        fallbackName: String,
+        mime: String,
+    ) {
+        androidScope.launch {
+            val notifId = Android_DownloadNotifier.androidNewId()
+            Android_DownloadNotifier.androidIndeterminate(
+                context.applicationContext, notifId, fallbackName, "准备下载")
+            var conn: HttpURLConnection? = null
+            var tmp: File? = null
+            try {
+                conn = (URL("http://127.0.0.1:${Android_NodeRuntime.androidPort}/api/tools/media-download")
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
+                    doOutput = true
+                    // 后端 Nest body parser 只接 application/json，带 charset 会被判空 body
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    Android_DownloadNotifier.androidFailed(
+                        context.applicationContext, notifId, fallbackName, "下载失败 HTTP $code")
+                    return@launch
+                }
+
+                val dispo = conn.getHeaderField("Content-Disposition").orEmpty()
+                val name = Regex("filename\\*?=(?:UTF-8''|\")?([^\";]+)", RegexOption.IGNORE_CASE)
+                    .find(dispo)?.groupValues?.get(1)?.trim('"')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: fallbackName
+                val safeName = name.replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                val dest = File(androidDownloadsDir(), safeName)
+                val total = conn.contentLengthLong
+                tmp = File(dest.absolutePath + ".part")
+                tmp.parentFile?.mkdirs()
+
+                var received = 0L
+                var lastTime = System.currentTimeMillis()
+                FileOutputStream(tmp).use { out ->
+                    conn.inputStream.use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            received += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastTime >= 300) {
+                                lastTime = now
+                                if (total > 0) {
+                                    val pct = (received * 100 / total).toInt().coerceIn(0, 99)
+                                    Android_DownloadNotifier.androidProgress(
+                                        context.applicationContext, notifId, safeName, pct, "正在下载")
+                                } else {
+                                    Android_DownloadNotifier.androidIndeterminate(
+                                        context.applicationContext, notifId, safeName,
+                                        "正在下载 ${received / 1024} KB")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (dest.exists()) dest.delete()
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                val resultMime = conn.contentType?.takeIf { it.isNotBlank() } ?: mime
+                Android_DownloadNotifier.androidDone(
+                    context.applicationContext, notifId, safeName, dest.absolutePath, resultMime)
+            } catch (e: Exception) {
+                Log.w(TAG, "媒体代理下载失败: ${e.message}")
+                Android_DownloadNotifier.androidFailed(
+                    context.applicationContext, notifId, fallbackName, e.message ?: "未知错误")
+                tmp?.takeIf { it.exists() }?.delete()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
 }

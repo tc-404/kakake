@@ -22,6 +22,17 @@ const ALLOWED_HOST_SUFFIXES = [
   'bilivideo.cn',
   'hdslb.com',
   'bilibili.com',
+  'bilibili.cn',
+  'bilibili.cc',
+  'bilibili.net',
+  'bilibili.tv',
+  'biliintl.com',
+  'acg.tv',
+  'b23.tv',
+  'bili2233.cn',
+  'bili22.cn',
+  'bili23.cn',
+  'bili33.cn',
   // 小红书：国内 xiaohongshu.com / 国际版 rednote.com（境外账号会被自动跳到后者）；
   // 短链两组 xhslink.* 与 xhsurl.*；媒体直链在 xhscdn.*
   'xhscdn.com',

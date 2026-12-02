@@ -178,6 +178,9 @@ export function clearSessionCookie(): string {
 }
 
 export function isRequestAuthed(req: Request): boolean {
+  // Android 版是本机免登录形态：连 127.0.0.1:8787 用别的浏览器打开也不走登录，
+  // 避免出现 /login 重定向或登录界面。桌面版保持原有会话鉴权。
+  if (process.platform === 'android') return true;
   const auth = req.headers.authorization;
   if (typeof auth === 'string' && auth.trim()) {
     const presented = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : auth;
@@ -379,6 +382,11 @@ export function banGate() {
  */
 export function authMiddleware() {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    // Android 版本机服务不做登录门禁；无论从 App 内 WebView 还是外部浏览器访问都一样。
+    if (process.platform === 'android') {
+      next();
+      return;
+    }
     const clientIp = remoteAddressOf(req);
 
     // 一次性快捷登录票据：有效即建会话，无效按普通未登录请求继续走

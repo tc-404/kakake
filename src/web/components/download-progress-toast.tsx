@@ -6,6 +6,7 @@ import { CallChip, type CallChipStatus } from '@/components/call-chip';
 import { effectiveBackgroundPreset, getAppearanceSnapshot } from '@/lib/appearance';
 import { getDeviceTier } from '@/lib/device-tier';
 import { errText } from '@/lib/server-error';
+import { androidTaskDone, androidTaskProgress } from '@/lib/android-download';
 
 export type DownloadToastPhase = 'running' | 'done' | 'error';
 
@@ -340,7 +341,13 @@ async function runDownloadToastInner<T>(opts: {
       : Math.max(0, Math.round(state.dlEase));
   };
 
+  let lastNativeNotify = 0;
   const paint = () => {
+    const now = Date.now();
+    if (state.phase === 'running' && now - lastNativeNotify >= 500) {
+      lastNativeNotify = now;
+      androidTaskProgress(toastId, opts.runningLabel, state.progress, state.detail || '');
+    }
     toast.custom(
       () =>
         waves ? (
@@ -460,6 +467,7 @@ async function runDownloadToastInner<T>(opts: {
     }
     state.detail = waves ? undefined : detail;
     state.label = phase === 'done' ? t('components.downloadDone') : detail || state.label;
+    androidTaskDone(toastId, opts.runningLabel, phase === 'done', detail || state.label);
     if (waves) {
       if (phase === 'done') state.progress = 100;
       paint();

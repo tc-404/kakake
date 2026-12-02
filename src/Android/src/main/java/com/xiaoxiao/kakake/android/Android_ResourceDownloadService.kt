@@ -177,8 +177,9 @@ class Android_ResourceDownloadService : Service() {
     }
 
     private fun androidBuildNotification(pct: Int, text: String, speed: Long): android.app.Notification {
-        val pi = PendingIntent.getActivity(
-            this, 0, Intent(this, Android_MainActivity::class.java),
+        // 点击进度通知不跳回应用；进度本身已在通知栏，无需进 App
+        val pi = PendingIntent.getBroadcast(
+            this, 0, Intent("com.xiaoxiao.kakake.DO_NOTHING"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)

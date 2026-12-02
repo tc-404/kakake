@@ -3,6 +3,7 @@
  * 无缓存、不落盘；每次请求独立执行。
  */
 import { parse as parseBlbl } from './blbl.js';
+import { BILI_CONTENT_URL_RE, BILI_SHORT_LINK_RE } from './bili-domains.js';
 import { createCookieRef } from './media-proxy-download.js';
 import { parse as parseDy } from './dy.js';
 import { parse as parseXhs } from './xhs.js';
@@ -86,14 +87,14 @@ export function failedResult(
 export function detectPlatform(text: string): MediaPlatform | null {
   const s = String(text || '');
   if (
-    /https?:\/\/b23\.tv\/[a-zA-Z0-9]+/i.test(s)
+    BILI_SHORT_LINK_RE.test(s)
     || /https?:\/\/(?:www\.)?bilibili\.com\/video\/BV[a-zA-Z0-9]{10}/i.test(s)
     || /\bBV[a-zA-Z0-9]{10}\b/i.test(s)
     // av 号与番剧（bangumi）此前完全不识别，只粘一个 av 号会报「未能识别平台」
     || /^\s*av\d{1,12}\s*$/i.test(s)
     || /^\s*(?:ep|ss)\d{1,10}\s*$/i.test(s)
     // opus = 图文动态，此前不在识别范围内，直接粘 bilibili.com/opus/... 会报「未能识别平台」
-    || /https?:\/\/[^\s]*bilibili\.com\/(?:video|bangumi|opus)\/[^\s]*/i.test(s)
+    || BILI_CONTENT_URL_RE.test(s)
   ) {
     return 'blbl';
   }

@@ -494,6 +494,8 @@ function useFrameworkVersion(): string {
   return version;
 }
 
+const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
+
 /** kakake 的 GitHub 仓库地址 */
 const REPO_URL = 'https://github.com/tc-404/kakake';
 
@@ -787,7 +789,11 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
     // 复位模块级一次性状态：换账号登录后「首位即首页」改道要重新生效，更新中心回到未检查态
     navHomeApplied = false;
     resetUpdateCenterState();
-    // 背景图与外观参数走公开只读接口，登录页沿用同一套，退出时不清
+    // Android 版没有登录界面：退出后直接重载，回到免登录控制台
+    if (ANDROID_NO_LOGIN) {
+      window.location.reload();
+      return;
+    }
     navigate('/login', { replace: true });
   };
 

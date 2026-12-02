@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object Android_DownloadNotifier {
     private const val CHANNEL_ID = "Android_downloads"
     private const val UPDATE_CHANNEL_ID = "Android_updates"
+    private const val TASK_CHANNEL_ID = "Android_tasks"
     private val androidNextId = AtomicInteger(3100)
 
     /** 每个下载任务分配一条独立通知，避免并发下载互相覆盖进度 */
@@ -38,9 +39,13 @@ object Android_DownloadNotifier {
             val update = NotificationChannel(
                 UPDATE_CHANNEL_ID, "${Android_Brand.title()}更新", NotificationManager.IMPORTANCE_HIGH
             ).apply { description = "新版本 APK 已就绪，点击安装" }
+            val task = NotificationChannel(
+                TASK_CHANNEL_ID, "${Android_Brand.title()}任务进度", NotificationManager.IMPORTANCE_LOW
+            ).apply { description = "插件安装、在线更新等后台任务进度" }
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).apply {
                 createNotificationChannel(channel)
                 createNotificationChannel(update)
+                createNotificationChannel(task)
             }
         }
         return context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -59,6 +64,47 @@ object Android_DownloadNotifier {
             .setContentIntent(intent)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
+
+    private fun androidNoOpIntent(context: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, 0, Intent("com.xiaoxiao.kakake.DO_NOTHING"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+    /** 插件安装 / 在线更新等后台任务：带进度条的通知，点击不跳回应用 */
+    fun androidTaskProgress(
+        context: Context, id: Int, title: String, percent: Int, detail: String,
+    ) {
+        androidManager(context).notify(
+            id,
+            NotificationCompat.Builder(context, TASK_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText(detail.ifBlank { "进行中 ${percent.coerceIn(0, 100)}%" })
+                .setProgress(100, percent.coerceIn(0, 100), false)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(androidNoOpIntent(context))
+                .build()
+        )
+    }
+
+    fun androidTaskDone(
+        context: Context, id: Int, title: String, ok: Boolean, detail: String,
+    ) {
+        androidManager(context).notify(
+            id,
+            NotificationCompat.Builder(context, TASK_CHANNEL_ID)
+                .setSmallIcon(if (ok) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
+                .setContentTitle(if (ok) "$title · 完成" else "$title · 失败")
+                .setContentText(detail)
+                .setProgress(0, 0, false)
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .setContentIntent(androidNoOpIntent(context))
+                .build()
+        )
+    }
 
     fun androidProgress(context: Context, id: Int, title: String, percent: Int, detail: String) {
         androidManager(context).notify(
@@ -82,46 +128,48 @@ object Android_DownloadNotifier {
         )
     }
 
-    /** 完成通知不撤销；点击直接弹「打开方式」，不跳回咔咔珂 */
+    /** 完成通知：点击直接弹系统「选择应用打开」，不跳回咔咔珂；「查看位置」作为候选项 */
     fun androidDone(context: Context, id: Int, title: String, savedPath: String, mime: String = "video/mp4") {
+        var contentText = "已保存到 $savedPath · 点击选择打开方式"
         val pi = try {
             val file = File(savedPath)
             if (!file.exists()) throw IllegalArgumentException("文件不存在")
-            // 跨应用只能传 content://；FileProvider 只放开公共下载目录
-            val uri = FileProvider.getUriForFile(
-                context, "${context.packageName}.fileprovider", file)
-
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val view = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val chooser = Intent.createChooser(viewIntent, "打开方式").apply {
+            val chooser = Intent.createChooser(view, "选择应用打开").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            // 文件管理器入口：SAF 文档选择器 + DocumentsUI 直达目录
-            val fileManager = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            // 作为候选项放进同一个系统选择器，不再弹应用内悬浮窗
             val folder = Intent(Intent.ACTION_VIEW).apply {
                 data = Uri.parse("content://com.android.externalstorage.documents/document/primary%3Akakake%2Fdownloads")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(fileManager, folder))
-
-            // URI 授权需要可变 PendingIntent；immutable 会让外部应用读不到文件
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(folder))
+            // Android 14+ 禁止对隐式 Intent 用 FLAG_MUTABLE；URI 授权由 chooser 里的
+            // FLAG_GRANT_READ_URI_PERMISSION 完成，PendingIntent 固定 immutable 即可。
             PendingIntent.getActivity(
                 context, id, chooser,
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-        } catch (_: Exception) {
-            androidAppIntent(context)
+        } catch (e: Exception) {
+            contentText = if (!File(savedPath).exists()) {
+                "文件不存在：$savedPath"
+            } else {
+                "无法生成打开方式：${e.message ?: e.javaClass.simpleName}"
+            }
+            // 空广播：点击不做任何跳转，绝不回应用内
+            PendingIntent.getBroadcast(
+                context, id, Intent("com.xiaoxiao.kakake.DO_NOTHING"),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
         }
         androidManager(context).notify(
             id,
             androidBase(context, title, pi)
-                .setContentText("已保存到 $savedPath · 点击选择打开方式")
+                .setContentText(contentText)
                 .setProgress(0, 0, false)
                 .setOngoing(false)
                 .build()

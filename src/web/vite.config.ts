@@ -67,12 +67,32 @@ function isAntdModule(id: string): boolean {
   return ANTD_VENDOR_RE.test(id.replace(/\\/g, '/'));
 }
 
-export default defineConfig({
+export default defineConfig(() => {
+  // Android 构建强制剔除 Web 控制台登录链：页面、守卫、会话跳转、登录字典
+  // 全部换成空实现，产物里不再包含任何登录界面代码或文案。
+  const androidNoLogin = process.env.KAKAKE_ANDROID_NO_LOGIN === '1';
+  const stub = (name: string) => path.resolve(__dirname, 'android-no-login', name);
+  const aliases = [
+    ...(androidNoLogin
+      ? [
+          { find: '@/pages/LoginPage', replacement: stub('LoginPage.tsx') },
+          { find: '@/pages/SetupPasswordPage', replacement: stub('SetupPasswordPage.tsx') },
+          { find: '@/components/auth-guard', replacement: stub('auth-guard.tsx') },
+          { find: '@/lib/session-activity', replacement: stub('session-activity.ts') },
+          { find: '@/lib/post-login', replacement: stub('post-login.ts') },
+          { find: '@/lib/i18n-dict/login', replacement: stub('i18n-login.ts') },
+        ]
+      : []),
+    { find: '@', replacement: path.resolve(__dirname) },
+  ];
+
+  return {
   plugins: [react(), precompressPlugin()],
+  define: {
+    'import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN': JSON.stringify(androidNoLogin),
+  },
   resolve: {
-    alias: {
-      '@': path.resolve(__dirname),
-    },
+    alias: aliases,
   },
   build: {
     outDir,
@@ -103,4 +123,5 @@ export default defineConfig({
       '/gf_bot': 'http://127.0.0.1:8787',
     },
   },
+  };
 });

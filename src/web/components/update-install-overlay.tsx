@@ -7,7 +7,7 @@ import { api, type UpdateChannel, type UpdateInstallState } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { errText, resText } from '@/lib/server-error';
-import { getKakakeDownloadBridge } from '@/lib/android-download';
+import { androidTaskDone, androidTaskProgress, getKakakeDownloadBridge } from '@/lib/android-download';
 
 /** 取文案的函数签名（= i18n 的 t），用于把模块级函数也接进双语 */
 type TFn = (key: string, params?: Record<string, string | number | undefined>) => string;
@@ -28,6 +28,8 @@ type TFn = (key: string, params?: Record<string, string | number | undefined>) =
 let installState: UpdateInstallState | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let lastPublishedApkTag = '';
+let lastUpdateNotifyAt = 0;
+let lastUpdateTaskTag = '';
 
 type RiskState = {
   open: boolean;
@@ -84,6 +86,24 @@ export async function refreshInstall(): Promise<UpdateInstallState | null> {
   try {
     const s = await api.updateInstallState();
     installState = s;
+    const job = s.job;
+    if (job && ['resolving', 'downloading', 'verifying'].includes(job.phase)) {
+      lastUpdateTaskTag = job.tag;
+      const now = Date.now();
+      if (now - lastUpdateNotifyAt >= 500) {
+        lastUpdateNotifyAt = now;
+        androidTaskProgress(
+          'android-update', `更新 ${job.version || job.tag}`, job.percent || 0,
+          job.message || job.phase,
+        );
+      }
+    } else if (lastUpdateTaskTag && job && ['staged', 'error'].includes(job.phase)) {
+      androidTaskDone(
+        'android-update', `更新 ${job.version || lastUpdateTaskTag}`,
+        job.phase === 'staged', job.message || job.error || '',
+      );
+      lastUpdateTaskTag = '';
+    }
     // Android APK：后端验签并复制到公共下载目录后，发一条「点击安装」通知。
     // 只发一次，安装权限在用户点通知时才由系统流程索取。
     if (s.job?.phase === 'staged' && s.apkPath && s.pending?.format === 'apk'

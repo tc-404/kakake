@@ -4,6 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import { biliFetchText, biliFollowRedirect, biliGetJson } from './bili-session';
+import { findBiliShortLink, isBiliHost, stripBiliShortLinks } from './bili-domains';
 
 export interface BlblUpInfo {
   UP主ID: number | string;
@@ -93,8 +94,7 @@ function findOpus(text: string): string | null {
 
 function isBiliUrl(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase();
-    return host === 'b23.tv' || host === 'bilibili.com' || host.endsWith('.bilibili.com');
+    return isBiliHost(new URL(url).hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -412,9 +412,9 @@ export async function parse(lq: string): Promise<BlblParseResult> {
     // 1) b23.tv 短链：跟随跳转，把跳转结果与原文合并后再找 ID。
     //    短链编码长度不固定，早先正则写死 7 位会把长编码截断。
     let 链接 = 原始链接;
-    const 短链 = 原始链接.match(/https?:\/\/b23\.tv\/[a-zA-Z0-9]+/i);
+    const 短链 = findBiliShortLink(原始链接);
     if (短链) {
-      const 跳转后链接 = await biliFollowRedirect(短链[0], isBiliUrl).catch(() => '');
+      const 跳转后链接 = await biliFollowRedirect(短链, isBiliUrl).catch(() => '');
       if (跳转后链接 && !isBiliUrl(跳转后链接)) {
         return { 状态码: 403, 消息: `短链跳转到了非 B站 域名：${跳转后链接.slice(0, 80)}`, 数据: null };
       }
@@ -422,7 +422,7 @@ export async function parse(lq: string): Promise<BlblParseResult> {
     }
 
     // 2) 先认 BV / av 号：正文里带「EP1」之类字样的普通视频链接不该被当成番剧
-    const 无短链文本 = 链接.replace(/https?:\/\/b23\.tv\/[a-zA-Z0-9]+/gi, ' ');
+    const 无短链文本 = stripBiliShortLinks(链接);
     let BV号 = findBv(链接);
     if (!BV号) {
       const av号 = findAv(无短链文本);
@@ -446,7 +446,7 @@ export async function parse(lq: string): Promise<BlblParseResult> {
       if (/\/bangumi\/play\//i.test(链接)) {
         return { 状态码: 403, 消息: '番剧链接里没有找到 ep / ss 号', 数据: null };
       }
-      return { 状态码: 403, 消息: '未找到 BV 号 / av 号 / 图文动态号 / 番剧 ep 号（支持 BV、av、b23.tv 短链、opus 动态与 bangumi 链接）', 数据: null };
+      return { 状态码: 403, 消息: '未找到 BV 号 / av 号 / 图文动态号 / 番剧 ep 号（支持 BV、av、B站短链、opus 动态与 bangumi 链接）', 数据: null };
     }
 
     const 视频信息 = await biliGetJson<{

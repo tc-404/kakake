@@ -1,5 +1,7 @@
 import { registerMessages } from '@/lib/i18n';
 
+const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
+
 registerMessages({
   // 加载 / 进入
   'announcement.loading': { zh: '正在加载协议…', en: 'Loading agreement…' },
@@ -26,7 +28,9 @@ registerMessages({
 
   // toast 提示
   'announcement.agreed': { zh: '已同意协议', en: 'Agreement accepted' },
-  'announcement.setPassword': { zh: '请设置登录密码…', en: 'Please set a login password…' },
+  ...(ANDROID_NO_LOGIN ? {} : {
+    'announcement.setPassword': { zh: '请设置登录密码…', en: 'Please set a login password…' },
+    'announcement.backToLogin': { zh: '已返回登录页', en: 'Returned to login page' },
+  }),
   'announcement.refused': { zh: '已拒绝协议', en: 'Agreement declined' },
-  'announcement.backToLogin': { zh: '已返回登录页', en: 'Returned to login page' },
 });

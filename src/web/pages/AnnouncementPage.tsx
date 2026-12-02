@@ -6,13 +6,15 @@ import { toast } from 'sonner';
 import { api, setStoredToken } from '@/lib/api';
 import { loadAnnouncementMarkdown } from '@/lib/load-announcement';
 import type { AnnouncementSource } from '@/lib/announcement';
-import { resolvePostLoginTarget } from '@/lib/post-login';
+import { resolvePostLoginTarget, SETUP_PASSWORD_ROUTE } from '@/lib/post-login';
 import { clearAuthGateCache } from '@/components/auth-guard';
 import { AmbientVideo } from '@/components/ambient-video';
 import { BackgroundPresetLayer } from '@/components/background-preset-layer';
 import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { errText } from '@/lib/server-error';
+
+const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
 
 type Phase = 'boot' | 'ready' | 'leaving';
 
@@ -35,16 +37,22 @@ export default function AnnouncementPage() {
 
     const run = async () => {
       try {
-        const s = await api.authState();
-        if (cancelled) return;
-        if (!s.authed) {
-          navigate('/login', { replace: true });
-          return;
+        if (!ANDROID_NO_LOGIN) {
+          const s = await api.authState();
+          if (cancelled) return;
+          if (!s.authed) {
+            navigate('/login', { replace: true });
+            return;
+          }
         }
 
         const agreement = await api.agreementState();
         if (cancelled) return;
         if (agreement.agreed) {
+          if (ANDROID_NO_LOGIN) {
+            navigate('/', { replace: true });
+            return;
+          }
           const target = await resolvePostLoginTarget();
           if (cancelled) return;
           navigate(target === '/announcement' ? '/' : target, { replace: true });
@@ -57,7 +65,7 @@ export default function AnnouncementPage() {
         setSource(payload.source);
         setPhase('ready');
       } catch {
-        if (!cancelled) navigate('/login', { replace: true });
+        if (!cancelled) navigate(ANDROID_NO_LOGIN ? '/' : '/login', { replace: true });
       }
     };
 
@@ -109,9 +117,13 @@ export default function AnnouncementPage() {
       await api.agreementAgree();
       clearAuthGateCache();
       setPhase('leaving');
+      if (ANDROID_NO_LOGIN) {
+        navigate('/', { replace: true });
+        return;
+      }
       const target = await resolvePostLoginTarget();
       const next = target === '/announcement' ? '/' : target;
-      if (next === '/setup-password') {
+      if (next === SETUP_PASSWORD_ROUTE) {
         toast.success(t('announcement.agreed'), { description: t('announcement.setPassword'), duration: 1800 });
       } else {
         toast.success(t('announcement.agreed'), { description: t('announcement.entering'), duration: 1800 });
@@ -132,6 +144,10 @@ export default function AnnouncementPage() {
       /* ignore */
     }
     setStoredToken('');
+    if (ANDROID_NO_LOGIN) {
+      navigate('/', { replace: true });
+      return;
+    }
     toast.message(t('announcement.refused'), { description: t('announcement.backToLogin') });
     navigate('/login', { replace: true });
   };

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { acquireBuildLock } from './build-lock.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -76,18 +77,21 @@ async function prepareAssets() {
   const serverBundle = path.join(ROOT, 'packages', 'server', 'main.mjs');
   const webDist = path.join(ROOT, 'packages', 'web', 'dist');
 
-  // packages/ 整个目录被 .gitignore 排除，新克隆 / 清理后产物必然不存在。
-  // 这里自动补跑对应构建脚本，避免 Android 打包因为「忘了先构建」直接失败。
-  const ensureBuild = (script, args, label) => {
-    log(`缺少构建产物，自动执行 ${label} …`);
+  // 每次打包都从源码重建，避免把上一次桌面版 dist / 旧服务端 bundle 混进 APK。
+  // Web 产物强制带 KAKAKE_ANDROID_NO_LOGIN=1，确保 8787 端口无论从哪个浏览器
+  // 打开都是无登录界面版本。
+  const buildForAndroid = (script, args, label, extraEnv = {}) => {
+    log(`重建 ${label} …`);
     const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', script), ...args], {
-      cwd: ROOT, stdio: 'inherit',
+      cwd: ROOT, stdio: 'inherit', env: { ...process.env, ...extraEnv },
     });
     if (r.error) throw r.error;
     if (r.status !== 0) fail(`${label} 失败，已中止 Android 打包`);
   };
-  if (!fs.existsSync(serverBundle)) ensureBuild('build-server.mjs', [], 'npm run build:server');
-  if (!fs.existsSync(webDist)) ensureBuild('ensure-web.mjs', ['build', '--force'], 'npm run build:web:npm');
+  buildForAndroid('build-server.mjs', [], 'npm run build:server');
+  buildForAndroid('ensure-web.mjs', ['build', '--force'], 'npm run build:web:npm', {
+    KAKAKE_ANDROID_NO_LOGIN: '1',
+  });
 
   // server bundle
   mkdirp(path.join(ASSETS_DIR, 'packages/server'));
@@ -441,18 +445,23 @@ function maybeSignApk() {
 }
 
 async function main() {
-  // 打包前统一校验工具链：缺失/不完整则自动下载修补，核实通过再打包。
-  // 直接双击 bat 时 bat 已跑过一次，这里再跑一次是幂等的（纯检查很快）。
-  log('校验工具链完整性 …');
-  const ensure = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'android-ensure-tools.mjs')], {
-    cwd: ROOT, stdio: 'inherit',
-  });
-  if (ensure.error) throw ensure.error;
-  if (ensure.status !== 0) throw new Error('工具链完整性校验未通过，已中止打包');
+  const releaseLock = acquireBuildLock('Android 打包');
+  try {
+    // 打包前统一校验工具链：缺失/不完整则自动下载修补，核实通过再打包。
+    // 直接双击 bat 时 bat 已跑过一次，这里再跑一次是幂等的（纯检查很快）。
+    log('校验工具链完整性 …');
+    const ensure = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'android-ensure-tools.mjs')], {
+      cwd: ROOT, stdio: 'inherit',
+    });
+    if (ensure.error) throw ensure.error;
+    if (ensure.status !== 0) throw new Error('工具链完整性校验未通过，已中止打包');
 
-  syncGradleVersion();
-  await prepareAssets();
-  buildApk();
+    syncGradleVersion();
+    await prepareAssets();
+    buildApk();
+  } finally {
+    releaseLock();
+  }
 }
 
 main().catch((e) => {

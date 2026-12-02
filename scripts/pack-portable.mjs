@@ -23,6 +23,7 @@ import readline from 'node:readline';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { Worker } from 'node:worker_threads';
+import { acquireBuildLock } from './build-lock.mjs';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -800,7 +801,7 @@ function writeReadme(destDir, platform) {
 
 /**
  * 写入真实发行 tag，供控制台识别 beta/rc（package.json 的版本可能没带后缀）。
- * 打包时传 KAKAKE_RELEASE_TAG=0.7.0-rc.1；未传则回落 package.json 版本。
+ * 打包时传 KAKAKE_RELEASE_TAG=0.7.0-rc.2；未传则回落 package.json 版本。
  */
 function writeBuildInfo(destDir) {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -1333,7 +1334,7 @@ function dirFileSizeMb(file) {
   }
 }
 
-async function main() {
+async function runMain() {
   ensureNodeVersion();
   if (!NODE_VER.startsWith('v')) fail('KAKAKE_PORTABLE_NODE 需形如 v22.23.4');
 
@@ -1378,6 +1379,11 @@ async function main() {
   console.log(`  ${c.dim('最终用户请使用各目录内「启动」脚本；请勿分发 打包.bat / 源码 bootstrap。')}`);
   console.log(rule);
   console.log('');
+}
+
+async function main() {
+  acquireBuildLock('Windows/Linux 便携包打包');
+  await runMain();
 }
 
 main().catch((e) => {

@@ -1,6 +1,7 @@
 import { api } from './api';
 
 export type PostLoginTarget = '/announcement' | '/setup-password' | '/';
+export const SETUP_PASSWORD_ROUTE: PostLoginTarget = '/setup-password';
 
 /** 登录后唯一路由决策：协议 → 设密 → 首页 */
 export async function resolvePostLoginTarget(): Promise<PostLoginTarget> {

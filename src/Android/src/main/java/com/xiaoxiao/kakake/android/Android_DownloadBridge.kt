@@ -72,6 +72,28 @@ class Android_DownloadBridge(private val context: Context) {
         return if (ok) "OK: ${Android_DownloadManager.androidDownloadsDir().absolutePath}" else "ERROR: 无法开始下载"
     }
 
+    /** 视频解析：把 POST 参数交给原生流式下载，进度走任务栏通知 */
+    @JavascriptInterface
+    fun downloadMedia(bodyJson: String, name: String, mime: String): String {
+        Android_DownloadManager.androidDownloadMediaPost(context.applicationContext, bodyJson, name, mime)
+        return "OK"
+    }
+
+    /** Web 侧后台任务（插件安装 / 在线更新）进度同步到任务栏 */
+    @JavascriptInterface
+    fun taskProgress(key: String, title: String, percent: Int, detail: String): String {
+        Android_DownloadNotifier.androidTaskProgress(
+            context.applicationContext, key.hashCode(), title, percent, detail)
+        return "OK"
+    }
+
+    @JavascriptInterface
+    fun taskDone(key: String, title: String, ok: Boolean, detail: String): String {
+        Android_DownloadNotifier.androidTaskDone(
+            context.applicationContext, key.hashCode(), title, ok, detail)
+        return "OK"
+    }
+
     /** 新版 APK 已验签并复制到公共目录：发布「点击安装」通知 */
     @JavascriptInterface
     fun apkReady(path: String, version: String): String {

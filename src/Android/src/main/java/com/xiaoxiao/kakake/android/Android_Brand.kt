@@ -10,8 +10,12 @@ import java.net.URL
  */
 object Android_Brand {
     private const val DEFAULT = "咔咔珂"
+    private const val CACHE_MS = 60_000L
+    @Volatile private var cached: String? = null
+    @Volatile private var cachedAt = 0L
 
     fun title(): String {
+        cached?.takeIf { System.currentTimeMillis() - cachedAt < CACHE_MS }?.let { return it }
         var conn: HttpURLConnection? = null
         try {
             conn = (URL("http://127.0.0.1:${Android_NodeRuntime.androidPort}/api/appearance/public")
@@ -25,7 +29,10 @@ object Android_Brand {
                 .optJSONObject("appearance")
                 ?.optString("customTitle", "")
                 ?.trim()
-            return custom?.takeIf { it.isNotEmpty() } ?: DEFAULT
+            val name = custom?.takeIf { it.isNotEmpty() } ?: DEFAULT
+            cached = name
+            cachedAt = System.currentTimeMillis()
+            return name
         } catch (_: Exception) {
             return DEFAULT
         } finally {

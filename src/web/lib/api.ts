@@ -37,7 +37,7 @@ import type {
 } from './simulate-types';
 import type { NavLayout } from './nav-layout';
 import { DEFAULT_API_TIMEOUT_MS } from './types';
-import { androidSaveBlob } from './android-download';
+import { androidDownloadMedia, androidSaveBlob } from './android-download';
 
 const TOKEN_KEY = 'token';
 
@@ -103,7 +103,10 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
   unauthorizedHandler = fn;
 }
 
-const AUTH_EXEMPT_PATHS = ['/api/auth/login', '/api/auth/setup-password'];
+const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
+const AUTH_EXEMPT_PATHS = ANDROID_NO_LOGIN
+  ? []
+  : ['/api/auth/login', '/api/auth/setup-password'];
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -457,19 +460,21 @@ export const api = {
       needsPasswordSetup?: boolean;
       authKeyKind?: 'initial' | 'custom';
     }>('/api/auth/state'),
-  login: (token: string) =>
-    request<{
-      ok: boolean;
-      message?: string;
-      authRequired?: boolean;
-      expiresInMs?: number;
-      idleTimeoutMs?: number;
-      absoluteTimeoutMs?: number;
-    }>('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    }),
+  ...(ANDROID_NO_LOGIN ? {} : {
+    login: (token: string) =>
+      request<{
+        ok: boolean;
+        message?: string;
+        authRequired?: boolean;
+        expiresInMs?: number;
+        idleTimeoutMs?: number;
+        absoluteTimeoutMs?: number;
+      }>('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      }),
+  }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   /** 后台互动续期（重置空闲 30 分钟） */
@@ -482,13 +487,15 @@ export const api = {
       absoluteRemainingMs?: number;
     }>('/api/auth/touch', { method: 'POST' }),
 
-  /** 首次设密（仅初始密钥） */
-  setupPassword: (password: string, confirm: string) =>
-    request<{ ok: boolean; needsPasswordSetup?: boolean; message?: string }>('/api/auth/setup-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password, confirm }),
-    }),
+  /** 首次设密（仅初始密钥）：Android 版没有登录/设密界面，不打包这段 */
+  ...(ANDROID_NO_LOGIN ? {} : {
+    setupPassword: (password: string, confirm: string) =>
+      request<{ ok: boolean; needsPasswordSetup?: boolean; message?: string }>('/api/auth/setup-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, confirm }),
+      }),
+  }),
 
   /** 服务端版本协议门禁（data/agreement/<version>.json） */
   agreementState: () =>
@@ -1508,23 +1515,25 @@ export const api = {
       platform?: string | null;
       cookie?: string | null;
     }) => {
+      const body = {
+        url: params.url,
+        kind: params.kind,
+        platform: params.platform || undefined,
+        cookie: params.cookie || undefined,
+      };
+      const fallback = params.kind === 'cover'
+        ? `cover-${Date.now()}.jpg`
+        : `video-${Date.now()}.mp4`;
+      if (androidDownloadMedia(body, fallback, params.kind === 'cover' ? 'image/jpeg' : 'video/mp4')) return;
       const res = await fetch('/api/tools/media-download', {
         method: 'POST',
         credentials: 'include',
         headers: {
           ...authHeaders({ 'Content-Type': 'application/json' }),
         },
-        body: JSON.stringify({
-          url: params.url,
-          kind: params.kind,
-          platform: params.platform || undefined,
-          cookie: params.cookie || undefined,
-        }),
+        body: JSON.stringify(body),
       });
-      await downloadBlob(
-        res,
-        params.kind === 'cover' ? `cover-${Date.now()}.jpg` : `video-${Date.now()}.mp4`,
-      );
+      await downloadBlob(res, fallback);
     },
   },
 

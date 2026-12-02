@@ -9,6 +9,7 @@ dist/
 *.log
 .DS_Store
 *.tsbuildinfo
+.build-lock/
 .env
 .env.*
 
