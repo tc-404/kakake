@@ -68,6 +68,28 @@ function syncGradleVersion() {
   }
 }
 
+/** 根目录 node_modules 可能被清理/中断的安装删掉，这里自愈补齐后再打包 */
+function ensureRootDeps() {
+  const marker = path.join(ROOT, 'node_modules', '@nestjs', 'core', 'package.json');
+  const esbuild = path.join(ROOT, 'node_modules', 'esbuild', 'package.json');
+  if (fs.existsSync(marker) && fs.existsSync(esbuild)) return;
+
+  const npmCli = [
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ].find((p) => fs.existsSync(p));
+  if (!npmCli) fail('找不到 npm-cli.js，无法自动补齐根依赖');
+
+  log('根目录 node_modules 缺失，自动 npm install …');
+  const r = spawnSync(process.execPath, [
+    npmCli, 'install', '--registry', 'https://registry.npmmirror.com',
+    '--no-audit', '--no-fund',
+  ], { cwd: ROOT, stdio: 'inherit' });
+  if (r.error) throw r.error;
+  if (r.status !== 0) fail('根目录依赖安装失败，已中止 Android 打包');
+  if (!fs.existsSync(marker)) fail('根目录依赖安装后仍缺少 @nestjs/core，已中止 Android 打包');
+}
+
 /** 把桌面端产物 + 生产依赖复制进 Android assets */
 async function prepareAssets() {
   log('准备 Android assets …');
@@ -457,6 +479,7 @@ async function main() {
     if (ensure.status !== 0) throw new Error('工具链完整性校验未通过，已中止打包');
 
     syncGradleVersion();
+    ensureRootDeps();
     await prepareAssets();
     buildApk();
   } finally {

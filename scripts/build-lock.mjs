@@ -25,11 +25,12 @@ function readOwner() {
   }
 }
 
-function removeLock() {
+function removeLock(force = false) {
   try {
     const owner = readOwner();
-    // 锁目录被别的新进程接管时，旧进程退出不能误删
-    if (owner && owner.pid !== process.pid) return;
+    // 锁目录被别的新进程接管时，旧进程退出不能误删；
+    // 但确认是死锁（PID 已退出 / 超时）后必须强制清掉，否则 mkdir 会一直 EEXIST。
+    if (!force && owner && owner.pid !== process.pid) return;
     fs.rmSync(LOCK_DIR, { recursive: true, force: true });
   } catch { /* ignore */ }
 }
@@ -52,7 +53,7 @@ export function acquireBuildLock(label) {
         `已有打包任务在运行（${owner?.label || '未知任务'}，PID ${owner?.pid ?? '?'}）。请等它结束后再打包。`,
       );
     }
-    removeLock();
+    removeLock(true);
     fs.mkdirSync(LOCK_DIR);
   }
 
