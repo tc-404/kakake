@@ -119,7 +119,7 @@ export function ConnectionManageDialog({
   const [port, setPort] = useState(6700);
   const [apiUrl, setApiUrl] = useState('');
   /** 接口代理：OneBot 协议端实现。auto = 连上后探测 get_version_info */
-  const [onebotImpl, setOnebotImpl] = useState<'auto' | 'napcat' | 'snowluma'>('auto');
+  const [onebotImpl, setOnebotImpl] = useState<'auto' | 'napcat' | 'snowluma' | 'notrainmeow'>('auto');
   const [accessToken, setAccessToken] = useState('');
   const [tokenTouched, setTokenTouched] = useState(false);
   const [appId, setAppId] = useState('');
@@ -266,7 +266,7 @@ export function ConnectionManageDialog({
         port: number;
         accessToken?: string;
         apiUrl?: string;
-        onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+        onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
       } = {
         name: name.trim(),
         host: host.trim(),
@@ -698,13 +698,14 @@ export function ConnectionManageDialog({
                   <Label>{t('connections.onebotImpl')}</Label>
                   <Select
                     value={onebotImpl}
-                    onValueChange={(v) => setOnebotImpl(v as 'auto' | 'napcat' | 'snowluma')}
+                    onValueChange={(v) => setOnebotImpl(v as 'auto' | 'napcat' | 'snowluma' | 'notrainmeow')}
                   >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="auto">{t('connections.onebotImplAuto')}</SelectItem>
                       <SelectItem value="napcat">napcat</SelectItem>
                       <SelectItem value="snowluma">snowluma</SelectItem>
+                      <SelectItem value="notrainmeow">notrainmeow</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

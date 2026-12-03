@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { extractArchive } from './archive.js';
+import { ArchiveCancelledError, extractArchive } from './archive.js';
 import { PATHS } from '../paths.js';
 import type { Logger } from '../core/logger.js';
 import { PluginLoader } from './plugin.loader.js';
@@ -54,14 +54,14 @@ export class PluginImporter {
     this.tgLoader = new PluginLoader(PATHS.plugins, PATHS.tgPluginsStatus, logger, isTgPluginDir);
   }
 
-  async importFromZip(zipPath: string): Promise<ImportResult> {
+  async importFromZip(zipPath: string, signal?: AbortSignal): Promise<ImportResult> {
     const tempDir = path.join(PATHS.data, 'tmp', `_extract_${Date.now()}`);
 
     try {
       fs.mkdirSync(tempDir, { recursive: true });
 
       // 支持 zip / tar / tar.gz / rar / 7z / xz / bz2 等常见压缩包
-      await extractArchive(zipPath, tempDir);
+      await extractArchive(zipPath, tempDir, signal);
 
       const { pluginId: rawId, sourceDir } = this.resolvePluginRoot(tempDir);
       const kind = this.detectKind(rawId, sourceDir);
@@ -100,6 +100,7 @@ export class PluginImporter {
 
       fs.mkdirSync(pluginsRoot, { recursive: true });
 
+      if (signal?.aborted) throw new ArchiveCancelledError();
       await this.movePluginDir(sourceDir, targetDir);
       this.syncPluginManifestIds(targetDir, pluginId);
 
@@ -150,6 +151,8 @@ export class PluginImporter {
         installPath: targetDir,
       };
     } catch (error: unknown) {
+      // 取消不能被吞成普通「导入失败」，否则控制器拿不到 code='cancelled'
+      if (error instanceof ArchiveCancelledError) throw error;
       const msg = error instanceof Error ? error.message : '导入失败';
       this.logger.error('[PluginImporter]', error);
       return { ok: false, message: msg };

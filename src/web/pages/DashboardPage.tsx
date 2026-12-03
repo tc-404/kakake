@@ -93,8 +93,20 @@ export default function DashboardPage() {
   }, [fetchStatus]);
 
   useEventSource((msg) => {
-    if (msg.type === 'status' && (msg.data as { connections?: ConnectionStatus[] }).connections) {
-      setConnections(sortConnectionsForList((msg.data as { connections: ConnectionStatus[] }).connections));
+    if (msg.type !== 'status') return;
+    const data = msg.data as {
+      connections?: ConnectionStatus[];
+      plugins?: Array<{ id: string; loaded: boolean; enable: boolean }>;
+    };
+    if (data.connections) {
+      setConnections(sortConnectionsForList(data.connections));
+    }
+    // 后台插件加载完成后会推来 plugins 数组，首页统计要跟着刷新
+    if (Array.isArray(data.plugins)) {
+      setStats({
+        plugins: data.plugins.length,
+        loaded: data.plugins.filter((p) => p.loaded).length,
+      });
     }
   });
 

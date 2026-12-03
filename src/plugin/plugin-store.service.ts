@@ -521,6 +521,14 @@ class PluginStoreService {
     this.installProgress.delete(taskId);
   }
 
+  /** 请求刚进来就登记取消通道和进度，避免排队/未开始下载时点取消没反应 */
+  beginInstall(taskId: string): AbortController {
+    const ac = new AbortController();
+    this.installProgress.set(taskId, { downloaded: 0, total: 0, phase: 'downloading' });
+    this.installAborts.set(taskId, ac);
+    return ac;
+  }
+
   registerInstallAbort(taskId: string, ac: AbortController): void {
     this.installAborts.set(taskId, ac);
   }
@@ -533,7 +541,10 @@ class PluginStoreService {
   cancelInstall(taskId: string): { ok: boolean; message?: string } {
     const entry = this.installProgress.get(taskId);
     if (!entry) return { ok: false, message: '没有进行中的下载' };
-    if (entry.phase !== 'downloading') return { ok: false, message: '已进入安装阶段，无法取消' };
+    if (entry.phase !== 'downloading' && entry.phase !== 'installing') {
+      return { ok: false, message: '任务已结束，无法取消' };
+    }
+    if (entry.cancelled) return { ok: true };
     entry.cancelled = true;
     const ac = this.installAborts.get(taskId);
     if (!ac) return { ok: false, message: '下载已结束，无法取消' };
@@ -1154,7 +1165,8 @@ class PluginStoreService {
 
     let buf: Buffer | null = null;
 
-    const ac = new AbortController();
+    // 控制器在请求入口已登记 AbortController；这里复用同一个，取消才能在下载/解压全程生效
+    const ac = (taskId ? this.installAborts.get(taskId) : undefined) ?? new AbortController();
     const killer = setTimeout(() => ac.abort(), apiTimeoutMs());
     if (taskId) this.registerInstallAbort(taskId, ac);
     try {
@@ -1235,7 +1247,7 @@ class PluginStoreService {
       }
     } finally {
       clearTimeout(killer);
-      if (taskId) this.clearInstallAbort(taskId);
+      // AbortController 要在 install 整体结束时才清，否则解压阶段取消会失效
     }
 
     if (buf.length < 32) {

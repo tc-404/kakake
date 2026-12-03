@@ -309,7 +309,8 @@ export async function callOneBotHttpAction(
     }
     if (!json) throw new Error('HTTP API 空响应');
     if (json.status === 'failed' || (typeof json.retcode === 'number' && json.retcode !== 0)) {
-      throw new Error(json.message ?? `API 失败 retcode=${json.retcode}`);
+      // NotRainMeow 用 wording 而不是 message；两边都收，别把真实原因吞掉
+      throw new Error(json.message ?? json.wording ?? `API 失败 retcode=${json.retcode}`);
     }
     return json.data;
   } catch (err: unknown) {

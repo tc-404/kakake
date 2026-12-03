@@ -1,6 +1,7 @@
 // 注意：这里的 DragEvent 走的是原生 DOM 全局类型（window 上的拖放监听），
 // 不要从 react 里 import 同名类型，否则会被 React 合成事件类型遮蔽导致类型不匹配。
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useLang, useT } from '@/lib/i18n';
 import {
@@ -13,6 +14,7 @@ import type { ExtensionPage, PluginItem } from '@/lib/types';
 import { STATUS_MAP } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { pluginHostConsolePath } from '@/lib/plugin-host-paths';
+import { isKakakeAndroid } from '@/lib/android-download';
 import { useLiquidIndicator } from '@/hooks/use-liquid-indicator';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -188,6 +190,7 @@ const GLASS_CTRL =
   'kk-glass transition-all duration-300 hover:bg-white/30';
 
 export default function PluginsPage() {
+  const navigate = useNavigate();
   const t = useT();
   const lang = useLang();
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
@@ -927,7 +930,10 @@ export default function PluginsPage() {
                                 ? host
                                 : pluginHostConsolePath(plugin.id, path, accounts[0]);
                             }
-                            window.open(target, '_blank', 'noopener,noreferrer');
+                            // Android WebView 的 window.open('_blank') 会把当前 WebView
+                            // 整页重导航甚至重建，第一次打开插件后台会明显卡住；走 SPA 路由。
+                            if (isKakakeAndroid()) navigate(target);
+                            else window.open(target, '_blank', 'noopener,noreferrer');
                           }}
                           className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-white/40 hover:text-slate-700 active:scale-95"
                         >

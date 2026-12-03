@@ -201,25 +201,31 @@ export class ApiController {
     };
   }
 
-  @Get('status')
-  status() {
+  /** 插件状态统一来源：status 首帧与 SSE 增量都用它，后台加载完能立刻刷新首页 */
+  private collectPluginStatus(): Array<{ id: string; loaded: boolean; enable: boolean }> {
     const mapPlugin = (p: { id: string; loaded: boolean; enable: boolean }) => ({
       id: p.id,
       loaded: p.loaded,
       enable: p.enable,
     });
+    return [
+      ...kakakeApp.pluginManager.getAllPlugins().map(mapPlugin),
+      ...kakakeApp.gfPluginManager.getAllPlugins().map(mapPlugin),
+      ...kakakeApp.wxPluginManager.getAllPlugins().map(mapPlugin),
+      ...kakakeApp.ssPluginManager.getAllPlugins().map(mapPlugin),
+      ...kakakeApp.sssxPluginManager.getAllPlugins().map(mapPlugin),
+      ...kakakeApp.kzPluginManager.getAllPlugins().map(mapPlugin),
+      ...kakakeApp.tgPluginManager.getAllPlugins().map(mapPlugin),
+    ];
+  }
+
+  @Get('status')
+  status() {
     return {
       framework: 'kakake',
       version: getFrameworkVersion(),
       connections: kakakeApp.connectionManager.getStatusList(),
-      plugins: [
-        ...kakakeApp.pluginManager.getAllPlugins().map(mapPlugin),
-        ...kakakeApp.gfPluginManager.getAllPlugins().map(mapPlugin),
-        ...kakakeApp.wxPluginManager.getAllPlugins().map(mapPlugin),
-        ...kakakeApp.ssPluginManager.getAllPlugins().map(mapPlugin),
-        ...kakakeApp.sssxPluginManager.getAllPlugins().map(mapPlugin),
-        ...kakakeApp.tgPluginManager.getAllPlugins().map(mapPlugin),
-      ],
+      plugins: this.collectPluginStatus(),
     };
   }
 
@@ -535,7 +541,7 @@ export class ApiController {
 
       send('status', {
         connections: kakakeApp.connectionManager.getStatusList(),
-        plugins: kakakeApp.pluginManager.getLoadedPlugins().length,
+        plugins: this.collectPluginStatus(),
       });
 
       // 建流即同步一次当前语言：连接建立前的那次切换收不到广播，靠这一发对齐
@@ -551,23 +557,36 @@ export class ApiController {
         send('language', payload);
       });
 
+      // 大插件（网络音源等）启动/搜索时会瞬间刷出上千条日志。逐条 SSE + 前端
+      // 每条一次 setState 会把 WebView 主线程打死，这里按 150ms 合批并丢旧保新。
+      const pendingLogs: Array<Record<string, unknown>> = [];
       const offLog = subscribeLogs((entry) => {
         const { raw: _raw, ...safe } = entry;
-        send('log', safe);
+        pendingLogs.push(safe as Record<string, unknown>);
+        if (pendingLogs.length > 200) pendingLogs.splice(0, pendingLogs.length - 200);
       });
+      const logTimer = setInterval(() => {
+        if (!pendingLogs.length) return;
+        const batch = pendingLogs.splice(0);
+        for (const entry of batch) send('log', entry);
+      }, 150);
 
       const timer = setInterval(() => {
         if (watchSession && !isValidSession(watchSession)) {
           subscriber.complete();
           return;
         }
-        send('status', { connections: kakakeApp.connectionManager.getStatusList() });
+        send('status', {
+          connections: kakakeApp.connectionManager.getStatusList(),
+          plugins: this.collectPluginStatus(),
+        });
       }, 3000);
 
       return () => {
         offConn();
         offLang();
         offLog();
+        clearInterval(logTimer);
         clearInterval(timer);
       };
     });

@@ -31,10 +31,10 @@ android {
         // targetSdk 36：在 Android 17 上按 Android 16 行为运行，兼容性最稳。
         // 升到 37 会启用 Android 17 新行为（局域网权限/CT 等），需单独适配。
         targetSdk = 36
-        versionCode = 3
+        versionCode = 4
         // 与根 package.json 的 version 保持一致，不加 -android 等平台后缀。
         // android-build.mjs 每次构建会按 package.json 自动同步这一行。
-        versionName = "0.7.0-rc.2"
+        versionName = "0.7.0-rc.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

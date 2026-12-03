@@ -587,6 +587,9 @@ export default function LogsPage() {
   const instantScrollRef = useRef(true);
   const autoScrollRef = useRef(autoScroll);
   const levelRef = useRef(level);
+  // 插件日志暴增时每条 setState 会把 WebView 主线程拖到 0 帧，按帧合批
+  const pendingLogRef = useRef<LogEntry[]>([]);
+  const logRafRef = useRef(0);
   const categoryRef = useRef(category);
   const viewingFileRef = useRef(viewingFile);
 
@@ -694,6 +697,10 @@ export default function LogsPage() {
     instantScrollRef.current = false;
   }, [logs, autoScroll, scrollToBottom]);
 
+  useEffect(() => () => {
+    if (logRafRef.current) cancelAnimationFrame(logRafRef.current);
+  }, []);
+
   useEventSource((msg) => {
     if (msg.type !== 'log') return;
     if (!autoScrollRef.current) return;
@@ -704,8 +711,15 @@ export default function LogsPage() {
     const cat = categoryRef.current;
     if (lv !== 'all' && entry.level !== lv) return;
     if (cat !== 'all' && entry.category !== cat) return;
-    // 终端语义：新日志追加到末尾（最底部）
-    setLogs((prev) => [...prev, toUi(entry, true)].slice(-800));
+    pendingLogRef.current.push(entry);
+    if (logRafRef.current) return;
+    logRafRef.current = requestAnimationFrame(() => {
+      logRafRef.current = 0;
+      const batch = pendingLogRef.current.splice(0);
+      if (!batch.length) return;
+      // 终端语义：新日志追加到末尾（最底部）
+      setLogs((prev) => [...prev, ...batch.map((e) => toUi(e, true))].slice(-800));
+    });
   });
 
   const filtered = useMemo(() => {

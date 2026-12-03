@@ -14,6 +14,7 @@ import {
   withInstallSlot,
   type StoreOrigin,
 } from '../plugin/plugin-store.service.js';
+import { ArchiveCancelledError } from '../plugin/archive.js';
 import { mirrorPrefixFor, getActiveMirrorId, MIRRORS } from './update-check.service.js';
 
 /** 「我要上传」教程视频，与前端 plugin-store-origin.ts 保持一致 */
@@ -216,9 +217,11 @@ export class PluginStoreController {
     const taskId = typeof body?.taskId === 'string' ? body.taskId.slice(0, 128) : '';
 
     const mirrorPrefix = resolveMirrorPrefix(req, body?.mirror);
+    // 请求入口就登记取消通道：排队中、HEAD 探测中、下载中、解压中都能取消
+    const abort = taskId ? pluginStoreService.beginInstall(taskId) : new AbortController();
     let result: { ok: boolean; code?: string; message: string; pluginId?: string; kind?: string };
     try {
-      result = await withInstallSlot(() => this.runInstall(id, mirrorPrefix, taskId));
+      result = await withInstallSlot(() => this.runInstall(id, mirrorPrefix, taskId, abort.signal));
     } catch (e) {
       // 信号量满等前置失败：不进暂存，直接给友好文案
       result = { ok: false, message: e instanceof Error ? e.message : '安装失败' };
@@ -233,6 +236,7 @@ export class PluginStoreController {
     id: number,
     mirrorPrefix: string,
     taskId: string,
+    signal: AbortSignal,
   ): Promise<{ ok: boolean; code?: string; message: string; pluginId?: string; kind?: string }> {
     let zipPath = '';
     try {
@@ -240,7 +244,7 @@ export class PluginStoreController {
       zipPath = downloaded;
       if (taskId) pluginStoreService.setInstallPhase(taskId, 'installing');
 
-      const result = await kakakeApp.pluginImporter.importFromZip(zipPath);
+      const result = await kakakeApp.pluginImporter.importFromZip(zipPath, signal);
       if (result.ok && result.pluginId) {
         const registered = await registerImportedPluginByKind(result.pluginId, result.kind);
         if (!registered) {
@@ -262,8 +266,13 @@ export class PluginStoreController {
       if (e instanceof Sha256MismatchError) {
         return { ok: false, code: e.code, message: e.message };
       }
-      if (e instanceof StoreInstallCancelledError) {
-        return { ok: false, code: 'cancelled', message: e.message };
+      const cancelled = e instanceof StoreInstallCancelledError
+        || e instanceof ArchiveCancelledError
+        || (e instanceof Error && (
+          e.name === 'StoreInstallCancelledError' || e.name === 'ArchiveCancelledError'
+        ));
+      if (cancelled) {
+        return { ok: false, code: 'cancelled', message: '已取消安装' };
       }
       return storeErrorPayload(e, '安装失败');
     } finally {

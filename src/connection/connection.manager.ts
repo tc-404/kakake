@@ -1472,7 +1472,7 @@ export class ConnectionManager {
       accessToken?: string;
       apiUrl?: string;
       /** 接口代理用：显式指定 OneBot 协议端实现（NapCat / SnowLuma） */
-      onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+      onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
     },
   ): ConnectionConfig | undefined {
     // 原子读改写：校验抛错发生在写盘前（fn 内 throw 不落盘），语义与原实现一致
@@ -1509,7 +1509,9 @@ export class ConnectionManager {
       }
       // 实现名只影响接口代理怎么选变体，不影响连接本身，因此不需要触发重连
       if (patch.onebotImpl !== undefined) {
-        const impl = patch.onebotImpl === 'napcat' || patch.onebotImpl === 'snowluma'
+        const impl = patch.onebotImpl === 'napcat'
+          || patch.onebotImpl === 'snowluma'
+          || patch.onebotImpl === 'notrainmeow'
           ? patch.onebotImpl
           : 'auto';
         stored.onebotImpl = impl;

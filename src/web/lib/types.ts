@@ -53,7 +53,7 @@ export interface ConnectionStatus {
   /** HTTP 相关：OneBot 协议端 API 根地址 */
   apiUrl?: string;
   /** 接口代理：OneBot 协议端实现（NapCat / SnowLuma），auto = 连接后自动探测 */
-  onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+  onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
   /** 是否已配置 Access Token（不回传明文） */
   hasAccessToken?: boolean;
   accessTokenLength?: number;

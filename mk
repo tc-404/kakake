@@ -6,7 +6,8 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
-readonly MK_VERSION="2.19.0"
+# 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
+readonly MK_VERSION="2.20.0"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -15515,6 +15516,471 @@ menu_perf_check() {
     done
 }
 
+# ==================== NotRainMeow 操作 ====================
+# NotRainMeow 是 SnowLuma 的活跃分支，走 OneBot v11。两种部署方式：
+#   native：上游全平台 lite zip + launcher.sh，需要本机 Linux QQNT 与 Node.js 24.22.1+
+#   docker：社区镜像，自带 QQ 3.2.35 + KasmVNC，服务器无图形也能用
+readonly NRM_INSTALL_DIR="/opt/notrainmeow"
+readonly NRM_PID_FILE="${LOG_DIR}/notrainmeow.pid"
+readonly NRM_MODE_FILE="${LOG_DIR}/notrainmeow.mode"
+readonly NRM_VER_FILE="${LOG_DIR}/notrainmeow.version"
+readonly NRM_RUNTIME_LOG="${LOG_DIR}/notrainmeow-runtime.log"
+readonly NRM_RELEASE_API="https://git.snownative.dpdns.org/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest"
+readonly NRM_RELEASE_BASE="https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/download"
+readonly NRM_DOCKER_IMAGE="git.snownative.dpdns.org/xrh0905/notrainmeow-docker"
+readonly NRM_DOCKER_NAME="notrainmeow"
+readonly NRM_WEBUI_PORT=5099
+readonly NRM_VNC_PORT=6081
+readonly NRM_HTTP_PORT=3000
+readonly NRM_WS_PORT=3001
+
+nrm_get_mode() {
+    if [[ -f "$NRM_MODE_FILE" ]]; then
+        tr -d '[:space:]' < "$NRM_MODE_FILE" 2>/dev/null || true
+        return 0
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$NRM_DOCKER_NAME"; then
+            printf '%s' 'docker'
+            return 0
+        fi
+    fi
+    if [[ -f "$NRM_INSTALL_DIR/launcher.sh" ]]; then
+        printf '%s' 'native'
+    fi
+}
+
+nrm_set_mode() {
+    mkdir -p "$LOG_DIR" 2>/dev/null || true
+    printf '%s' "$1" > "$NRM_MODE_FILE"
+}
+
+nrm_get_display_version() {
+    local v=""
+    if [[ -f "$NRM_VER_FILE" ]]; then
+        v="$(tr -d '[:space:]' < "$NRM_VER_FILE" 2>/dev/null || true)"
+    fi
+    if [[ -z "$v" && "$(nrm_get_mode)" == "docker" ]] && command -v docker >/dev/null 2>&1; then
+        v="$(docker inspect --format '{{.Config.Image}}' "$NRM_DOCKER_NAME" 2>/dev/null | sed 's/.*://' || true)"
+    fi
+    printf '%s' "${v:-未安装}"
+}
+
+nrm_latest_tag() {
+    local raw="" tag=""
+    command -v curl >/dev/null 2>&1 || return 1
+    raw="$(curl -fsSL --connect-timeout 10 --max-time 30 "$NRM_RELEASE_API" 2>/dev/null || true)"
+    if [[ -n "$raw" ]]; then
+        tag="$(printf '%s' "$raw" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 || true)"
+        if [[ -n "$tag" ]]; then
+            tag="${tag##*\"}"
+            printf '%s' "${tag%\"}"
+            return 0
+        fi
+    fi
+    # API 拿不到就退回 releases/latest 页面，从资产名里抠版本
+    raw="$(curl -fsSL --connect-timeout 10 --max-time 30 \
+        "https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/latest" 2>/dev/null || true)"
+    tag="$(printf '%s' "$raw" | grep -o 'NotRainMeow-v[0-9][0-9.]*-lite\.zip' | head -1 || true)"
+    [[ -n "$tag" ]] || return 1
+    printf '%s' "${tag%-lite.zip}"
+}
+
+nrm_asset_url() {
+    local tag="$1"
+    printf '%s/%s/NotRainMeow-%s-lite.zip' "$NRM_RELEASE_BASE" "$tag" "$tag"
+}
+
+nrm_sums_url() {
+    local tag="$1"
+    printf '%s/%s/SHA256SUMS.txt' "$NRM_RELEASE_BASE" "$tag"
+}
+
+nrm_download() {
+    local url="$1" dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        if curl -fL --retry 2 --connect-timeout 15 --max-time 180 -o "$dest" "$url" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        if wget -q -O "$dest" "$url" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+nrm_open_ports() {
+    local p=""
+    for p in "$NRM_WEBUI_PORT" "$NRM_VNC_PORT" "$NRM_HTTP_PORT" "$NRM_WS_PORT"; do
+        napcat_firewall_open_port "$p" || true
+    done
+    info "OneBot 默认只绑 127.0.0.1；要对外用，去 WebUI 连接配置把 host 改成 0.0.0.0 喵"
+}
+
+nrm_pid_running() {
+    local pid=""
+    [[ -f "$NRM_PID_FILE" ]] || return 1
+    pid="$(tr -d '[:space:]' < "$NRM_PID_FILE" 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+nrm_install_native() {
+    local tag="${1:-}" ver="" tmpdir="" zip="" sums="" nodev=""
+    if [[ -z "$tag" ]]; then
+        tag="$(nrm_latest_tag || true)"
+    fi
+    [[ -n "$tag" ]] || { error "拿不到最新版本号，检查网络或稍后再试 喵"; return 1; }
+    [[ "$tag" == v* ]] || tag="v${tag}"
+    ver="${tag#v}"
+
+    if ! command -v node >/dev/null 2>&1; then
+        error "原生模式需要 Node.js 24.22.1+，先在「咔咔珂操作 [3]」装 Node.js 喵"
+        return 1
+    fi
+    nodev="$(node -v 2>/dev/null | sed 's/^v//' || true)"
+    if ! snowluma_ver_ge "$nodev" "24.22.1"; then
+        error "当前 Node.js $(node -v 2>/dev/null || echo 未知) 太老，NotRainMeow 要 24.22.1+ 喵"
+        return 1
+    fi
+    command -v unzip >/dev/null 2>&1 || { error "没找到 unzip，请先安装 unzip 喵"; return 1; }
+    require_root || return 1
+
+    mkdir -p "$NRM_INSTALL_DIR" "$LOG_DIR" "$MK_TMP" || return 1
+    tmpdir="${MK_TMP}/nrm-install.$$"
+    mkdir -p "$tmpdir" || return 1
+    zip="${tmpdir}/NotRainMeow-${tag}-lite.zip"
+    sums="${tmpdir}/SHA256SUMS.txt"
+
+    info "下载 NotRainMeow ${ver} 原生包 ..."
+    if ! nrm_download "$(nrm_asset_url "$tag")" "$zip"; then
+        rm -rf "$tmpdir" 2>/dev/null || true
+        error "发行包下载失败 喵"
+        return 1
+    fi
+    if nrm_download "$(nrm_sums_url "$tag")" "$sums"; then
+        if command -v sha256sum >/dev/null 2>&1 && (cd "$tmpdir" && sha256sum -c SHA256SUMS.txt >/dev/null 2>&1); then
+            info "SHA256 校验通过 喵"
+        else
+            warn "SHA256 校验失败，这次不装了 喵"
+            rm -rf "$tmpdir" 2>/dev/null || true
+            return 1
+        fi
+    else
+        warn "校验文件下载失败，跳过 SHA256 校验 喵"
+    fi
+
+    nrm_stop >/dev/null 2>&1 || true
+    info "解压到 ${NRM_INSTALL_DIR} ..."
+    if ! unzip -o "$zip" -d "$NRM_INSTALL_DIR" >/dev/null 2>&1; then
+        rm -rf "$tmpdir" 2>/dev/null || true
+        error "解压失败 喵"
+        return 1
+    fi
+    chmod +x "$NRM_INSTALL_DIR/launcher.sh" 2>/dev/null || true
+    chmod +x "$NRM_INSTALL_DIR"/native/snownative-linux-*/qq-native 2>/dev/null || true
+    printf '%s' "$ver" > "$NRM_VER_FILE"
+    nrm_set_mode native
+    nrm_open_ports
+    rm -rf "$tmpdir" 2>/dev/null || true
+    info "NotRainMeow ${ver} 原生版装好了。菜单 [4] 启动，WebUI: http://<服务器IP>:${NRM_WEBUI_PORT} 喵"
+}
+
+nrm_docker_create_container() {
+    local tag="$1" pass="${2:-change-me}"
+    mkdir -p "${NRM_INSTALL_DIR}/data" "${NRM_INSTALL_DIR}/config" "${NRM_INSTALL_DIR}/local-share" || return 1
+    docker rm -f "$NRM_DOCKER_NAME" >/dev/null 2>&1 || true
+    docker run -d --name "$NRM_DOCKER_NAME" --restart unless-stopped \
+        --cap-add=SYS_PTRACE \
+        --security-opt seccomp=unconfined \
+        --shm-size=1g \
+        -p "${NRM_WEBUI_PORT}:${NRM_WEBUI_PORT}" \
+        -p "${NRM_VNC_PORT}:${NRM_VNC_PORT}" \
+        -p "${NRM_HTTP_PORT}:${NRM_HTTP_PORT}" \
+        -p "${NRM_WS_PORT}:${NRM_WS_PORT}" \
+        -e "VNC_USER=notrainmeow" \
+        -e "VNC_PASSWD=${pass}" \
+        -v "${NRM_INSTALL_DIR}/data:/app/data" \
+        -v "${NRM_INSTALL_DIR}/config:/app/.config" \
+        -v "${NRM_INSTALL_DIR}/local-share:/app/.local/share" \
+        "${NRM_DOCKER_IMAGE}:${tag}" >/dev/null
+}
+
+nrm_install_docker() {
+    local tag="${1:-latest}" pass=""
+    if ! docker_is_installed; then
+        error "没找到 docker，请先到主菜单 [11] Docker操作安装 喵"
+        return 1
+    fi
+    if ! docker_daemon_ok; then
+        error "Docker 守护进程没起来，先启动 Docker 喵"
+        return 1
+    fi
+    [[ "$tag" == "latest" || "$tag" == v* ]] || tag="v${tag}"
+    info "镜像仓库要登录：docker login git.snownative.dpdns.org"
+    if ! docker pull "${NRM_DOCKER_IMAGE}:${tag}"; then
+        error "镜像拉取失败，多半是没登录或网络不通 喵"
+        return 1
+    fi
+    pass="${NRM_VNC_PASSWD:-}"
+    if [[ -z "$pass" ]]; then
+        read -r -p "KasmVNC 密码（至少 6 位，回车用 change-me）: " pass || true
+        pass="${pass:-change-me}"
+    fi
+    if (( ${#pass} < 6 )); then
+        warn "密码太短，已改用 change-me 喵"
+        pass="change-me"
+    fi
+    nrm_stop >/dev/null 2>&1 || true
+    if ! nrm_docker_create_container "$tag" "$pass"; then
+        error "容器创建失败 喵"
+        return 1
+    fi
+    if [[ "$tag" != "latest" ]]; then
+        printf '%s' "${tag#v}" > "$NRM_VER_FILE"
+    fi
+    nrm_set_mode docker
+    nrm_open_ports
+    info "NotRainMeow Docker 容器已启动。WebUI: http://<服务器IP>:${NRM_WEBUI_PORT} ，远程桌面: :${NRM_VNC_PORT} 喵"
+}
+
+NRM_INSTALL_MODE=""
+menu_notrainmeow_select_mode() {
+    local choice=""
+    title "NotRainMeow - 选择安装方式"
+    show_nav_hint
+    echo "  [2] Docker（推荐：自带 QQ + VNC，服务器无图形也能用）"
+    echo "  [3] 原生 zip（需要本机 Linux QQNT + Node.js 24.22.1+）"
+    echo
+    read_choice choice
+    case "$choice" in
+        0|1) NRM_INSTALL_MODE=""; return 0 ;;
+        2) NRM_INSTALL_MODE="docker"; return 0 ;;
+        3) NRM_INSTALL_MODE="native"; return 0 ;;
+        *) warn "无法识别该选项 喵"; NRM_INSTALL_MODE=""; return 0 ;;
+    esac
+}
+
+nrm_do_install() {
+    menu_notrainmeow_select_mode || return 0
+    case "$NRM_INSTALL_MODE" in
+        docker) nrm_install_docker ;;
+        native) nrm_install_native ;;
+    esac
+}
+
+nrm_start() {
+    local mode="$(nrm_get_mode)" pid=""
+    case "$mode" in
+        docker)
+            if ! docker start "$NRM_DOCKER_NAME" >/dev/null 2>&1; then
+                error "Docker 容器启动失败，用菜单 [9] 看日志 喵"
+                return 1
+            fi
+            info "NotRainMeow 容器已启动 喵"
+            ;;
+        native)
+            if nrm_pid_running; then
+                info "NotRainMeow 已经在跑了 喵"
+                return 0
+            fi
+            [[ -x "$NRM_INSTALL_DIR/launcher.sh" ]] || { error "没找到 ${NRM_INSTALL_DIR}/launcher.sh，先安装 喵"; return 1; }
+            mkdir -p "$(dirname "$NRM_RUNTIME_LOG")" || true
+            (
+                cd "$NRM_INSTALL_DIR" || exit 1
+                nohup ./launcher.sh >> "$NRM_RUNTIME_LOG" 2>&1 &
+                echo $! > "$NRM_PID_FILE"
+            )
+            sleep 2
+            if nrm_pid_running; then
+                info "NotRainMeow 已启动，PID $(tr -d '[:space:]' < "$NRM_PID_FILE") 喵"
+            else
+                warn "进程没起来，用菜单 [9] 看日志 喵"
+            fi
+            ;;
+        *) error "还没装 NotRainMeow，先用菜单 [2] 安装 喵"; return 1 ;;
+    esac
+}
+
+nrm_stop() {
+    local mode="$(nrm_get_mode)" pid="" i=0
+    case "$mode" in
+        docker)
+            docker stop "$NRM_DOCKER_NAME" >/dev/null 2>&1 || true
+            info "NotRainMeow 容器已停止 喵"
+            ;;
+        native)
+            if nrm_pid_running; then
+                pid="$(tr -d '[:space:]' < "$NRM_PID_FILE" 2>/dev/null || true)"
+                kill "$pid" 2>/dev/null || true
+                for i in 1 2 3 4 5 6 7 8 9 10; do
+                    nrm_pid_running || break
+                    sleep 0.3
+                done
+                if nrm_pid_running; then
+                    kill -9 "$pid" 2>/dev/null || true
+                fi
+            fi
+            pkill -f "${NRM_INSTALL_DIR}/index.mjs" 2>/dev/null || true
+            rm -f "$NRM_PID_FILE" 2>/dev/null || true
+            info "NotRainMeow 已停止 喵"
+            ;;
+        *) info "NotRainMeow 没在运行 喵" ;;
+    esac
+}
+
+nrm_restart() {
+    nrm_stop || true
+    nrm_start
+}
+
+nrm_show_status() {
+    local mode="$(nrm_get_mode)" pid=""
+    echo "  版本:   $(nrm_get_display_version)"
+    echo "  模式:   ${mode:-未安装}"
+    echo "  WebUI:  http://<服务器IP>:${NRM_WEBUI_PORT}"
+    echo "  远程桌面: http://<服务器IP>:${NRM_VNC_PORT}（Docker 模式）"
+    case "$mode" in
+        docker)
+            if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NRM_DOCKER_NAME"; then
+                echo -e "  ${GREEN}* 容器正在运行${NC}"
+            else
+                echo -e "  ${YELLOW}* 容器已停止${NC}"
+            fi
+            ;;
+        native)
+            if nrm_pid_running; then
+                echo -e "  ${GREEN}* 原生进程正在运行 (PID $(tr -d '[:space:]' < "$NRM_PID_FILE"))${NC}"
+            else
+                echo -e "  ${YELLOW}* 原生进程未运行${NC}"
+            fi
+            ;;
+    esac
+}
+
+nrm_show_logs() {
+    local mode="$(nrm_get_mode)"
+    if [[ "$mode" == "docker" ]]; then
+        docker logs --tail 200 "$NRM_DOCKER_NAME" 2>&1 || true
+    else
+        if [[ -f "$NRM_RUNTIME_LOG" ]]; then
+            tail -n 200 "$NRM_RUNTIME_LOG" 2>/dev/null || true
+        else
+            warn "还没有运行日志 喵"
+        fi
+        ls -1t "${LOG_DIR}"/notrainmeow-*.log 2>/dev/null | head -5 || true
+        echo "  应用日志目录: ${NRM_INSTALL_DIR}/logs/"
+        echo "  原生层日志:   /tmp/qq-native-payload-<pid>.log（Linux 上总是写）"
+    fi
+}
+
+nrm_show_login_info() {
+    local mode="$(nrm_get_mode)" ip="" logsrc=""
+    ip="$(mk_lan_ipv4_best | cut -f1 2>/dev/null || true)"
+    [[ -n "$ip" ]] || ip="<服务器IP>"
+    echo "  WebUI:      http://${ip}:${NRM_WEBUI_PORT}  （本机 http://localhost:${NRM_WEBUI_PORT}）"
+    echo "  OneBot HTTP: http://127.0.0.1:${NRM_HTTP_PORT}  WS: ws://127.0.0.1:${NRM_WS_PORT}"
+    if [[ "$mode" == "docker" ]]; then
+        echo "  远程桌面:   http://${ip}:${NRM_VNC_PORT}  用户 notrainmeow"
+        logsrc="$(docker logs --tail 300 "$NRM_DOCKER_NAME" 2>&1 || true)"
+        printf '%s\n' "$logsrc" | grep -iE 'bootstrap|password|密码|passwd' | tail -20 || true
+    else
+        if [[ -f "$NRM_RUNTIME_LOG" ]]; then
+            grep -iE 'bootstrap|password|密码|passwd' "$NRM_RUNTIME_LOG" 2>/dev/null | tail -20 || true
+        fi
+        echo "  初始密码在启动日志里；没找到就看 ${NRM_INSTALL_DIR}/logs/ 下当天日志"
+    fi
+    echo "  提醒: OneBot 默认只绑 127.0.0.1，要对外用请在 WebUI 连接配置改 host 喵"
+}
+
+nrm_do_update() {
+    local mode="$(nrm_get_mode)" tag="" ver="" cur=""
+    [[ -n "$mode" ]] || { error "还没装 NotRainMeow，先菜单 [2] 安装 喵"; return 1; }
+    tag="$(nrm_latest_tag || true)"
+    [[ -n "$tag" ]] || { error "拿不到远程版本，检查网络 喵"; return 1; }
+    [[ "$tag" == v* ]] || tag="v${tag}"
+    ver="${tag#v}"
+    cur="$(nrm_get_display_version)"
+    if snowluma_ver_ge "$cur" "$ver"; then
+        info "已经是最新 v${ver} 喵"
+        return 0
+    fi
+    info "更新 NotRainMeow: ${cur} → ${ver} 喵"
+    if [[ "$mode" == "docker" ]]; then
+        nrm_install_docker "$tag"
+    else
+        nrm_install_native "$tag"
+    fi
+}
+
+nrm_do_uninstall() {
+    local mode="$(nrm_get_mode)" answer=""
+    [[ -n "$mode" ]] || { info "NotRainMeow 没装 喵"; return 0; }
+    require_root || return 1
+    echo "  警告：这会删除 ${NRM_INSTALL_DIR} 及版本/状态记录，数据不可恢复 喵"
+    read -r -p "确定要卸载 NotRainMeow? [y/N]: " answer || true
+    [[ "$answer" =~ ^[Yy]$ ]] || { info "取消卸载 喵"; return 0; }
+    nrm_stop >/dev/null 2>&1 || true
+    if [[ "$mode" == "docker" ]]; then
+        docker rm -f "$NRM_DOCKER_NAME" >/dev/null 2>&1 || true
+    else
+        rm -rf "$NRM_INSTALL_DIR" 2>/dev/null || true
+    fi
+    rm -f "$NRM_MODE_FILE" "$NRM_VER_FILE" "$NRM_PID_FILE" 2>/dev/null || true
+    info "NotRainMeow 已卸载 喵"
+}
+
+menu_notrainmeow() {
+    while true; do
+        local nm_title="" mode=""
+        mode="$(nrm_get_mode)"
+        nm_title="NotRainMeow 操作 ----- $(nrm_get_display_version)"
+        title "$nm_title"
+        show_nav_hint
+        echo "  [2] 安装 / 重装（原生 zip 或 Docker）"
+        echo "  [3] 卸载"
+        echo "  [4] 启动"
+        echo "  [5] 停止"
+        echo "  [6] 重启"
+        echo "  [7] 更新到最新版"
+        echo "  [8] 查看状态"
+        echo "  [9] 查看日志"
+        echo "  [10] 查看 WebUI 登录信息"
+        echo "  [11] 放行端口（5099/6081/3000/3001）"
+        echo
+        if [[ -n "$mode" ]]; then
+            echo -e "  ${CYAN}* 当前模式: ${mode}${NC}"
+        else
+            echo -e "  ${YELLOW}* 还没装 NotRainMeow${NC}"
+        fi
+        echo
+
+        local choice=""
+        read_choice choice
+        case "$choice" in
+            0|1) return 0 ;;
+            2) nrm_do_install || true
+               if mk_nav_bubble_up; then
+                   MK_GO_HOME=0
+                   return 0
+               fi
+               press_enter ;;
+            3) nrm_do_uninstall; press_enter ;;
+            4) nrm_start; press_enter ;;
+            5) nrm_stop; press_enter ;;
+            6) nrm_restart; press_enter ;;
+            7) nrm_do_update; press_enter ;;
+            8) nrm_show_status; press_enter ;;
+            9) nrm_show_logs; press_enter ;;
+            10) nrm_show_login_info; press_enter ;;
+            11) nrm_open_ports; press_enter ;;
+            *) warn "无法识别该选项，请重新输入 喵" ;;
+        esac
+    done
+}
+
 menu_main() {
     while true; do
         title "MK 工具 - 主菜单 v${MK_VERSION}"
@@ -15533,6 +15999,7 @@ menu_main() {
             echo "  [11] Docker操作     (仅服务器)"
             echo "  [12] 性能体检"
             echo "  [13] QQ文件下载     (仅服务器)"
+            echo "  [14] NotRainMeow操作 (仅服务器)"
             echo "  [0] 退出"
             echo
             echo "  运行环境: $(mk_platform_label)"
@@ -15550,6 +16017,7 @@ menu_main() {
             echo "  [11] Docker操作"
             echo "  [12] 性能体检"
             echo "  [13] QQ文件下载"
+            echo "  [14] NotRainMeow操作"
             echo "  [0] 退出"
         fi
         echo
@@ -15624,6 +16092,13 @@ menu_main() {
                     continue
                 fi
                 ;;
+            14) mk_require_server "NotRainMeow 依赖 Linux QQNT 与原生注入，安卓上无法安装" || continue
+               menu_notrainmeow || true
+               if mk_nav_bubble_up; then
+                   MK_GO_HOME=0
+                   continue
+               fi
+               ;;
             0) info "再见 喵"; exit 0 ;;
             *) warn "无法识别该选项，请重新输入 喵" ;;
         esac
@@ -15665,7 +16140,7 @@ main() {
             echo "当前平台: $(mk_platform_label)"
             if mk_is_termux; then
                 echo "手机可用: 咔咔珂操作 / 端口验证 / 构建 MK 源码 / 开机自启(Termux:Boot)"
-                echo "手机不可用: 宝塔 / NapCat / snowLuma / 字体包（需 root 或图形环境）"
+                echo "手机不可用: 宝塔 / NapCat / snowLuma / NotRainMeow / 字体包（需 root 或图形环境）"
             fi
             ;;
         "")

@@ -15,6 +15,14 @@ const require = createRequire(import.meta.url);
 
 export type ArchiveType = 'zip' | 'tar' | 'targz' | 'gz' | 'rar' | '7z' | 'xz' | 'bz2' | 'unknown';
 
+/** 解压阶段被用户取消；控制器会翻译成 code='cancelled' */
+export class ArchiveCancelledError extends Error {
+  constructor() {
+    super('已取消安装');
+    this.name = 'ArchiveCancelledError';
+  }
+}
+
 /** 读文件头几个字节，用魔数判类型；辅以扩展名兜底 */
 export function detectArchiveType(filePath: string): ArchiveType {
   let head = Buffer.alloc(0);
@@ -70,13 +78,18 @@ export function detectArchiveType(filePath: string): ArchiveType {
 export const SUPPORTED_ARCHIVE_LABEL = 'zip、tar、tar.gz/tgz、rar、7z、xz、bz2';
 
 /** 把压缩包解到 destDir（destDir 必须已存在或可创建）。失败抛错。 */
-export async function extractArchive(filePath: string, destDir: string): Promise<void> {
+export async function extractArchive(
+  filePath: string,
+  destDir: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new ArchiveCancelledError();
   fs.mkdirSync(destDir, { recursive: true });
   const type = detectArchiveType(filePath);
 
   switch (type) {
     case 'zip':
-      extractZipSafe(filePath, destDir);
+      await extractZipSafe(filePath, destDir, signal);
       return;
 
     case 'tar':
@@ -280,7 +293,11 @@ const MAX_EXTRACT_ENTRIES = 50_000;
  * 等场景曾有防护绕过。自己遍历可以做精确拒绝：绝对路径、`..` 段、符号链接
  * 与设备/FIFO 等非普通文件条目，并对条目数、单条目体积、总解压体积设上限。
  */
-function extractZipSafe(filePath: string, destDir: string): void {
+async function extractZipSafe(
+  filePath: string,
+  destDir: string,
+  signal?: AbortSignal,
+): Promise<void> {
   const zip = new AdmZip(filePath);
   const entries = zip.getEntries();
   if (entries.length > MAX_ZIP_ENTRIES) {
@@ -288,7 +305,10 @@ function extractZipSafe(filePath: string, destDir: string): void {
   }
 
   let total = 0;
+  let entriesDone = 0;
   for (const entry of entries) {
+    if (signal?.aborted) throw new ArchiveCancelledError();
+    entriesDone += 1;
     // ZIP 规范要求条目名以 `/` 分隔；部分 Windows 打包工具（如 .NET Compress-Archive）
     // 会写出 `\` 分隔的条目名。`/` 之外的 `\` 必须归一化：Linux/Mac 上 `\` 只是
     // 普通文件名字符，不归一会导致整包解成「名字带反斜杠的怪文件」而找不到插件根
@@ -332,13 +352,23 @@ function extractZipSafe(filePath: string, destDir: string): void {
       continue;
     }
 
-    const data = entry.getData();
+    // 大插件包动辄上万条目：同步 getData + writeFileSync 会把 Node 事件循环
+    // 占满，进度轮询 / 日志推送 / WebView 全部排队，表现为整个界面卡死。
+    // 改成异步解压 + 每 12 条目让出一次事件循环，Android 上尤其关键。
+    const data = await new Promise<Buffer>((resolve, reject) => {
+      (entry as unknown as {
+        getDataAsync: (cb: (buf: Buffer, err?: Error) => void) => void;
+      }).getDataAsync((buf, err) => (err ? reject(err) : resolve(buf)));
+    });
     total += data.length;
     if (data.length > MAX_ZIP_ENTRY_BYTES || total > MAX_ZIP_TOTAL_BYTES) {
       throw new Error('压缩包解压体积超限，已中止解压');
     }
+    // 落盘仍用同步写（Android FUSE 上比每个文件一次 promise 快得多），
+    // 但每 12 条目主动让出事件循环，进度/界面不会被独占。
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, data);
+    if (entriesDone % 12 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
 

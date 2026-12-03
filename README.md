@@ -130,7 +130,7 @@ npm run dev
 - 初始化 `data/` 等本地目录
 - 生成后台登录密钥（`data/auth-key.json`）
 - 按需安装 / 构建 Web UI（Vite 产物在可删除的 `packages/web/dist`）
-- 用户协议同意记录写入 `data/agreement/<package.json 版本>.json`（如 `0.7.0-rc.2.json`；换版本或缺文件才再弹）
+- 用户协议同意记录写入 `data/agreement/<package.json 版本>.json`（如 `0.7.0-rc.3.json`；换版本或缺文件才再弹）
 
 ---
 
@@ -487,7 +487,7 @@ MIT 只覆盖软件著作权，**不授予任何商标、名称或第三方产�
 
 ## 版本
 
-- 当前 `package.json` 版本：`0.7.0-rc.2`
+- 当前 `package.json` 版本：`0.7.0-rc.3`
 - GitHub Release 资产附有 Ed25519 签名（`<资产>.sig`），由 CI 工作流在发版后自动生成
 - 文档随仓库更新；连接步骤以 `使用教程/连接教程.txt` 为准；Telegram Bot 以 `使用教程/Telegram Bot 接入教程.md` 为准；`mk` 脚本以 `使用教程/MK工具教程.txt` 为准
 

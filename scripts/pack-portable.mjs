@@ -801,7 +801,7 @@ function writeReadme(destDir, platform) {
 
 /**
  * 写入真实发行 tag，供控制台识别 beta/rc（package.json 的版本可能没带后缀）。
- * 打包时传 KAKAKE_RELEASE_TAG=0.7.0-rc.2；未传则回落 package.json 版本。
+ * 打包时传 KAKAKE_RELEASE_TAG=0.7.0-rc.3；未传则回落 package.json 版本。
  */
 function writeBuildInfo(destDir) {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));

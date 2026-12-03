@@ -580,15 +580,6 @@ async function bootstrap() {
   sssxPluginManager.bindEvents();
   kzPluginManager.bindEvents();
   tgPluginManager.bindEvents();
-  await pluginManager.open();
-  await gfPluginManager.open();
-  await wxPluginManager.open();
-  await ssPluginManager.open();
-  await sssxPluginManager.open();
-  await kzPluginManager.open();
-  await tgPluginManager.open();
-
-  connectionManager.reload();
 
   process.on('unhandledRejection', (reason: unknown) => {
     const msg = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
@@ -660,6 +651,27 @@ async function bootstrap() {
   // 外放 API 的 WebSocket 推送：与主服务共用同一 IP+端口（路径 /api/public/ws）
   attachPublicWs(app.getHttpServer());
   (app.getHttpServer() as import('node:http').Server).maxConnections = 2048;
+
+  // 端口已经监听、Android WebView 可以直接出首页。插件/连接加载放到后台，
+  // 不再让一个大插件把整个启动流程卡在白屏后面；前端靠 /api/events 的 status 增量刷新。
+  void (async () => {
+    const opened = await Promise.allSettled([
+      pluginManager.open(),
+      gfPluginManager.open(),
+      wxPluginManager.open(),
+      ssPluginManager.open(),
+      sssxPluginManager.open(),
+      kzPluginManager.open(),
+      tgPluginManager.open(),
+    ]);
+    for (const r of opened) {
+      if (r.status === 'rejected') {
+        rootLogger.error('[启动] 插件管理器打开失败', r.reason);
+      }
+    }
+    connectionManager.reload();
+    rootLogger.info('[启动] 插件与连接加载完成');
+  })();
 
   // 关键信息集中在最后几行输出，避免被启动过程的日志顶走
   const wildcard = isWildcardHost(config.host);

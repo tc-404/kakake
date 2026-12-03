@@ -200,7 +200,7 @@ export class ConnectionsApiController {
       accessToken?: string;
       apiUrl?: string;
       /** 接口代理：显式指定 OneBot 协议端实现 */
-      onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+      onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
       appId?: string;
       appSecret?: string;
       sandbox?: boolean;
@@ -430,7 +430,7 @@ export class ConnectionsApiController {
       accessToken?: string;
       apiUrl?: string;
       /** 接口代理：显式指定 OneBot 协议端实现（NapCat / SnowLuma），auto = 自动探测 */
-      onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+      onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
       appId?: string;
       appSecret?: string;
       sandbox?: boolean;

@@ -11,7 +11,7 @@
  */
 import type { OneBotRawResult } from '../../connection/onebot.types.js';
 
-export type OnebotImpl = 'napcat' | 'snowluma' | 'unknown';
+export type OnebotImpl = 'napcat' | 'snowluma' | 'notrainmeow' | 'unknown';
 
 /** 连接配置上由使用者指定的实现；'auto' 与不填都表示交给探测（不含 unknown） */
 export type OnebotImplSetting = 'auto' | Exclude<OnebotImpl, 'unknown'>;
@@ -37,6 +37,8 @@ export function implFromVersionInfo(payload: unknown): OnebotImpl {
   ].filter((v): v is string => typeof v === 'string').join(' ').toLowerCase();
 
   if (!hay) return 'unknown';
+  // NotRainMeow 是 SnowLuma 分支，get_version_info 自报 NotRainMeow；必须先认它
+  if (hay.includes('notrainmeow')) return 'notrainmeow';
   if (hay.includes('snowluma')) return 'snowluma';
   if (hay.includes('napcat')) return 'napcat';
   return 'unknown';
@@ -60,7 +62,7 @@ export async function detectOnebotImpl(
   connectionId: string,
   probe: VersionProbe,
 ): Promise<OnebotImpl> {
-  if (setting === 'napcat' || setting === 'snowluma') return setting;
+  if (setting === 'napcat' || setting === 'snowluma' || setting === 'notrainmeow') return setting;
 
   const hit = cache.get(connectionId);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.impl;

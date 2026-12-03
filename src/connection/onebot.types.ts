@@ -29,6 +29,8 @@ export interface OB11ApiResponse {
   data?: unknown;
   echo?: string;
   message?: string;
+  /** NotRainMeow / SnowLuma 用 wording 承载失败原因 */
+  wording?: string;
 }
 
 export type ActionCaller = (

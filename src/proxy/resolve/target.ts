@@ -22,7 +22,7 @@ export interface ProxyConnectionView {
   /** 连接页上是否勾了启用 */
   enable?: boolean;
   /** 连接页下拉选择的野生实现；'auto' / 不填 = 探测 */
-  onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+  onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
   /** 当前是否已连接 */
   isConnected: boolean;
 }
@@ -31,7 +31,7 @@ export interface ProxyResolvePorts {
   /** 全部连接（含未启用的，方便给出「存在但没启用」的明确报错） */
   listConnections(): ProxyConnectionView[];
   /** 识别一条 OneBot 连接的野生实现（NapCat / SnowLuma / unknown） */
-  detectOnebotImpl(connectionId: string): Promise<'napcat' | 'snowluma' | 'unknown'>;
+  detectOnebotImpl(connectionId: string): Promise<'napcat' | 'snowluma' | 'notrainmeow' | 'unknown'>;
 }
 
 const PROTOCOL_NAMES: Record<ProxyProtocol, string> = {
@@ -136,7 +136,8 @@ export function createProxyTargetResolver(ports: ProxyResolvePorts): (conn?: str
     const target: ProxyTarget = {
       // 识别不出来时按 napcat 走：NapCat 是 OneBot 生态里最常见的那一个。
       // 这不是猜功能，是选默认分支；不确定性会通过 _proxy.onebotImpl 暴露给调用方。
-      protocol: onebotImpl === 'snowluma' ? 'snowluma' : 'napcat',
+      // NotRainMeow 是 SnowLuma 分支，action 变体沿用 snowluma；onebotImpl 单独保留真名用于诊断
+      protocol: onebotImpl === 'snowluma' || onebotImpl === 'notrainmeow' ? 'snowluma' : 'napcat',
       connectionId: view.id,
       onebotImpl,
     };

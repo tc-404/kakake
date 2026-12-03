@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useT } from '@/lib/i18n';
 import { Loader2 } from 'lucide-react';
@@ -6,6 +7,7 @@ import { api } from '@/lib/api';
 import type { ExtensionPage, PluginItem } from '@/lib/types';
 import { STATUS_MAP } from '@/lib/types';
 import { pluginHostConsolePath } from '@/lib/plugin-host-paths';
+import { isKakakeAndroid } from '@/lib/android-download';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -25,6 +27,7 @@ function mergePlugin(list: PluginItem[], item: PluginItem): PluginItem[] {
 
 /** 连接面板：仅连接子开关（总开关在「插件」页） */
 export function PluginManagePanel({ connectionId }: { connectionId: string }) {
+  const navigate = useNavigate();
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
   const [pages, setPages] = useState<ExtensionPage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -187,7 +190,8 @@ export function PluginManagePanel({ connectionId }: { connectionId: string }) {
                     || list[0]?.hostPath
                     || pluginHostConsolePath(actionPlugin.id, path, acct || undefined);
                   setActionPlugin(null);
-                  window.open(target, '_blank', 'noopener,noreferrer');
+                  if (isKakakeAndroid()) navigate(target);
+                  else window.open(target, '_blank', 'noopener,noreferrer');
                 }}
               >
               {t('plugins.panel.openConsole')}

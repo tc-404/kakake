@@ -133,7 +133,7 @@ export interface ConnectionConfig {
    *   - 'auto'（默认）：连上后发一次 `get_version_info` 探测，按 `app_name` 认实现
    *   - 'napcat' / 'snowluma'：显式指定，以指定为准，不做任何探测
    */
-  onebotImpl?: 'auto' | 'napcat' | 'snowluma';
+  onebotImpl?: 'auto' | 'napcat' | 'snowluma' | 'notrainmeow';
   /** QQ 官方：是否沙箱环境 */
   sandbox?: boolean;
   /**
