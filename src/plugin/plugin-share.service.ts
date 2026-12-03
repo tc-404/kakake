@@ -696,7 +696,7 @@ export async function restoreStagedData(token: string): Promise<{ restored: stri
   const failed: string[] = [];
   try {
     fs.mkdirSync(workDir, { recursive: true });
-    extractArchive(zipPath, workDir);
+    await extractArchive(zipPath, workDir);
     for (const ent of fs.readdirSync(workDir, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
       // 防御性检查：正常解压不该出现这些，但白名单之外一律不落盘
