@@ -98,9 +98,29 @@ export const UPLOAD_TIMEOUT_MS = 30 * 60_000;
  * 登录 / 设密端点自身的 401 是凭据错误，交调用方提示，不触发全局跳转。
  */
 let unauthorizedHandler: (() => void) | null = null;
+let unauthorizedHandledAt = 0;
 
 export function setUnauthorizedHandler(fn: (() => void) | null): void {
   unauthorizedHandler = fn;
+}
+
+/**
+ * 会话失效后的统一收敛：进程重启会清空内存会话，旧 Cookie 会让并发请求同时 401。
+ * 这里只跳一次登录，并主动清掉 HttpOnly Cookie，避免刷新后继续用旧 Cookie 再炸一轮。
+ */
+function handleUnauthorized(): void {
+  const now = Date.now();
+  if (now - unauthorizedHandledAt < 1500) return;
+  unauthorizedHandledAt = now;
+  setStoredToken('');
+  if (!ANDROID_NO_LOGIN) {
+    void fetch('/api/auth/logout', { method: 'POST', credentials: 'include', cache: 'no-store' })
+      .catch(() => {});
+  }
+  if (unauthorizedHandler) unauthorizedHandler();
+  else if (typeof window !== 'undefined' && !ANDROID_NO_LOGIN && !location.pathname.startsWith('/login')) {
+    location.replace('/login');
+  }
 }
 
 const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
@@ -118,14 +138,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     },
     signal: init?.signal ?? AbortSignal.timeout(apiTimeoutMs),
   });
-  if (res.status === 401 && !AUTH_EXEMPT_PATHS.some((p) => url.includes(p))) {
-    unauthorizedHandler?.();
-  }
+  const unauthenticated = res.status === 401 && !AUTH_EXEMPT_PATHS.some((p) => url.includes(p));
+  if (unauthenticated) handleUnauthorized();
   if (!res.ok) {
-    let msg = res.statusText;
+    let msg = unauthenticated ? '登录状态已失效，正在跳转登录页' : res.statusText;
     try {
       const j = await res.json();
-      msg = j.message || j.error || msg;
+      if (!unauthenticated) msg = j.message || j.error || msg;
     } catch { /* ignore */ }
     throw new ApiError(msg || `HTTP ${res.status}`, res.status);
   }

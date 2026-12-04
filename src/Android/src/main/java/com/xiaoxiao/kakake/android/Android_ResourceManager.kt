@@ -194,6 +194,7 @@ object Android_ResourceManager {
     }
 
     private fun androidCopyAsset(context: Context, assetPath: String, dest: File): Boolean = try {
+        dest.parentFile?.mkdirs()
         context.assets.open(assetPath).use { input ->
             FileOutputStream(dest).use { output -> input.copyTo(output, 64 * 1024) }
         }
@@ -223,8 +224,8 @@ object Android_ResourceManager {
      */
     fun androidSyncPublicTutorials(context: Context): Boolean = synchronized(androidEnsureLock) {
         try {
-            val relFiles = androidListAssetsUnder(context, "$ASSETS_DIR/$TUTORIALS_DIR")
-            if (relFiles.isEmpty()) {
+            val entries = androidListAssetsUnder(context, "$ASSETS_DIR/$TUTORIALS_DIR")
+            if (entries.isEmpty()) {
                 Log.w(TAG, "assets 内无「$TUTORIALS_DIR」资源，跳过公共目录镜像")
                 return@synchronized false
             }
@@ -243,10 +244,30 @@ object Android_ResourceManager {
             var copied = 0
             var kept = 0
             var failed = 0
-            for (rel in relFiles) {
+
+            // 先建目录骨架：空目录也要原样落到公共目录，否则用户看到的就是「只剩几个文件」
+            for (rel in entries.filter { it.isDirectory }.map { it.rel }) {
+                val dir = File(destRoot, rel)
+                try {
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        failed += 1
+                        Log.w(TAG, "教程镜像建目录失败 $rel")
+                    }
+                } catch (e: Exception) {
+                    failed += 1
+                    Log.w(TAG, "教程镜像建目录失败 $rel: ${e.message}")
+                }
+            }
+
+            for (rel in entries.filter { !it.isDirectory }.map { it.rel }) {
                 val assetPath = "$ASSETS_DIR/$TUTORIALS_DIR/$rel"
                 val dest = File(destRoot, rel)
                 try {
+                    dest.parentFile?.let { parent ->
+                        if (!parent.exists() && !parent.mkdirs()) {
+                            throw java.io.IOException("无法创建父目录 ${parent.absolutePath}")
+                        }
+                    }
                     if (dest.exists() && androidSha256(dest) == androidAssetSha256(context, assetPath)) {
                         kept += 1          // 字节一致，保持不动
                         continue
@@ -283,23 +304,41 @@ object Android_ResourceManager {
         null
     }
 
-    /** 递归列出 assets 指定前缀下的所有文件（相对该前缀），兼容压缩后的 assets */
-    private fun androidListAssetsUnder(context: Context, prefix: String): List<String> {
-        val result = mutableListOf<String>()
-        fun walk(path: String) {
+    private data class AssetEntry(val rel: String, val isDirectory: Boolean)
+
+    /**
+     * 递归列出 assets 指定前缀下的文件和目录（相对该前缀）。
+     * Android AssetManager 的 list() 对「文件」和「空目录」都返回空数组，
+     * 必须再试一次 open() 才能区分；否则空目录会被当文件复制，嵌套目录下的文件
+     * 又因为父目录没建而全部失败——这正是公共「使用教程」只剩几个顶层文件的原因。
+     */
+    private fun androidListAssetsUnder(context: Context, prefix: String): List<AssetEntry> {
+        val result = mutableListOf<AssetEntry>()
+        fun walk(path: String, relDir: String) {
             val children = try {
                 context.assets.list(path) ?: emptyArray()
             } catch (_: Exception) {
                 emptyArray()
             }
-            if (children.isEmpty()) {
-                if (path.isNotBlank()) result.add(path.removePrefix("$prefix/"))
-                return
+            for (child in children) {
+                val childPath = "$path/$child"
+                val rel = if (relDir.isEmpty()) child else "$relDir/$child"
+                val isFile = try {
+                    context.assets.open(childPath).use { }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (isFile) {
+                    result.add(AssetEntry(rel, false))
+                } else {
+                    result.add(AssetEntry(rel, true))
+                    walk(childPath, rel)
+                }
             }
-            for (child in children) walk("$path/$child")
         }
-        walk(prefix)
-        return result.sorted()
+        walk(prefix, "")
+        return result.sortedBy { it.rel }
     }
 
 }

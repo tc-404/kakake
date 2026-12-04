@@ -1,6 +1,6 @@
 # Kakake (咔咔珂)
 
-[![version](https://img.shields.io/badge/version-0.6.11-2dd4bf?style=flat-square)](../../releases)
+[![version](https://img.shields.io/badge/version-0.7.0--rc.3-2dd4bf?style=flat-square)](../../releases)
 [![download](https://img.shields.io/badge/Download-Releases-0ea5e9?style=flat-square&logo=github&logoColor=white)](../../releases/latest)
 [![Node](https://img.shields.io/badge/Node-%E2%89%A5%2020%20%C2%B7%2022%20LTS%20recommended-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20x64%20portable%20%7C%20macOS%20source--only-64748b?style=flat-square)](#requirements)
