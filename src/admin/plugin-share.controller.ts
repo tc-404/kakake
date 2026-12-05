@@ -49,11 +49,14 @@ export class PluginShareController {
     provider?: string;
     mode?: 'plugin' | 'plugin_data';
     accounts?: string[];
+    taskId?: string;
   }) {
     const pluginId = String(body?.pluginId || '').trim();
     if (!pluginId) return { ok: false, message: '缺少插件 ID' };
     const mode = body?.mode === 'plugin_data' ? 'plugin_data' : 'plugin';
-    const providerId = String(body?.provider || '') as ShareProviderId;
+    // 不传 / auto = 按清单顺序自动试，失败自动换下一个；传具体 id = 优先它，失败仍兜底
+    const rawProvider = String(body?.provider || '').trim();
+    const providerId = (rawProvider || 'auto') as ShareProviderId | 'auto';
 
     const { manager, kind } = resolvePluginManager(pluginId);
     const entry: PluginEntry | undefined = manager.getPluginInfo(pluginId);
@@ -72,6 +75,7 @@ export class PluginShareController {
       providerId,
       mode,
       accounts: Array.isArray(body?.accounts) ? body!.accounts!.map(String) : [],
+      taskId: typeof body?.taskId === 'string' ? body.taskId.slice(0, 128) : '',
     });
 
     if (result.ok && result.url) {

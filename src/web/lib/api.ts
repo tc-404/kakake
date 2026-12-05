@@ -138,10 +138,20 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     },
     signal: init?.signal ?? AbortSignal.timeout(apiTimeoutMs),
   });
-  const unauthenticated = res.status === 401 && !AUTH_EXEMPT_PATHS.some((p) => url.includes(p));
+  /**
+   * 带 Retry-After 的 401 是**限流/封禁**，不是会话失效。
+   * 两者都不带时无法区分，但一旦混为一谈，前端会主动 POST /api/auth/logout
+   * 把还能用的会话销毁，然后被限流挡在登录入口外——「怎么弄都进不去」。
+   */
+  const throttled = res.status === 401 && Number(res.headers.get('retry-after') || 0) > 0;
+  const unauthenticated = res.status === 401 && !throttled && !AUTH_EXEMPT_PATHS.some((p) => url.includes(p));
   if (unauthenticated) handleUnauthorized();
   if (!res.ok) {
-    let msg = unauthenticated ? '登录状态已失效，正在跳转登录页' : res.statusText;
+    let msg = unauthenticated
+      ? '登录状态已失效，正在跳转登录页'
+      : throttled
+        ? '登录防护已临时限流，请稍后再试（不要反复重试）'
+        : res.statusText;
     try {
       const j = await res.json();
       if (!unauthenticated) msg = j.message || j.error || msg;
@@ -563,9 +573,10 @@ export const api = {
   updateRestart: () =>
     request<UpdateRestartResp>('/api/update/restart', { method: 'POST' }),
 
-  /** 远程公告代理；失败时前端改用本地备用 Markdown */
-  announcement: async (signal?: AbortSignal) => {
-    const res = await fetch('/api/announcement', {
+  /** 远程公告代理；失败时前端改用本地备用 Markdown。mirrorId 指定 GitHub 镜像（设置页远程协议用） */
+  announcement: async (signal?: AbortSignal, mirrorId?: string) => {
+    const q = mirrorId ? `?mirror=${encodeURIComponent(mirrorId)}` : '';
+    const res = await fetch(`/api/announcement${q}`, {
       credentials: 'include',
       headers: authHeaders(),
       signal,
@@ -1269,6 +1280,7 @@ export const api = {
       provider: string,
       mode: 'plugin' | 'plugin_data',
       accounts: string[],
+      taskId?: string,
       timeoutMs = UPLOAD_TIMEOUT_MS,
     ) => {
       const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : UPLOAD_TIMEOUT_MS;
@@ -1276,7 +1288,7 @@ export const api = {
         method: 'POST',
         credentials: 'include',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pluginId, provider, mode, accounts }),
+        body: JSON.stringify({ pluginId, provider, mode, accounts, taskId: taskId || undefined }),
         signal: AbortSignal.timeout(ms),
       }).catch((e: unknown) => {
         const name = e instanceof Error ? e.name : '';
@@ -1287,7 +1299,7 @@ export const api = {
       if (!res.ok || !data.ok) throw new Error(data.message || `HTTP ${res.status}`);
       return data;
     },
-    importFromText: async (text: string, timeoutMs = apiTimeoutMs, taskId?: string) => {
+    importFromText: async (text: string, timeoutMs = UPLOAD_TIMEOUT_MS, taskId?: string) => {
       const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : apiTimeoutMs;
       const res = await fetch('/api/plugin-share/import', {
         method: 'POST',

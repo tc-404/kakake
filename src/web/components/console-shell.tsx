@@ -64,6 +64,13 @@ const NAV_TOUR_ID: Record<string, string> = {
 };
 
 /**
+ * Android APK 内嵌 WebView 的标记：Kotlin 侧在 userAgent 里追加了 KakakeAndroid/1.0。
+ * 渲染工具依赖桌面 Chrome/Chromium（glibc + X11），APK 内根本跑不起来，
+ * 入口留着只会让用户点进去看一堆安装失败，故 Android 上直接从导航里剔除。
+ */
+const ANDROID_WEBVIEW = typeof navigator !== 'undefined' && /KakakeAndroid/i.test(navigator.userAgent);
+
+/**
  * 导航项：手机与电脑共用同一份（底部导航栏已移除，两端都走侧边栏）。
  * 「模拟消息」也在这份里，不再按端拆分。
  */
@@ -83,7 +90,7 @@ const NAV = [
   { href: '/proxy-api', navKey: 'nav.proxyApi', shortKey: 'nav.short.proxyApi', icon: Network },
   { href: '/sponsors', navKey: 'nav.sponsors', shortKey: 'nav.short.sponsors', icon: HeartHandshake },
   { href: '/settings', navKey: 'nav.settings', shortKey: 'nav.short.settings', icon: Settings },
-];
+].filter((item) => !(ANDROID_WEBVIEW && item.href === '/render-tools'));
 
 /** 侧栏形态判定已抽到 lib/nav-shape.ts（编辑模式的额外宽度也在那里算），此处直接用。 */
 

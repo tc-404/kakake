@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -50,6 +51,9 @@ class Android_MainActivity : Activity() {
     private val androidScope = MainScope()
     private var androidBootStarted = false
     private var androidRevealed = false
+    // 启动页状态：CSS splash 可能比第一次进度回调晚就绪，onPageFinished 时要补推一次
+    private var androidSplashPct = 0
+    private var androidSplashText = "正在准备启动…"
     // 权限请求各只弹一次：用户拒绝后不再反复弹，避免卡在设置页循环。
     private var androidStorageAsked = false
     private var androidBatteryAsked = false
@@ -65,12 +69,16 @@ class Android_MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
+        // 与 splash.html 的底色一致，WebView 首帧接管时不会闪一下白
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(244, 250, 247)) }
 
         androidSplash = TextView(this).apply {
-            text = "正在校验资源…"
+            text = "正在准备启动…"
             textSize = 16f
             setTextColor(Color.rgb(45, 196, 120))
+            // 不透明底：WebView 现在全程可见（见下方），splash 必须盖住它，
+            // 否则加载中的白板会透出来，首帧优化就白做了。
+            setBackgroundColor(Color.rgb(244, 250, 247))
             gravity = android.view.Gravity.CENTER
         }
         root.addView(androidSplash, FrameLayout.LayoutParams(
@@ -81,9 +89,9 @@ class Android_MainActivity : Activity() {
         // ActionMode 被吃掉——用户既选不了字，也看不到任何系统菜单。现在恢复默认实现，
         // 空白菜单改用 Android_Theme 里的 actionMode 配色修正（见 res/values/styles.xml）。
         androidWebView = WebView(this).apply {
-            // INVISIBLE 而非 GONE：加载期间仍参与布局，首帧渲染完再显示，
-            // 避免出现「splash 已消失、WebView 还是白板」的空窗。
-            visibility = View.INVISIBLE
+            // 必须保持可见（View 默认值）：WebView 不可见时不产帧，
+            // postVisualStateCallback 永远不会回调，首帧优化形同虚设。
+            // 加载期间的白板由上层 splash 盖住，用户看不到。
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
@@ -96,9 +104,15 @@ class Android_MainActivity : Activity() {
             }
         }
         root.addView(androidOverlay)
+        // splash 必须在最上层：它先于 WebView 加入，不提到前面会被 WebView 盖住
+        androidSplash.bringToFront()
 
         setContentView(root)
         androidConfigureWebView()
+        // 启动页：先用主 WebView 加载内置的 CSS 动画页（assets/splash.html）。
+        // 它不依赖 Node，WebView 初始化完就能画；进度由 androidUpdateSplash() 通过 JS 推过去。
+        // 原生 TextView 只在 WebView 首帧之前兜底，首帧一到就被 androidRevealWebView() 收走。
+        androidWebView.loadUrl("file:///android_asset/splash.html")
         androidOverlay.androidStartListening()
         androidRequestNotificationPermission()
 
@@ -121,36 +135,56 @@ class Android_MainActivity : Activity() {
                 androidStorageAsked = true
                 Android_PermissionManager.androidEnsurePermissions(this)
             }
-            androidSplash.text = "需要「所有文件访问权限」才能继续，请在系统设置中开启"
+            androidUpdateSplash(0, "需要「所有文件访问权限」才能继续，请在系统设置中开启")
             return   // 未授权不启动；用户拒绝后停留提示，不再反复弹窗
         }
         if (!androidBatteryAsked && !Android_PermissionManager.androidHasBatteryWhitelist(this)) {
             androidBatteryAsked = true
             Android_PermissionManager.androidEnsureBatteryWhitelist(this)
-            androidSplash.text = "请将本 App 加入电池优化白名单，返回后会自动继续"
+            androidUpdateSplash(0, "请将本 App 加入电池优化白名单，返回后会自动继续")
             return
         }
 
         androidBootStarted = true
-        androidSplash.text = "正在校验资源…"
+        androidUpdateSplash(0, "正在校验资源…")
         androidScope.launch {
             val ready = withContext(Dispatchers.IO) { androidBootstrap() }
             if (!ready) {
                 androidBootStarted = false
-                androidSplash.text = "启动失败：资源校验或 Node 服务启动失败，请重启应用"
+                androidUpdateSplash(0, "启动失败：资源校验或 Node 服务启动失败，请重启应用")
                 return@launch
             }
             withContext(Dispatchers.IO) { androidAutoLogin() }
             // 渲染引擎：启动 WebView CDP 桥接（127.0.0.1:9333 → WebView abstract socket）。
             // Node 侧 browser.service 在 Android 上直接连这个端口，插件契约不变。
             val cdpPort = Android_WebViewCdpBridge.androidStart(9333)
-            // 先让 WebView 在后台把页面画出来，首帧就绪后才切掉 splash。
-            androidWaitFirstPaint()
+            androidUpdateSplash(100, "正在进入控制台…")
+            // 首帧回调改在 onPageStarted 里注册（见 androidWaitFirstPaint）：
+            // 必须在目标文档开始加载之后注册，否则监听的是上一张空白页。
             androidWebView.loadUrl("http://127.0.0.1:${Android_NodeRuntime.androidPort}/")
         }
     }
 
-    /** WebView 首帧真正画完再显示，避免冷启动中间那一两秒纯白 */
+    /**
+     * 更新启动页：原生 TextView 兜底 + CSS splash 同步。
+     *
+     * evaluateJavascript 在 splash.html 还没加载完时会静默失败，所以 onPageFinished
+     * 里会按这里缓存的最新状态补推一次；进度只增不减由页面脚本自己保证。
+     */
+    private fun androidUpdateSplash(pct: Int, text: String) {
+        androidSplashPct = pct.coerceIn(0, 100)
+        androidSplashText = text
+        androidSplash.text = text
+        val js = "window.KakakeSplash&&KakakeSplash.update(" +
+            "$androidSplashPct,${JSONObject.quote(text)})"
+        androidWebView.evaluateJavascript(js, null)
+    }
+
+    /**
+     * WebView 首帧真正画完再显示，避免冷启动中间那一两秒纯白。
+     * 必须在 onPageStarted 之后调用：postVisualStateCallback 绑定的是「当前文档」，
+     * 在 loadUrl 之前注册监听到的是上一张空白页，回调要么立刻触发、要么永不到来。
+     */
     private fun androidWaitFirstPaint() {
         androidWebView.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
             override fun onComplete(requestId: Long) {
@@ -221,7 +255,8 @@ class Android_MainActivity : Activity() {
     private fun androidBootstrap(): Boolean {
         val ok = Android_ResourceManager.androidEnsureResources(this) { pct, name ->
             runOnUiThread {
-                androidSplash.text = "正在校验资源 $pct% · $name"
+                // 资源校验占总进度的 0–88%，剩下留给 Node 启动与页面加载
+                androidUpdateSplash((pct * 0.88f).toInt(), "正在校验资源 · $name")
             }
         }
         if (!ok) return false
@@ -234,7 +269,7 @@ class Android_MainActivity : Activity() {
         // 无权限或目录不可写时内部自行跳过，不影响启动。
         Android_ResourceManager.androidSyncPublicTutorials(this)
 
-        runOnUiThread { androidSplash.text = "正在启动服务…" }
+        runOnUiThread { androidUpdateSplash(92, "正在启动本地服务…") }
         return Android_NodeRuntime.androidStart(this, projectDir)
     }
 
@@ -278,9 +313,21 @@ class Android_MainActivity : Activity() {
                 return !(url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost"))
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                // 目标文档开始加载，此时注册首帧回调才绑在正确的文档上
+                androidWaitFirstPaint()
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                runOnUiThread { androidRevealWebView() }
+                runOnUiThread {
+                    // splash.html 就绪：补推一次最新进度（首次回调可能早于页面脚本加载）
+                    if (url?.contains("splash.html") == true) {
+                        androidUpdateSplash(androidSplashPct, androidSplashText)
+                    }
+                    androidRevealWebView()
+                }
             }
 
             override fun onReceivedError(

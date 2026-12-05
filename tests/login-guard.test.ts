@@ -314,8 +314,9 @@ test('首次设置密码时不能沿用初始密钥', async () => {
   const originalKey = PATHS.authKey;
   (PATHS as unknown as { authKey: string }).authKey = keyFile;
   try {
-    ensureAuthKey();
-    // v2 哈希存储拿不回明文：初始密钥用固定种子生成，供「不能沿用初始密钥」用例比对
+    // 种子只在「文件不存在、此刻新建」时生效：先调一次无种子 ensureAuthKey()
+    // 会把文件建出来，之后的种子永远用不上（cache 命中直接返回），
+    // 于是「初始密钥」变成随机值，本用例就测不到东西了。
     const initial = 'Mask-Test-Key-123';
     ensureAuthKey(initial);
     const { AuthApiController } = await import('../src/admin/auth-api.controller.js');

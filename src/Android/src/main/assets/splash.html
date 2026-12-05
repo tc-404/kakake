@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>咔咔珂</title>
+<style>
+  :root {
+    --brand: #2dc478;
+    --brand-deep: #1fae6a;
+    --ink: #14352a;
+    --muted: #6b8f80;
+    --line: rgba(15, 42, 34, 0.09);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #f4faf7;
+  }
+
+  body {
+    font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── 背景：渐变 + 两团缓慢漂浮的光斑 + 细网格 ───────────── */
+  .stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    background:
+      radial-gradient(120% 90% at 12% 0%, #ffffff 0%, rgba(255,255,255,0) 55%),
+      linear-gradient(160deg, #f7fcf9 0%, #eef8f2 48%, #e8f4ee 100%);
+    overflow: hidden;
+  }
+
+  .glow {
+    position: absolute;
+    width: 56vmax;
+    height: 56vmax;
+    border-radius: 50%;
+    filter: blur(70px);
+    opacity: 0.55;
+    will-change: transform;
+    pointer-events: none;
+  }
+  .glow-a {
+    top: -22vmax;
+    left: -18vmax;
+    background: radial-gradient(circle, rgba(45, 196, 120, 0.34) 0%, rgba(45, 196, 120, 0) 68%);
+    animation: drift-a 19s ease-in-out infinite;
+  }
+  .glow-b {
+    right: -24vmax;
+    bottom: -20vmax;
+    background: radial-gradient(circle, rgba(56, 189, 248, 0.24) 0%, rgba(56, 189, 248, 0) 68%);
+    animation: drift-b 23s ease-in-out infinite;
+  }
+
+  .grid {
+    position: absolute;
+    inset: -1px;
+    background-image:
+      linear-gradient(to right, rgba(15, 42, 34, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 42, 34, 0.045) 1px, transparent 1px);
+    background-size: 34px 34px;
+    -webkit-mask-image: radial-gradient(70% 60% at 50% 45%, #000 0%, transparent 78%);
+    mask-image: radial-gradient(70% 60% at 50% 45%, #000 0%, transparent 78%);
+    pointer-events: none;
+  }
+
+  /* ── 主体：大圆环罩住品牌名、进度与步骤 ─────────────────── */
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    animation: card-in 720ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  .ring-wrap {
+    position: relative;
+    width: min(84vw, 360px);
+    aspect-ratio: 1 / 1;
+    display: grid;
+    place-items: center;
+  }
+
+  .ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+  .ring .track {
+    fill: none;
+    /* 轨道用低透明品牌绿：灰色大圈在浅底上太抢，像套了个圈 */
+    stroke: rgba(45, 196, 120, 0.16);
+    stroke-width: 5;
+  }
+  .ring .bar {
+    fill: none;
+    stroke: url(#ringGrad);
+    stroke-width: 6;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 460ms cubic-bezier(0.22, 0.7, 0.25, 1);
+    filter: drop-shadow(0 0 6px rgba(45, 196, 120, 0.42));
+  }
+
+  .inner {
+    position: absolute;
+    inset: 14%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .brand {
+    margin: 0;
+    font-size: clamp(22px, 6.2vw, 27px);
+    font-weight: 750;
+    letter-spacing: 0.14em;
+    text-indent: 0.14em;
+    color: var(--ink);
+  }
+
+  .sub {
+    margin: 6px 0 0;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.26em;
+    text-indent: 0.26em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .pct {
+    margin-top: 18px;
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+  .pct b {
+    font-size: clamp(38px, 11vw, 47px);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .pct i {
+    font-style: normal;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--muted);
+    transform: translateY(-2px);
+  }
+
+  .step {
+    margin: 10px 0 0;
+    min-height: 18px;
+    max-width: 88%;
+    font-size: 12.5px;
+    line-height: 1.45;
+    text-align: center;
+    color: var(--muted);
+    transition: opacity 200ms ease;
+  }
+  .step.swap { opacity: 0; }
+
+  .dots {
+    margin-top: 16px;
+    display: flex;
+    gap: 7px;
+    height: 8px;
+    align-items: center;
+  }
+  .dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--brand);
+    opacity: 0.35;
+    animation: dot 1.35s ease-in-out infinite;
+  }
+  .dots i:nth-child(2) { animation-delay: 0.16s; }
+  .dots i:nth-child(3) { animation-delay: 0.32s; }
+
+  .foot {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    text-align: center;
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    color: rgba(107, 143, 128, 0.72);
+    pointer-events: none;
+  }
+
+  /* ── 完成态 ───────────────────────────────────────────── */
+  body.done .dots i { animation-play-state: paused; opacity: 0.9; }
+  body.done .bar { filter: drop-shadow(0 0 10px rgba(45, 196, 120, 0.7)); }
+
+  /* ── 动画 ─────────────────────────────────────────────── */
+  @keyframes card-in {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes dot {
+    0%, 100% { opacity: 0.25; transform: translateY(0) scale(0.9); }
+    40%      { opacity: 1; transform: translateY(-3px) scale(1); }
+  }
+  @keyframes drift-a {
+    0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+    50%      { transform: translate3d(6vmax, 4vmax, 0) scale(1.08); }
+  }
+  @keyframes drift-b {
+    0%, 100% { transform: translate3d(0, 0, 0) scale(1.04); }
+    50%      { transform: translate3d(-5vmax, -4vmax, 0) scale(0.96); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .glow, .card, .dots i { animation: none !important; }
+    .bar { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="glow glow-a"></div>
+    <div class="glow glow-b"></div>
+    <div class="grid"></div>
+
+    <main class="card">
+      <div class="ring-wrap">
+        <svg class="ring" viewBox="0 0 320 320" aria-hidden="true">
+          <defs>
+            <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#3ee394"/>
+              <stop offset="55%" stop-color="#2dc478"/>
+              <stop offset="100%" stop-color="#18a05f"/>
+            </linearGradient>
+          </defs>
+          <circle class="track" cx="160" cy="160" r="150"></circle>
+          <circle class="bar" cx="160" cy="160" r="150" id="bar"></circle>
+        </svg>
+
+        <div class="inner">
+          <h1 class="brand">咔咔珂</h1>
+          <p class="sub">Kakake · 本地控制台</p>
+          <div class="pct"><b id="pct">0</b><i>%</i></div>
+          <p class="step" id="step">正在准备启动…</p>
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </main>
+
+    <div class="foot">本地运行 · 数据不出设备</div>
+  </div>
+
+<script>
+  (function () {
+    var bar = document.getElementById('bar');
+    var pctEl = document.getElementById('pct');
+    var stepEl = document.getElementById('step');
+    var LEN = 2 * Math.PI * 150;
+    var current = 0;
+    var lastText = '';
+
+    bar.style.strokeDasharray = LEN;
+    bar.style.strokeDashoffset = LEN;
+
+    function update(pct, text) {
+      var p = Number(pct);
+      if (!isFinite(p)) p = 0;
+      p = Math.max(0, Math.min(100, p));
+      // 进度只增不减：后端的阶段性回调可能乱序，回退会看着像卡住
+      if (p > current) {
+        current = p;
+        bar.style.strokeDashoffset = LEN * (1 - current / 100);
+        pctEl.textContent = String(Math.round(current));
+      }
+      if (text && text !== lastText) {
+        lastText = text;
+        stepEl.classList.add('swap');
+        setTimeout(function () {
+          stepEl.textContent = text;
+          stepEl.classList.remove('swap');
+        }, 160);
+      }
+      if (current >= 100) document.body.classList.add('done');
+    }
+
+    window.KakakeSplash = { update: update };
+  })();
+</script>
+</body>
+</html>

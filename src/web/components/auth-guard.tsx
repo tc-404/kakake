@@ -1,12 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { Loader2, RotateCw } from 'lucide-react';
 import { api, setApiTimeoutMs, setStoredToken, setUnauthorizedHandler } from '@/lib/api';
 import { resolvePostLoginTarget } from '@/lib/post-login';
 import { useT } from '@/lib/i18n';
 import { AmbientVideo } from '@/components/ambient-video';
 
-type Gate = 'loading' | 'ok' | 'denied' | 'redirect';
+/**
+ * error = 后端暂时不可达 / 内部故障。
+ *
+ * 不能把这种情况当成「未登录」：那会把人踢到 /login，而登录页看到 authState
+ * 仍然 authed 又跳回来，来回弹成死循环——现象就是「一直说要回登录页，但界面
+ * 卡住不动」。故障态就该留在原地给一个重试按钮，保留会话。
+ */
+type Gate = 'loading' | 'ok' | 'denied' | 'redirect' | 'error';
 
 /** 本 SPA 生命周期内：已确认可进控制台（刷新会清空） */
 let gateCache: { ok: true } | null = null;
@@ -38,6 +45,7 @@ type PostLoginRedirect = '/announcement' | '/setup-password';
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<Gate>(gateCache?.ok ? 'ok' : 'loading');
+  const [attempt, setAttempt] = useState(0);
   const navigate = useNavigate();
   const redirected = useRef(false);
   const running = useRef(false);
@@ -76,13 +84,13 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
           try {
             result = await checkConsoleAccess();
           } catch {
-            // 仍失败：有缓存则保持；无缓存再 deny
+            // 仍失败：有缓存则保持；无缓存也不能当成未登录（否则会和登录页互相弹）
             if (cancelled) return;
             if (gateCache?.ok) {
               setState('ok');
               return;
             }
-            setState('denied');
+            setState('error');
             return;
           }
         }
@@ -116,7 +124,13 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
       cancelled = true;
       running.current = false;
     };
-  }, [navigate]);
+  }, [navigate, attempt]);
+
+  const retry = useCallback(() => {
+    running.current = false;
+    setState('loading');
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (state === 'denied') {
@@ -135,6 +149,26 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   }
 
   if (state === 'denied') return null;
+
+  if (state === 'error') {
+    return (
+      <div className="kk-ambient flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+        <AmbientVideo />
+        <p className="text-base font-semibold text-foreground">{t('components.consoleUnreachable')}</p>
+        <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+          {t('components.consoleUnreachableDesc')}
+        </p>
+        <button
+          type="button"
+          onClick={retry}
+          className="mt-1 inline-flex items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-5 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/20"
+        >
+          <RotateCw className="h-4 w-4" />
+          {t('components.retry')}
+        </button>
+      </div>
+    );
+  }
 
   return <>{children}</>;
 }

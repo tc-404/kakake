@@ -32,6 +32,14 @@ type AccountInfo = { key: string; label: string };
 
 type Step = 'provider' | 'mode' | 'accounts' | 'uploading' | 'done' | 'error';
 
+/** 字节数转可读文本（上传进度用） */
+function fmtBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
 /**
  * 「分享插件」悬浮窗：选上传源 → 选内容（仅插件 / 插件+数据）→（多账号时）选账号 → 上传 → 出链接。
  *
@@ -55,8 +63,10 @@ export function PluginShareDialog({
   const [provider, setProvider] = useState<ProviderInfo | null>(null);
   const [accountChoice, setAccountChoice] = useState<string>('all');
   const [uploading, setUploading] = useState(false);
-  const [result, setResult] = useState<{ url: string; retention?: string } | null>(null);
+  const [result, setResult] = useState<{ url: string; retention?: string; providerName?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [uploadTaskId, setUploadTaskId] = useState('');
+  const [uploadStats, setUploadStats] = useState({ sent: 0, total: 0, speed: 0 });
 
   useEffect(() => {
     if (!open || !plugin) return;
@@ -82,6 +92,35 @@ export function PluginShareDialog({
     })();
   }, [open, plugin]);
 
+  // 上传阶段轮询进度账：后端按 256 KB 一块回报已发送字节，这里算百分比与瞬时速度
+  useEffect(() => {
+    if (step !== 'uploading' || !uploadTaskId) return;
+    let alive = true;
+    let lastBytes = 0;
+    let lastAt = Date.now();
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const p = await api.pluginStore.installProgress(uploadTaskId);
+          if (!alive || !p.ok) return;
+          const now = Date.now();
+          const dt = Math.max(0.001, (now - lastAt) / 1000);
+          const bytes = Number(p.downloaded ?? 0);
+          const speed = Math.max(0, (bytes - lastBytes) / dt);
+          lastBytes = bytes;
+          lastAt = now;
+          setUploadStats({ sent: bytes, total: Number(p.total ?? 0), speed });
+        } catch {
+          /* 轮询失败不打断上传，下一轮继续 */
+        }
+      })();
+    }, 400);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [step, uploadTaskId]);
+
   if (!plugin) return null;
 
   const hasAnyData = accounts.length > 0;
@@ -104,11 +143,20 @@ export function PluginShareDialog({
 
   const doUpload = async (mode: 'plugin' | 'plugin_data', keys: string[]) => {
     if (!provider) return;
+    const taskId = `share-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setUploadTaskId(taskId);
+    setUploadStats({ sent: 0, total: 0, speed: 0 });
     setStep('uploading');
     setUploading(true);
     try {
-      const r = await api.pluginShare.upload(plugin.id, provider.id, mode, keys);
-      setResult({ url: r.url || '', retention: lang === 'en' ? provider.retention.en : provider.retention.zh });
+      const r = await api.pluginShare.upload(plugin.id, provider.id, mode, keys, taskId);
+      // 后端会回实际成功的源（自动模式可能换了源），优先用它算保留时长
+      const used = providers.find((p) => p.id === r.provider) || provider;
+      setResult({
+        url: r.url || '',
+        retention: lang === 'en' ? used.retention.en : used.retention.zh,
+        providerName: used.name,
+      });
       setStep('done');
     } catch (e) {
       setErrorMsg(errText(e));
@@ -326,9 +374,34 @@ export function PluginShareDialog({
         ) : null}
 
         {step === 'uploading' ? (
-          <div className="flex flex-col items-center gap-3 py-10">
-            <Loader2 className="h-7 w-7 animate-spin text-teal-600" />
-            <p className="text-sm text-slate-500">{t('plugins.shareUploadingHint', { name: provider?.name || '' })}</p>
+          <div className="space-y-4 py-5">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-sm text-slate-600">
+                {t('plugins.shareUploadingHint', { name: provider?.name || '' })}
+              </p>
+              <span className="shrink-0 text-lg font-semibold tabular-nums text-teal-700">
+                {uploadStats.total > 0
+                  ? Math.min(100, Math.round((uploadStats.sent / uploadStats.total) * 100))
+                  : 0}%
+              </span>
+            </div>
+            <div className="h-2.5 overflow-hidden rounded-full bg-white/45">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-teal-400 to-teal-600 transition-[width] duration-300 ease-out"
+                style={{
+                  width: `${uploadStats.total > 0
+                    ? Math.min(100, (uploadStats.sent / uploadStats.total) * 100)
+                    : 0}%`,
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+              <span>
+                {fmtBytes(uploadStats.sent)}
+                {uploadStats.total > 0 ? ` / ${fmtBytes(uploadStats.total)}` : ''}
+              </span>
+              <span>{uploadStats.speed > 0 ? `${fmtBytes(uploadStats.speed)}/s` : '—'}</span>
+            </div>
           </div>
         ) : null}
 
@@ -337,7 +410,10 @@ export function PluginShareDialog({
             <div className="break-all rounded-xl border border-teal-300/50 bg-teal-400/10 p-3 font-mono text-xs text-teal-800">
               {result.url}
             </div>
-            <p className="text-xs text-slate-500">{t('plugins.shareRetentionNote', { retention: result.retention || '' })}</p>
+            <p className="text-xs text-slate-500">
+              {result.providerName ? `${t('plugins.shareVia', { name: result.providerName })} · ` : ''}
+              {t('plugins.shareRetentionNote', { retention: result.retention || '' })}
+            </p>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => void copyLink()}>
                 <Copy className="h-4 w-4" />

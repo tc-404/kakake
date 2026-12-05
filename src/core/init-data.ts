@@ -3,11 +3,37 @@ import path from 'node:path';
 import { PATHS } from '../paths.js';
 import { configService } from './config.service.js';
 import { DEFAULT_CONFIG, DEFAULT_CONNECTIONS } from './types.js';
+import type { ConnectionConfig } from './types.js';
 import { rootLogger } from './logger.js';
 import { initLogFiles } from './log-file-writer.js';
 import { pluginAccountService } from '../plugin/plugin-account.service.js';
 import { sweepStaleStaging } from '../admin/update-install.service.js';
 import { hardenSensitiveFilePermissions, writeJsonAtomic } from '../storage/atomic-file.js';
+
+/**
+ * 移除旧版预置的出厂占位连接（id=default / NapCat 默认接入）。
+ *
+ * 只删「完全没被用户动过」的那条：id、名称、类型、模式、host、port、token、enable
+ * 全部与旧默认值一致才删；改过任意一项（哪怕只改了个名字）都保留。
+ * 新装实例本来就不再生成它，这里只负责把老实例里那条永远连不上的摆设清掉。
+ */
+function pruneLegacyDefaultConnection(): void {
+  const isLegacyPlaceholder = (c: ConnectionConfig): boolean =>
+    c.id === 'default'
+    && c.name === 'NapCat 默认接入'
+    && (c.type ?? 'onebot') === 'onebot'
+    && (c.mode ?? 'reverse') === 'reverse'
+    && c.host === '127.0.0.1'
+    && c.port === 6700
+    && !c.accessToken
+    && c.enable === false;
+
+  const data = configService.getConnections();
+  const kept = data.connections.filter((c) => !isLegacyPlaceholder(c));
+  if (kept.length === data.connections.length) return;
+  configService.saveConnections({ connections: kept });
+  rootLogger.info(`已移除旧版预置的默认连接占位（${data.connections.length - kept.length} 条）`);
+}
 
 /** 首次启动初始化 data/ 目录与默认配置 */
 export function initDataDirs(): void {
@@ -37,6 +63,8 @@ export function initDataDirs(): void {
     configService.saveConnections(DEFAULT_CONNECTIONS);
     rootLogger.info('已写入默认 connections.json');
   }
+
+  pruneLegacyDefaultConnection();
 
   if (!fs.existsSync(PATHS.pluginsStatus)) {
     configService.savePluginStatus({});

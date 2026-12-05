@@ -407,6 +407,28 @@ export default function PluginStorePage() {
   const [installingId, setInstallingId] = useState<number | null>(null);
   /** GitHub 源安装前的风险声明确认 */
   const [riskItem, setRiskItem] = useState<StoreResource | null>(null);
+  /** 风险声明强制停留倒计时（秒）：>0 时确认按钮禁用并显示倒计时 */
+  const [riskCountdown, setRiskCountdown] = useState(0);
+
+  // 风险声明弹出后必须先停留 3 秒读完，期间只能取消、不能确认
+  useEffect(() => {
+    if (!riskItem) {
+      setRiskCountdown(0);
+      return;
+    }
+    setRiskCountdown(3);
+    const timer = window.setInterval(() => {
+      setRiskCountdown((n) => {
+        if (n <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return n - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [riskItem]);
+
   /** sha256 校验失败告警 */
   const [sha256Warn, setSha256Warn] = useState<string | null>(null);
   /**
@@ -1364,14 +1386,17 @@ export default function PluginStorePage() {
             </button>
             <button
               type="button"
-              className={btnPrimary}
+              className={cn(btnPrimary, riskCountdown > 0 && 'cursor-not-allowed opacity-50')}
+              disabled={riskCountdown > 0}
               onClick={() => {
                 const item = riskItem;
                 setRiskItem(null);
                 if (item) void doInstall(item);
               }}
             >
-              {t('plugin-store.riskConfirm')}
+              {riskCountdown > 0
+                ? t('plugin-store.riskConfirmCountdown', { seconds: riskCountdown })
+                : t('plugin-store.riskConfirm')}
             </button>
           </DialogFooter>
         </DialogContent>

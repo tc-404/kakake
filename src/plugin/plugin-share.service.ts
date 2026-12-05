@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes, createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
-import { c as tarCreate } from 'tar';
 import { PATHS } from '../paths.js';
 import { configService } from '../core/config.service.js';
-import { apiTimeoutMs } from '../core/api-timeout.js';
 import { rootLogger } from '../core/logger.js';
 import { pluginAccountService } from './plugin-account.service.js';
 import { isKzPluginDir } from './kz-plugin-id.js';
@@ -32,10 +31,18 @@ import {
 export const SHARE_UPLOAD_MAX_BYTES = 200 * 1024 * 1024;
 /** 下载体积上限：同上 */
 const SHARE_DOWNLOAD_MAX_BYTES = 300 * 1024 * 1024;
+/**
+ * 分享包下载的「停滞超时」：连续这么久没收到任何新数据才中断。
+ *
+ * 不能用总时长卡：插件包几 MB 到几十 MB，慢速但持续的下载（实测 Filebin 只有
+ * 30–50 KB/s）会被 2 分钟的 API 超时误杀，包还没下完就报「下载超时」。
+ * 只要数据还在流动就一直等，真正卡死（90 秒零字节）才放弃。
+ */
+const SHARE_DOWNLOAD_STALL_MS = 90_000;
 const UPLOAD_TIMEOUT_MS = 30 * 60_000;
 const UA = 'kakake-plugin-share/1.0';
 
-export type ShareProviderId = 'tmpfilelink' | 'uguu' | 'tmpfiles';
+export type ShareProviderId = 'filebin' | 'file48' | 'tempsh';
 
 export interface ShareProvider {
   id: ShareProviderId;
@@ -45,48 +52,56 @@ export interface ShareProvider {
   /** 双语文案：前端按当前语言取 */
   retention: { zh: string; en: string };
   maxBytes: number;
-  /** 上传容器：zip（默认）或 targz。Uguu 的扩展名白名单单独拉黑了 zip，但放行 tar.gz */
-  container?: 'zip' | 'targz';
-  /**
-   * 卡片上的补充说明（双语）：如实标注 2026-10-26 两轮实测状态
-   * （境内直连 + 代理/海外环境各一轮）。
-   */
+  /** 卡片上的补充说明（双语） */
   note?: { zh: string; en: string };
 }
 
 /**
- * 只收录实测通过的源。2026-10-26 两轮实测（境内直连 + 代理环境）后清理：
- * Catbox / BashUpload 两轮均不通，0x0.st 官方停用上传（503），File.io 匿名 API 已下线，全部移除。
- * 只收录有官方公开 API 的存储点；非官方接口（奶牛快传 / AirPortal 等）一律不接。
+ * 临时存储点清单（2026-12-05 实测）。
+ *
+ * 只保留能完整走通「压缩包上传 → 下载 → 解包」的源：
+ *  - Uguu：国内直连不通，3 小时过期，扩展名白名单拉黑 zip；
+ *  - TmpFiles：上传能通，下载直链要抓查看页 token，改版即失效，1 小时过期；
+ *  - tmpfile.link：小文件能传，真实 zip 上传 502「Failed to store uploaded file」；
+ *  - temp.sh 下载要 POST 表单（页面按钮），导入端已按域名处理。
+ *
+ * 三个源都通过真实 zip 上传 + 下载校验，按保留期从长到短排列，失败自动换下一个。
  */
 export const SHARE_PROVIDERS: ShareProvider[] = [
   {
-    id: 'tmpfilelink',
-    name: 'tmpfile.link',
-    host: 'tmpfile.link',
-    maxBytesLabel: '100 MB',
+    id: 'filebin',
+    name: 'Filebin',
+    host: 'filebin.net',
+    maxBytesLabel: '2 GB',
     retention: { zh: '7 天', en: '7 days' },
-    maxBytes: 100 * 1024 * 1024,
-  },
-  {
-    id: 'uguu',
-    name: 'Uguu',
-    host: 'uguu.se',
-    maxBytesLabel: '128 MB',
-    retention: { zh: '3 小时', en: '3 hours' },
-    maxBytes: 128 * 1024 * 1024,
-    container: 'targz',
-  },
-  {
-    id: 'tmpfiles',
-    name: 'TmpFiles',
-    host: 'tmpfiles.org',
-    maxBytesLabel: '100 MB',
-    retention: { zh: '1 小时', en: '1 hour' },
-    maxBytes: 100 * 1024 * 1024,
+    maxBytes: 2 * 1024 * 1024 * 1024,
     note: {
-      zh: '境内直连无法访问（实测被阻断），代理 / 海外环境实测可用',
-      en: 'Blocked on mainland direct connections; verified working via proxy/overseas',
+      zh: '匿名上传，链接即下载地址',
+      en: 'Anonymous upload; the link downloads directly',
+    },
+  },
+  {
+    id: 'file48',
+    name: 'File48',
+    host: 'file48.com',
+    maxBytesLabel: '10 GB',
+    retention: { zh: '48 小时', en: '48 hours' },
+    maxBytes: 10 * 1024 * 1024 * 1024,
+    note: {
+      zh: '上传返回直链，48 小时后自动删除',
+      en: 'Returns a direct link; auto-deletes after 48 hours',
+    },
+  },
+  {
+    id: 'tempsh',
+    name: 'Temp.sh',
+    host: 'temp.sh',
+    maxBytesLabel: '10 GB',
+    retention: { zh: '3 天', en: '3 days' },
+    maxBytes: 10 * 1024 * 1024 * 1024,
+    note: {
+      zh: '浏览器打开后点页面按钮下载（导入端已自动处理）',
+      en: 'Open in a browser and click the page button (handled automatically on import)',
     },
   },
 ];
@@ -245,17 +260,24 @@ interface ShareMeta {
 export async function buildAndUploadSharePackage(opts: {
   pluginPath: string;
   meta: ShareMeta;
-  providerId: ShareProviderId;
+  providerId: ShareProviderId | 'auto';
   mode: 'plugin' | 'plugin_data';
   accounts: string[];
+  /** 上传进度账的 taskId：前端轮询 /api/plugin-store/install/progress 取百分比与速度 */
+  taskId?: string;
 }): Promise<SharePackageResult> {
-  const provider = SHARE_PROVIDERS.find((p) => p.id === opts.providerId);
-  if (!provider) return { ok: false, message: '未知的上传源' };
-  const container = provider.container ?? 'zip';
+  // 指定了源就优先它，失败后按清单顺序继续兜底；auto 直接按清单顺序
+  const ordered = opts.providerId === 'auto'
+    ? [...SHARE_PROVIDERS]
+    : [
+        ...SHARE_PROVIDERS.filter((p) => p.id === opts.providerId),
+        ...SHARE_PROVIDERS.filter((p) => p.id !== opts.providerId),
+      ];
+  if (ordered.length === 0) return { ok: false, message: '未知的上传源' };
 
   const stamp = Date.now().toString(36);
   const workDir = path.join(PATHS.tmp, `share-${stamp}`);
-  const outZipPath = path.join(PATHS.tmp, `share-${stamp}${container === 'targz' ? '.tar.gz' : '.zip'}`);
+  const outZipPath = path.join(PATHS.tmp, `share-${stamp}.zip`);
   const pluginZipPath = path.join(workDir, 'plugin.zip');
   const dataZipPath = path.join(workDir, 'data.zip');
 
@@ -301,7 +323,7 @@ export async function buildAndUploadSharePackage(opts: {
       dataZip.writeZip(dataZipPath);
     }
 
-    // 3. 外层容器：share.json 一并写进 staging，zip 走 AdmZip，tar.gz 走 tar
+    // 3. 外层容器：share.json 一并写进 staging（统一 zip，现有源都收）
     const shareInfo = {
       format: 1,
       pluginId: opts.meta.pluginId,
@@ -318,42 +340,50 @@ export async function buildAndUploadSharePackage(opts: {
       JSON.stringify(shareInfo, null, 2),
       'utf8',
     );
-    if (container === 'targz') {
-      await tarCreate({ gzip: true, file: outZipPath, cwd: workDir }, [
-        'plugin.zip',
-        ...(hasData ? ['data.zip'] : []),
-        'share.json',
-      ]);
-    } else {
-      const outer = new AdmZip();
-      outer.addLocalFile(pluginZipPath);
-      if (hasData) outer.addLocalFile(dataZipPath);
-      outer.addFile('share.json', Buffer.from(JSON.stringify(shareInfo, null, 2), 'utf8'));
-      outer.writeZip(outZipPath);
-    }
+    const outer = new AdmZip();
+    outer.addLocalFile(pluginZipPath);
+    if (hasData) outer.addLocalFile(dataZipPath);
+    outer.addFile('share.json', Buffer.from(JSON.stringify(shareInfo, null, 2), 'utf8'));
+    outer.writeZip(outZipPath);
 
     const size = fs.statSync(outZipPath).size;
-    if (size > Math.min(provider.maxBytes, SHARE_UPLOAD_MAX_BYTES)) {
-      return { ok: false, message: `打包后 ${(size / 1024 / 1024).toFixed(1)} MB，超出 ${provider.name} 的上限（${provider.maxBytesLabel}）` };
-    }
+    // 打包完成、开始上传时才建账：前端在上传阶段轮询这个 taskId
+    if (opts.taskId) pluginStoreService.beginInstallProgress(opts.taskId, size);
 
-    // 4. 上传
-    // 上传文件名的扩展名必须跟随容器——Uguu 等按 multipart 文件名扩展名做类型判定
-    const url = await uploadToProvider(
-      provider,
-      outZipPath,
-      `${opts.meta.pluginId}-share${container === 'targz' ? '.tar.gz' : '.zip'}`,
-    );
-    rootLogger.info(`[插件分享] ${opts.meta.pluginId} → ${provider.name}: ${url}`);
-    return { ok: true, url, provider: provider.id, size, message: 'ok' };
+    // 4. 上传：按顺序试，第一个成功就返回。单个源失败只记原因，不中断后续
+    const failures: string[] = [];
+    for (const provider of ordered) {
+      if (size > Math.min(provider.maxBytes, SHARE_UPLOAD_MAX_BYTES)) {
+        failures.push(`${provider.name}：超出体积上限（${provider.maxBytesLabel}）`);
+        continue;
+      }
+      try {
+        const url = await uploadToProvider(
+          provider,
+          outZipPath,
+          shareFileNameFor(opts.meta.pluginId),
+          (sent) => {
+            if (opts.taskId) pluginStoreService.reportInstallProgress(opts.taskId, sent, size);
+          },
+        );
+        rootLogger.info(`[插件分享] ${opts.meta.pluginId} → ${provider.name}: ${url}`);
+        return { ok: true, url, provider: provider.id, size, message: 'ok' };
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        failures.push(`${provider.name}：${msg}`);
+        rootLogger.warn(`[插件分享] 上传失败（${provider.name}）: ${msg}`);
+      }
+    }
+    return { ok: false, message: `所有上传源均失败：${failures.join('；')}` };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     const cause = e instanceof Error && e.cause
       ? ` cause=${JSON.stringify({ code: (e.cause as { code?: string }).code, message: (e.cause as { message?: string }).message })}`
       : '';
-    rootLogger.warn(`[插件分享] 上传失败（${provider.name}）: ${msg}${cause}`);
-    return { ok: false, provider: provider.id, message: `上传失败：${msg}` };
+    rootLogger.warn(`[插件分享] 打包/上传失败: ${msg}${cause}`);
+    return { ok: false, message: `上传失败：${msg}` };
   } finally {
+    if (opts.taskId) pluginStoreService.clearInstallProgress(opts.taskId);
     for (const p of [workDir, outZipPath]) {
       if (fs.existsSync(p)) {
         try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -362,96 +392,142 @@ export async function buildAndUploadSharePackage(opts: {
   }
 }
 
-async function uploadToProvider(provider: ShareProvider, filePath: string, fileName: string): Promise<string> {
+/** 上传流分块大小：256 KB 报一次进度，10 MB 包约 40 次，足够顺滑 */
+const UPLOAD_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * 把整包缓冲包成可读流：undici 按背压拉取，每块入队时回报已读字节。
+ * fetch 本身不暴露「已发送字节」，这是 Node 侧最接近真实进度的做法。
+ */
+function makeUploadStream(
+  buf: Buffer,
+  onProgress?: (sent: number) => void,
+): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= buf.length) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + UPLOAD_CHUNK_BYTES, buf.length);
+      controller.enqueue(buf.subarray(offset, end));
+      offset = end;
+      onProgress?.(offset);
+    },
+  });
+}
+
+/**
+ * 上传文件名只保留 ASCII。
+ *
+ * HTTP header 的值必须是 ByteString（0–255），中文插件 ID 拼进 `filename` header 后，
+ * fetch 会直接抛 `Cannot convert argument to a ByteString ...`。URL 路径虽然能
+ * percent-encode，但 header 不行；统一换成 ASCII 最省事，插件真实 ID 在 share.json 里。
+ */
+function shareFileNameFor(pluginId: string): string {
+  const cleaned = String(pluginId || '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  // 纯中文 ID 会清洗成空串：用短哈希兜底，避免所有中文插件都叫 plugin-share.zip
+  const stem = cleaned || `plugin-${createHash('sha1').update(String(pluginId || '')).digest('hex').slice(0, 6)}`;
+  return `${stem}-share.zip`;
+}
+
+/**
+ * 手搓 multipart/form-data 包体（单文件、字段名 file）。
+ *
+ * 不用 FormData 是因为它内部自成一棵流，外面包不了进度统计；这里拼成 Buffer
+ * 后仍走 makeUploadStream，三个源都能报上传进度，且 Content-Length 可显式给。
+ */
+function makeMultipartBody(buf: Buffer, fileName: string): { body: Buffer; contentType: string } {
+  const boundary = `----kakake${randomBytes(8).toString('hex')}`;
+  const head = Buffer.from(
+    `--${boundary}\r\n`
+    + `Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n`
+    + `Content-Type: application/zip\r\n\r\n`,
+    'utf8',
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  return {
+    body: Buffer.concat([head, buf, tail]),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+async function uploadToProvider(
+  provider: ShareProvider,
+  filePath: string,
+  fileName: string,
+  onProgress?: (sent: number) => void,
+): Promise<string> {
   const buf = await fs.promises.readFile(filePath);
-  // MIME 必须与实际容器一致：Uguu 按声明的 Content-Type 校验类型，
-  // tar.gz 配 application/zip 会被 415「Filetype not allowed」拒掉
-  const mime = provider.container === 'targz' ? 'application/gzip' : 'application/zip';
-  const blob = new Blob([buf], { type: mime });
+  const mime = 'application/zip';
   const signal = AbortSignal.timeout(UPLOAD_TIMEOUT_MS);
 
-  const makeFd = (field: string): FormData => {
-    const fd = new FormData();
-    fd.append(field, blob, fileName);
-    return fd;
-  };
   switch (provider.id) {
-    case 'uguu':
-      return await postJsonLink('https://uguu.se/upload?output=json', () => makeFd('files[]'), signal, (j) => {
-        if (!j.success) throw new Error('uguu 拒绝了上传');
-        const files = (Array.isArray(j.files) ? j.files : []) as Array<Record<string, unknown>>;
-        const u = String(files[0]?.url || '');
-        if (!u || !/^https:\/\//.test(u)) throw new Error('uguu 响应里没有有效的下载链接');
-        return u;
-      });
-    case 'tmpfiles': {
-      const viewer = await postJsonLink('https://tmpfiles.org/api/v1/upload', () => makeFd('file'), signal, (j) => {
-        const data = (j.data && typeof j.data === 'object' ? j.data : {}) as Record<string, unknown>;
-        const u = String(data.url || '');
-        if (!u) throw new Error('tmpfiles.org 响应里没有链接');
-        return u;
-      });
-      return await resolveTmpfilesDirectLink(viewer, signal);
+    case 'filebin': {
+      // Filebin 的 bin id 自己生成，POST 到 /<bin>/<文件名> 即上传；下载加 ?download=1
+      // 直接回文件本体，否则浏览器打开的是它的查看页（HTML 外壳）。
+      const bin = `kakake-${randomBytes(8).toString('hex')}`;
+      const url = `https://filebin.net/${bin}/${encodeURIComponent(fileName)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        body: makeUploadStream(buf, onProgress),
+        // 流式 body 必须显式声明 half duplex（Node fetch 的额外要求）
+        duplex: 'half',
+        headers: {
+          'Content-Type': mime,
+          'User-Agent': UA,
+          'Accept': 'application/json',
+          'filename': fileName,
+          // 流式 body 默认走 chunked，Filebin 会回 411；显式给长度
+          'Content-Length': String(buf.length),
+        },
+        signal,
+      } as RequestInit & { duplex: 'half' });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+      }
+      // Filebin 的 201 响应里带 file.bytes；用它校验落盘大小，
+      // 不再 HEAD 下载地址——那个地址对非 curl/wget UA 会回查看页 HTML。
+      const info = await res.json().catch(() => null) as
+        | { file?: { bytes?: number } }
+        | null;
+      const uploaded = Number(info?.file?.bytes ?? 0);
+      if (uploaded !== buf.length) {
+        throw new Error(`上传后校验失败：服务端记录 ${uploaded} 字节，本地 ${buf.length} 字节`);
+      }
+      return `${url}?download=1`;
     }
-    case 'tmpfilelink':
-      return await postJsonLink('https://tmpfile.link/api/upload', () => makeFd('file'), signal, (j) => {
-        const u = String(j.downloadLink ?? j.downloadLinkEncoded ?? '');
-        if (!u) throw new Error('tmpfile.link 响应里没有链接');
-        return u;
-      });
+    case 'file48':
+    case 'tempsh': {
+      // 两家都是「POST multipart → 纯文本 URL」；下载方式不同，见 downloadSharePackage
+      const endpoint = provider.id === 'file48'
+        ? 'https://file48.com'
+        : 'https://temp.sh/upload';
+      const { body, contentType } = makeMultipartBody(buf, fileName);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        body: makeUploadStream(body, onProgress),
+        duplex: 'half',
+        headers: {
+          'Content-Type': contentType,
+          'User-Agent': UA,
+          'Content-Length': String(body.length),
+        },
+        signal,
+      } as RequestInit & { duplex: 'half' });
+      const text = (await res.text()).trim();
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+      if (!/^https:\/\//.test(text)) throw new Error(`响应不是链接：${text.slice(0, 120)}`);
+      return text;
+    }
     default:
       throw new Error('未知的上传源');
   }
-}
-
-async function postJsonLink(
-  url: string,
-  makeFd: () => FormData,
-  signal: AbortSignal,
-  pick: (j: Record<string, unknown>) => string,
-): Promise<string> {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    let res: Response;
-    try {
-      res = await fetch(url, { method: 'POST', body: makeFd(), headers: { 'User-Agent': UA }, signal });
-    } catch (e) {
-      if (attempt === 3) throw e;
-      await new Promise((r) => setTimeout(r, 400 * attempt));
-      continue;
-    }
-    const text = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
-    let j: Record<string, unknown>;
-    try {
-      j = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      throw new Error(`响应不是 JSON：${text.slice(0, 120)}`);
-    }
-    const link = pick(j);
-    if (!link || !/^https:\/\//.test(link)) throw new Error('响应里没有有效的下载链接');
-    return link;
-  }
-  throw new Error('上传重试耗尽');
-}
-
-const UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
-
-/**
- * tmpfiles.org 改版后直链带签名 token（/dl/<token>/<id>/<名>），
- * 老式 /dl/<id>/<名> 只会 302 回查看页。token 藏在查看页的 href 里，
- * 抓一次页面提取出来；页面抓不到就退回老式转换（部分部署仍可用）。
- */
-async function resolveTmpfilesDirectLink(viewerUrl: string, signal: AbortSignal): Promise<string> {
-  const fallback = viewerUrl.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
-  try {
-    const res = await fetch(viewerUrl, { headers: { 'User-Agent': UA_BROWSER }, signal });
-    if (res.ok) {
-      const html = await res.text();
-      const m = /href="(https:\/\/tmpfiles\.org\/dl\/[^"]+)"/.exec(html);
-      if (m) return m[1]!;
-    }
-  } catch { /* 抓不到就用兜底 */ }
-  return fallback;
 }
 
 /* ─────────────────────────── 下载导入 ─────────────────────────── */
@@ -499,14 +575,28 @@ export async function downloadSharePackage(text: string, taskId?: string): Promi
   const stamp = Date.now().toString(36);
   const extractedDir = path.join(PATHS.tmp, `share-ex-${stamp}`);
 
-  // 流式下载，带 taskId 记账（复用商城安装的进度/取消通道）；取消与超时共用一颗控制器
+  // 流式下载，带 taskId 记账（复用商城安装的进度/取消通道）；取消共用一颗控制器，
+  // 超时改成「停滞」判定：每收到一块数据就重置计时，慢速下载不会因为总时长被判死
   const ac = new AbortController();
-  const killer = setTimeout(() => ac.abort(), apiTimeoutMs());
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  const bumpStall = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => ac.abort(), SHARE_DOWNLOAD_STALL_MS);
+  };
+  bumpStall();
   if (taskId) pluginStoreService.registerInstallAbort(taskId, ac);
   let buf: Buffer;
   try {
+    // Filebin 只对 curl / wget 类 UA 直接回文件本体；浏览器或自定义 UA 拿到的是
+    // 查看页 HTML（1900 字节左右），当 zip 解会直接报「不是压缩包」。
+    const ua = url.hostname === 'filebin.net' || url.hostname.endsWith('.filebin.net')
+      ? 'curl/8.5.0'
+      : UA;
+    // Temp.sh 的下载是页面上的一个表单按钮：GET 只回查看页，POST 同一地址才给文件
+    const isTempSh = url.hostname === 'temp.sh';
     const res = await fetch(url, {
-      headers: { 'User-Agent': UA },
+      method: isTempSh ? 'POST' : 'GET',
+      headers: { 'User-Agent': ua },
       signal: ac.signal,
       redirect: 'follow',
     });
@@ -525,6 +615,7 @@ export async function downloadSharePackage(text: string, taskId?: string): Promi
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        bumpStall();
         const chunk = Buffer.from(value);
         chunks.push(chunk);
         downloaded += chunk.length;
@@ -548,7 +639,7 @@ export async function downloadSharePackage(text: string, taskId?: string): Promi
     }
     throw e;
   } finally {
-    clearTimeout(killer);
+    if (stallTimer) clearTimeout(stallTimer);
     if (taskId) pluginStoreService.clearInstallAbort(taskId);
   }
   if (!buf.length) throw new Error('下载到的文件是空的');

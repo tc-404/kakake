@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { MarkdownContent } from '@/components/markdown-content';
 import { ArrowDown, ChevronsDown, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, setStoredToken } from '@/lib/api';
 import { loadAnnouncementMarkdown } from '@/lib/load-announcement';
+import { ANNOUNCEMENT_FALLBACK } from '@/lib/announcement-fallback';
 import type { AnnouncementSource } from '@/lib/announcement';
 import { resolvePostLoginTarget, SETUP_PASSWORD_ROUTE } from '@/lib/post-login';
 import { clearAuthGateCache } from '@/components/auth-guard';
@@ -24,6 +25,15 @@ const FOOTER_H = 96;
 export default function AnnouncementPage() {
   const t = useT();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  /**
+   * 查看模式：设置 → 环境与帮助 → 用户协议点进来时带 ?view=1。
+   * 只展示，不走同意门禁、不重定向；底部按钮换成「返回设置」。
+   * source=local 用打包内置的协议正文，source=remote 走 GitHub（可带 mirror）。
+   */
+  const viewMode = searchParams.get('view') === '1';
+  const viewSource: 'local' | 'remote' = searchParams.get('source') === 'remote' ? 'remote' : 'local';
+  const viewMirror = searchParams.get('mirror') || '';
   const scrollRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<Phase>('boot');
   const [markdown, setMarkdown] = useState('');
@@ -36,6 +46,31 @@ export default function AnnouncementPage() {
     let cancelled = false;
 
     const run = async () => {
+      // ── 查看模式：不碰登录/协议门禁，直接按参数取正文 ──
+      if (viewMode) {
+        if (viewSource === 'local') {
+          setMarkdown(ANNOUNCEMENT_FALLBACK);
+          setSource('fallback');
+          setPhase('ready');
+          return;
+        }
+        try {
+          // 远程查看固定走 GitHub 源；mirror 只决定是否套加速前缀
+          const remote = await api.announcement(undefined, viewMirror || 'github');
+          if (cancelled) return;
+          setMarkdown(remote.markdown);
+          setSource(remote.source);
+        } catch {
+          if (cancelled) return;
+          // 远程失败不空屏：落回本地内置协议，并明确告诉用户
+          setMarkdown(ANNOUNCEMENT_FALLBACK);
+          setSource('fallback');
+          toast.error(t('announcement.remoteFailed'));
+        }
+        if (!cancelled) setPhase('ready');
+        return;
+      }
+
       try {
         if (!ANDROID_NO_LOGIN) {
           const s = await api.authState();
@@ -73,7 +108,7 @@ export default function AnnouncementPage() {
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, viewMode, viewSource, viewMirror, t]);
 
   const recomputeScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -175,11 +210,11 @@ export default function AnnouncementPage() {
       <AmbientVideo />
       <BackgroundPresetLayer />
       {/* 顶部固定栏：紧凑标题 + 进度 */}
-      <header className="kk-glass-nav sticky top-0 z-30 mx-3 mt-2 shrink-0 rounded-2xl sm:mx-4">
+      <header className="kk-glass-nav sticky top-0 z-30 mx-3 mt-[max(0.5rem,var(--safe-top))] shrink-0 rounded-2xl sm:mx-4">
         <div className="mx-auto w-full max-w-3xl px-3.5 py-2.5 sm:px-4 sm:py-3">
           <div className="flex items-baseline justify-between gap-3">
             <h1 className="text-base font-bold tracking-tight text-slate-800 sm:text-lg">
-              {t('announcement.title')}
+              {viewMode ? t('announcement.viewTitle') : t('announcement.title')}
             </h1>
             <p
               className={cn(
@@ -191,8 +226,12 @@ export default function AnnouncementPage() {
             </p>
           </div>
             <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-              {t('announcement.readToBottom')}
-              {source === 'fallback' ? ` · ${t('announcement.fallbackNote')}` : ''}
+              {viewMode
+                ? (viewSource === 'local'
+                    ? t('announcement.viewLocal')
+                    : t('announcement.viewRemote'))
+                : t('announcement.readToBottom')}
+              {!viewMode && source === 'fallback' ? ` · ${t('announcement.fallbackNote')}` : ''}
             </p>
           <div className="mt-2 flex items-center gap-2.5">
             <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-white/20">
@@ -234,7 +273,7 @@ export default function AnnouncementPage() {
         </div>
       </div>
 
-      {!canAgree ? (
+      {!canAgree && !viewMode ? (
         <button
           type="button"
           onClick={jumpToBottom}
@@ -269,6 +308,21 @@ export default function AnnouncementPage() {
         )}
         style={{ bottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))' }}
       >
+        {viewMode ? (
+          // 查看模式没有同意/拒绝语义，只给一个回设置页的出口
+          <button
+            type="button"
+            onClick={() => navigate('/settings')}
+            className={cn(
+              'inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl px-6 text-sm font-semibold sm:px-8',
+              'border border-white/30 bg-gradient-to-r from-teal-500 to-teal-600 text-white',
+              'shadow-lg transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.96]',
+            )}
+          >
+            {t('announcement.viewBack')}
+          </button>
+        ) : (
+          <>
         <button
           type="button"
           disabled={busy}
@@ -299,6 +353,8 @@ export default function AnnouncementPage() {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           {t('announcement.agree')}
         </button>
+          </>
+        )}
       </div>
     </div>
   );

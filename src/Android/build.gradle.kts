@@ -34,7 +34,7 @@ android {
         versionCode = 4
         // 与根 package.json 的 version 保持一致，不加 -android 等平台后缀。
         // android-build.mjs 每次构建会按 package.json 自动同步这一行。
-        versionName = "0.7.0-rc.3"
+        versionName = "0.7.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -64,11 +64,17 @@ android {
         }
     }
 
-    // assets 是构建时从桌面端产物生成的中转资源，不属于源码；
-    // 重定向到工具链目录，src/main/assets 保持不存在
+    // assets 有两处来源：
+    //  - 工具链目录里的 android-assets：构建时从桌面端产物生成的 nodejs-project；
+    //  - src/main/assets：源码内的启动页 splash.html（CSS 动画，不参与资源校验）。
     sourceSets {
         getByName("main") {
-            assets.setSrcDirs(listOf(file("${androidToolsDir}/android-assets")))
+            assets.setSrcDirs(
+                listOf(
+                    file("${androidToolsDir}/android-assets"),
+                    file("src/main/assets"),
+                )
+            )
         }
     }
 

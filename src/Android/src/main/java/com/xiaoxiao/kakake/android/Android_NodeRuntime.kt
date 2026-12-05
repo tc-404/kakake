@@ -24,6 +24,11 @@ object Android_NodeRuntime {
 
     private val androidStarted = AtomicBoolean(false)
 
+    // 记录 Node 线程，用于区分「启动失败」和「只是慢」：
+    // 只有线程确实已退出才允许复位 androidStarted，避免同进程内重复调用 node::Start。
+    @Volatile
+    private var androidNodeThread: Thread? = null
+
     init {
         // 顺序不能颠倒：桥接库依赖 libnode.so 的符号
         System.loadLibrary("node")
@@ -55,6 +60,8 @@ object Android_NodeRuntime {
         val mainJs = File(projectDir, "packages/server/main.mjs")
         if (!mainJs.exists()) {
             Log.e(TAG, "缺少 ${mainJs.absolutePath}")
+            // 复位，否则本次进程内再调用只会空等超时，永远起不来
+            androidStarted.set(false)
             return false
         }
 
@@ -66,11 +73,18 @@ object Android_NodeRuntime {
         ).joinToString(File.pathSeparator)
 
         androidStartInThread(mainJs.absolutePath, modulesPath, projectDir.absolutePath)
-        return androidWaitForServer(timeoutMs)
+        if (androidWaitForServer(timeoutMs)) return true
+        // 超时：只有 Node 线程确实已退出才复位。线程还活着说明只是启动慢，
+        // 此时复位会让下次调用再跑一次 node::Start（V8 不支持同进程二次初始化）。
+        if (androidNodeThread?.isAlive != true) {
+            Log.w(TAG, "Node 线程已退出，允许下次重试")
+            androidStarted.set(false)
+        }
+        return false
     }
 
     private fun androidStartInThread(scriptPath: String, modulesPath: String, workDir: String) {
-        Thread({
+        val thread = Thread({
             try {
                 // cwd 必须是项目根：main.mjs 里 resolveProjectRoot 向上找 package.json。
                 // 不能只靠 System.setProperty("user.dir")：MuMu 等模拟器会忽略它，
@@ -80,8 +94,12 @@ object Android_NodeRuntime {
                 Log.w(TAG, "node::Start 退出，code=$code")
             } catch (e: Throwable) {
                 Log.e(TAG, "启动 Node 失败", e)
+                // JNI 层直接抛错时线程已结束，立即允许下次重试
+                androidStarted.set(false)
             }
-        }, "Android-NodeThread").apply { isDaemon = true }.start()
+        }, "Android-NodeThread").apply { isDaemon = true }
+        androidNodeThread = thread
+        thread.start()
     }
 
     /** 轮询本机 8787，直到返回任意 HTTP 响应即视为就绪 */

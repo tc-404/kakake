@@ -109,6 +109,11 @@ registerMessages({
   'settings.tourDesc': { zh: '再看一遍控制台的功能导览，逐步高亮每个入口与用法', en: 'Review the console feature tour again, highlighting each entry and usage step by step' },
   'settings.viewTour': { zh: '重新查看产品导览', en: 'View Product Tour Again' },
 
+  'settings.agreement': { zh: '用户协议', en: 'User Agreement' },
+  'settings.agreementDesc': { zh: '查看本地内置协议，或从 GitHub 读取最新版本；远程镜像跟随「检查更新」里的选择', en: 'Read the built-in agreement, or fetch the latest from GitHub; the remote mirror follows your Update Check selection' },
+  'settings.agreementLocal': { zh: '本地协议', en: 'Local Agreement' },
+  'settings.agreementRemote': { zh: '远程协议', en: 'Remote Agreement' },
+
   'settings.switchedTo': { zh: '已切换到{name}', en: 'Switched to {name}' },
   'settings.ghTokenCleared': { zh: '已清空 GitHub Token，改回匿名访问', en: 'GitHub Token cleared, switched back to anonymous access' },
   'settings.tokenSavedVerified': { zh: 'Token 已保存，校验通过', en: 'Token saved and verified' },

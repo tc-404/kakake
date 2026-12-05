@@ -122,3 +122,28 @@ export async function probeAnnouncementSources(
   });
   return { hits, errors };
 }
+
+/**
+ * 按指定镜像前缀拉 GitHub 源的协议正文（设置页「远程协议」用）。
+ *
+ * 前缀由调用方从 update-check.service 的 mirrorPrefixFor() 取，本文件不反向依赖它，
+ * 避免 announcement-source ←→ update-check 的模块循环。前缀为空串即直连 GitHub raw。
+ * 失败返回 null，由控制器回 502，前端落到本地内置协议。
+ */
+export async function fetchAnnouncementFromMirror(
+  mirrorPrefix: string,
+  timeoutMs: number = ANNOUNCEMENT_FETCH_WINDOW_MS,
+): Promise<AnnouncementHit | null> {
+  const github = ANNOUNCEMENT_SOURCES.find((s) => s.id === 'github');
+  if (!github) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const markdown = await fetchAnnouncementText(`${mirrorPrefix}${github.url}`, controller.signal);
+    return { id: 'github', markdown };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

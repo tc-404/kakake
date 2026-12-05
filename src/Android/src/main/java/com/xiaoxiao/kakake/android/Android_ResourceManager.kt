@@ -168,30 +168,20 @@ object Android_ResourceManager {
         null
     }
 
-    /** 递归列出 assets 子目录下所有文件（相对路径），不依赖 dir.list —— 兼容压缩后的 assets */
-    private fun androidListAssets(context: Context, prefix: String): List<String> {
-        val result = mutableListOf<String>()
-        fun walk(path: String) {
-            val children = try {
-                context.assets.list(path) ?: emptyArray()
-            } catch (_: Exception) {
-                emptyArray()
-            }
-            if (children.isEmpty()) {
+    /**
+     * 递归列出 assets 子目录下所有文件（相对路径），不依赖 dir.list —— 兼容压缩后的 assets。
+     *
+     * 复用 androidListAssetsUnder 的 open() 探测：AssetManager.list() 对「文件」和「空目录」
+     * 都返回空数组，只看 list 结果会把空目录当成文件，解压时 open 失败 → 整包重置。
+     */
+    private fun androidListAssets(context: Context, prefix: String): List<String> =
+        androidListAssetsUnder(context, prefix)
+            .filter { !it.isDirectory }
+            .map { it.rel }
             // data/ 是运行时持久化数据，不参与 assets 解压/校验，由 Android_PermissionManager 软链到公共目录
-            if (path.isNotBlank()
-                && !path.endsWith(MANIFEST_NAME)
-                && !path.endsWith("Android_asset-version.txt")
-                && !path.removePrefix("$prefix/").startsWith("data/")) {
-                result.add(path.removePrefix("$prefix/"))
-            }
-                return
-            }
-            for (child in children) walk("$path/$child")
-        }
-        walk(prefix)
-        return result.sorted()
-    }
+            .filter { !it.startsWith("data/") }
+            .filter { !it.endsWith(MANIFEST_NAME) && !it.endsWith("Android_asset-version.txt") }
+            .sorted()
 
     private fun androidCopyAsset(context: Context, assetPath: String, dest: File): Boolean = try {
         dest.parentFile?.mkdirs()

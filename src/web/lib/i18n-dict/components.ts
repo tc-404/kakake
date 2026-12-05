@@ -28,6 +28,12 @@ registerMessages({
   'components.errorChunkDesc': { zh: '{brand}刚更新过，你看到的还是上一版页面。重新加载后即可正常切换。', en: '{brand} has just been updated; you are still viewing the previous version. Reload to switch to the new one.' },
   'components.errorGenericDesc': { zh: '已拦下这次异常，界面不会白屏。可以先重试，不行再整页刷新。', en: 'The error was caught so the screen will not go blank. You can retry first, or reload the whole page if that does not work.' },
   'components.reload': { zh: '重新加载', en: 'Reload' },
+  'components.retry': { zh: '重试', en: 'Retry' },
+  'components.consoleUnreachable': { zh: '后台暂时连不上', en: 'The console is unreachable' },
+  'components.consoleUnreachableDesc': {
+    zh: '已保留当前登录状态，不会把你踢回登录页。后端可能正在重启或遇到临时故障，稍等几秒后重试即可。',
+    en: 'Your session is kept and you will not be sent back to the login page. The backend may be restarting or hit a temporary failure — retry in a few seconds.',
+  },
   'components.errorDetail': { zh: '错误详情（请复制后发给我）', en: 'Error details (please copy and send to me)' },
 
   // ───────── 公告更新弹窗 ─────────

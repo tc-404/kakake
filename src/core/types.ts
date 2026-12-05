@@ -262,20 +262,18 @@ export const DEFAULT_CONFIG: KakakeConfig = {
   inboundGuard: true,
 };
 
+/**
+ * 首次启动的连接清单：**空**。
+ *
+ * 历史版本会预置一条 `NapCat 默认接入`（127.0.0.1:6700、未启用），本意是给用户
+ * 一个可直接改的模板，实际只是列表里一条永远连不上的摆设。新装实例不再创建，
+ * 用户需要什么连接自己在「连接管理」里加。
+ *
+ * 已有实例的 connections.json 不会被改写——那条记录可能是用户自己改过的配置，
+ * 自动删除风险大于收益，需要清掉时在界面上手动删。
+ */
 export const DEFAULT_CONNECTIONS: ConnectionsFile = {
-  connections: [
-    {
-      id: 'default',
-      name: 'NapCat 默认接入',
-      type: 'onebot',
-      mode: 'reverse',
-      host: '127.0.0.1',
-      port: 6700,
-      accessToken: '',
-      enable: false,
-      createdAt: 1,
-    },
-  ],
+  connections: [],
 };
 
 /**

@@ -104,9 +104,10 @@ registerMessages({
 
   // ───────── GitHub 风险声明弹窗 ─────────
   'plugin-store.riskTitle': { zh: '安装风险声明', en: 'Installation risk notice' },
-  'plugin-store.riskIntro': { zh: '你即将从 GitHub 社区源安装「{title}」。此为第三方插件，非官方审核内容：', en: 'You are about to install "{title}" from the GitHub community source. This is a third-party plugin, not officially reviewed:' },
-  'plugin-store.riskDetail': { zh: '插件代码由其作者维护，可能访问你的账号、消息与本机数据。请自行确认来源可信，安装即表示你自愿承担相应风险。', en: 'The plugin code is maintained by its author and may access your account, messages, and local data. Please verify the source is trustworthy; installing means you voluntarily accept the risk.' },
+  'plugin-store.riskIntro': { zh: '你即将从 GitHub 社区源安装「{title}」。这是第三方插件，未经咔咔珂官方审核与安全检测：', en: 'You are about to install "{title}" from the GitHub community source. This is a third-party plugin with no official review or security audit:' },
+  'plugin-store.riskDetail': { zh: '第三方插件的代码由其作者独立维护，咔咔珂无法验证其安全性：其中可能存在安全漏洞、恶意后门，也可能读取你的账号凭证、聊天消息与本机数据。请务必自行核实来源与作者是否可信。若你执意下载并安装，由此产生的全部后果（包括但不限于账号封禁、数据泄露与财产损失）均由你自己承担。', en: 'Third-party plugin code is maintained solely by its author; Kakake cannot verify its safety. It may contain security flaws or malicious backdoors, and may read your credentials, messages, and local data. Verify the source and author before proceeding. If you choose to download and install anyway, you bear all consequences (including but not limited to account bans, data leaks, and financial loss).' },
   'plugin-store.riskConfirm': { zh: '我已了解，继续', en: 'Understood, continue' },
+  'plugin-store.riskConfirmCountdown': { zh: '我已了解，继续（{seconds}s）', en: 'Understood, continue ({seconds}s)' },
 
   // ───────── SHA-256 校验失败弹窗 ─────────
   'plugin-store.sha256Title': { zh: '安装包校验未通过', en: 'Package verification failed' },

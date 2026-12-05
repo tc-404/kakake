@@ -13,13 +13,15 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useSessionActivity } from '@/lib/session-activity';
 import { getDeviceTier } from '@/lib/device-tier';
 import { useT } from '@/lib/i18n';
-import { installAndroidDownloadInterceptor } from '@/lib/android-download';
+import { installAndroidDownloadInterceptor, isKakakeAndroid } from '@/lib/android-download';
 // 首屏路径保持静态引入（登录页 / 登录后落地页），其余页面全部按需加载，
 // 降低低端设备首屏 JS 解析体积（LogsPage 等单页超过 1000 行源码）。
 import DashboardPage from '@/pages/DashboardPage';
 import LoginPage from '@/pages/LoginPage';
 
 const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
+/** Android APK：渲染工具依赖桌面 Chrome/Chromium，APK 内跑不起来，路由不注册 */
+const IS_ANDROID = isKakakeAndroid();
 
 /**
  * 各页面的动态 import。放在一张表里，预取与渲染共用同一份 ——
@@ -213,7 +215,10 @@ export function App() {
           <Route path="/plugin-store" element={<LazyPage><Page pageKey="pluginStore" /></LazyPage>} />
           <Route path="/tools" element={<LazyPage fixed><Page pageKey="tools" /></LazyPage>} />
           <Route path="/tools/:toolId" element={<LazyPage fixed><Page pageKey="tools" /></LazyPage>} />
-          <Route path="/render-tools" element={<LazyPage fixed><Page pageKey="renderTools" /></LazyPage>} />
+          {/* 渲染工具依赖桌面 Chrome/Chromium，Android APK 内跑不起来，路由直接不注册 */}
+          {IS_ANDROID ? null : (
+            <Route path="/render-tools" element={<LazyPage fixed><Page pageKey="renderTools" /></LazyPage>} />
+          )}
           <Route path="/open-platform" element={<LazyPage fixed><Page pageKey="openPlatform" /></LazyPage>} />
           <Route path="/proxy-api" element={<LazyPage><Page pageKey="proxyApi" /></LazyPage>} />
           <Route path="/ai" element={<LazyPage fixed><Page pageKey="ai" /></LazyPage>} />

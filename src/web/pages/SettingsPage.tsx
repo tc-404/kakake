@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ExternalLink, Github, Loader2, Compass, Eye, EyeOff, CheckCircle2, AlertTriangle, RotateCcw } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ExternalLink, Github, Loader2, Compass, Eye, EyeOff, CheckCircle2, AlertTriangle, RotateCcw, FileText, Globe } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, setApiTimeoutMs } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -1706,6 +1707,60 @@ function StoreSection() {
 
 /* ══════════════════════ 分区四：环境与帮助 ══════════════════════ */
 
+/**
+ * 用户协议：本地内置 / 远程 GitHub。
+ * 点击后走现有 /announcement 页面查看（?view=1），不另做一套展示模板。
+ *
+ * 镜像不在这里单独选：直接用「检查更新」当前生效的那个（同一份 localStorage，
+ * 没选过就交给后端取 activeMirrorId），避免两处下拉各选各的。
+ */
+function AgreementCard() {
+  const t = useT();
+  const navigate = useNavigate();
+
+  const open = (source: 'local' | 'remote') => {
+    const params = new URLSearchParams({ view: '1', source });
+    if (source === 'remote') {
+      let mirror = '';
+      try {
+        mirror = localStorage.getItem('kakake_update_mirror') || '';
+      } catch { /* 隐私模式下不可读，交给后端按 activeMirrorId 兜底 */ }
+      params.set('mirror', mirror || 'auto');
+    }
+    navigate(`/announcement?${params.toString()}`);
+  };
+
+  return (
+    <SettingsCard
+      className="kk-stagger-item kk-stagger-slow-6"
+      title={t('settings.agreement')}
+      description={t('settings.agreementDesc')}
+      tourId="settings-agreement"
+    >
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button
+          type="button"
+          variant="outline"
+          className="flex-1 justify-start gap-2"
+          onClick={() => open('local')}
+        >
+          <FileText className="h-4 w-4 shrink-0 text-teal-600" />
+          {t('settings.agreementLocal')}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="flex-1 justify-start gap-2"
+          onClick={() => open('remote')}
+        >
+          <Globe className="h-4 w-4 shrink-0 text-teal-600" />
+          {t('settings.agreementRemote')}
+        </Button>
+      </div>
+    </SettingsCard>
+  );
+}
+
 function SystemSection() {
   const t = useT();
   return (
@@ -1726,6 +1781,8 @@ function SystemSection() {
           {t('settings.viewTour')}
         </Button>
       </SettingsCard>
+
+      <AgreementCard />
 
       <MultiThreadCard />
 

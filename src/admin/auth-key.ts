@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { PATHS } from '../paths.js';
 import { IS_ANDROID } from '../core/runtime-env.js';
-import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
+// 注意 import 顺序：logger ↔ atomic-file 存在循环依赖，先落存储层
+import { writeJsonAtomic } from '../storage/atomic-file.js';
+import { rootLogger } from '../core/logger.js';
 
 /** initial=启动自动生成的初始密钥；custom=用户首次登录后自行设置 */
 export type AuthKeyKind = 'initial' | 'custom';
@@ -59,6 +61,8 @@ function hashWithSalt(key: string, salt: string): Buffer {
 }
 
 interface AuthKeyCache {
+  /** 这条缓存对应哪个文件：路径变了（测试换目录 / 多实例）就不能再复用 */
+  absFile: string;
   kind: AuthKeyKind;
   stamp: string;
   salt: string;
@@ -68,12 +72,79 @@ interface AuthKeyCache {
 
 let keyCache: AuthKeyCache | null = null;
 
+/**
+ * 会话签名密钥的「代号」：每换一次 sessionSecret 就 +1。
+ * 鉴权中间件据此判断缓存的 keyTag 是否还能复用——否则每个请求都要读盘。
+ */
+let secretEpoch = 0;
+
+export function getSessionEpoch(): number {
+  return secretEpoch;
+}
+
+/**
+ * 凭据文件存在但读不出来 / 解析不了。
+ *
+ * 这是一个**必须向上暴露**的错误：以前这里被当成「文件不存在」，
+ * 于是 loadCache 会写一份新的随机初始密钥回去——结果是一次瞬时读盘失败
+ * 就把管理员的密码永久换掉、并把 sessionSecret 轮换导致所有会话同时失效，
+ * 表现为「全站掉登录 + 怎么都登不进去 + 重启也没用」。
+ */
+export class AuthKeyUnavailableError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`登录凭据文件不可用：${reason}`);
+    this.name = 'AuthKeyUnavailableError';
+    this.reason = reason;
+  }
+}
+
+function toMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function fileStamp(): string {
   try {
     const st = fs.statSync(PATHS.authKey);
     return `${st.mtimeMs}:${st.size}`;
   } catch {
     return '';
+  }
+}
+
+/** 凭据文件出问题的日志节流：每个请求都失败时不能把运行日志刷爆 */
+const PROBLEM_LOG_INTERVAL_MS = 60_000;
+let problemLoggedAt = 0;
+
+function logKeyProblem(what: string): void {
+  const now = Date.now();
+  if (now - problemLoggedAt < PROBLEM_LOG_INTERVAL_MS) return;
+  problemLoggedAt = now;
+  rootLogger.error(`[鉴权] data/auth-key.json ${what}；已保留内存中的凭据，不会重建或覆盖该文件`);
+}
+
+/** 用内存里的凭据把坏文件原样写回去（同一份 salt/哈希/sessionSecret，密码不变） */
+const REPAIR_INTERVAL_MS = 60_000;
+let lastRepairAt = 0;
+
+function repairFromCache(cache: AuthKeyCache): void {
+  const now = Date.now();
+  if (now - lastRepairAt < REPAIR_INTERVAL_MS) return;
+  lastRepairAt = now;
+  try {
+    writeJsonAtomic(PATHS.authKey, {
+      version: 2,
+      kind: cache.kind,
+      updatedAt: now,
+      salt: cache.salt,
+      keyHash: cache.keyHash,
+      sessionSecret: cache.sessionSecret,
+    } satisfies AuthKeyFile, { trailingNewline: true });
+    keyCache = { ...cache, absFile: PATHS.authKey, stamp: fileStamp() };
+    rootLogger.warn('[鉴权] data/auth-key.json 内容异常，已用内存中的凭据原样修复（密码未变）');
+  } catch (err) {
+    rootLogger.error(`[鉴权] 修复 data/auth-key.json 失败：${toMessage(err)}`);
   }
 }
 
@@ -89,49 +160,123 @@ function persist(key: string, kind: AuthKeyKind, prevSessionSecret?: string): vo
     sessionSecret: prevSessionSecret || randomBytes(32).toString('hex'),
   };
   writeJsonAtomic(PATHS.authKey, data, { trailingNewline: true });
-  keyCache = { kind, stamp: fileStamp(), salt, keyHash, sessionSecret: data.sessionSecret };
+  keyCache = { absFile: PATHS.authKey, kind, stamp: fileStamp(), salt, keyHash, sessionSecret: data.sessionSecret };
+  secretEpoch += 1;
+  // 密码变了就把比对缓存清掉：否则旧密码还能靠 5 分钟的缓存继续登录
+  resetVerifyCache();
 }
 
-function readRaw(): { v2: AuthKeyFile | null; legacy: { key: string; kind: AuthKeyKind } | null } {
-  const raw = readJsonSafe<Record<string, unknown> | null>(PATHS.authKey, null, { label: 'auth-key.json' });
-  if (!raw) return { v2: null, legacy: null };
+type RawAuthKey = {
+  v2: AuthKeyFile | null;
+  legacy: { key: string; kind: AuthKeyKind } | null;
+  /** 文件确实不存在（首次启动） */
+  missing: boolean;
+  /** 文件存在但读不出来 / 解析不了；空串表示没问题 */
+  error: string;
+};
+
+/**
+ * 读凭据文件。
+ *
+ * 与通用的 readJsonSafe 有两点**刻意**不同：
+ * 1. 不会把解析失败的文件隔离改名（那把用户密码永久废掉）；
+ * 2. 把「不存在」和「读不出来」区分开——只有前者才允许新建密钥。
+ */
+function readRaw(): RawAuthKey {
+  let raw: string;
+  try {
+    if (!fs.existsSync(PATHS.authKey)) return { v2: null, legacy: null, missing: true, error: '' };
+    raw = fs.readFileSync(PATHS.authKey, 'utf-8');
+  } catch (err) {
+    return { v2: null, legacy: null, missing: false, error: `读取失败（${toMessage(err)}）` };
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) {
+      return { v2: null, legacy: null, missing: false, error: '内容不是 JSON 对象' };
+    }
+    parsed = v as Record<string, unknown>;
+  } catch (err) {
+    return { v2: null, legacy: null, missing: false, error: `解析失败（${toMessage(err)}）` };
+  }
+
   if (
-    raw.version === 2
-    && typeof raw.salt === 'string' && raw.salt
-    && typeof raw.keyHash === 'string' && raw.keyHash
-    && typeof raw.sessionSecret === 'string' && raw.sessionSecret
+    parsed.version === 2
+    && typeof parsed.salt === 'string' && parsed.salt
+    && typeof parsed.keyHash === 'string' && parsed.keyHash
+    && typeof parsed.sessionSecret === 'string' && parsed.sessionSecret
   ) {
     return {
       v2: {
         version: 2,
-        kind: normalizeKind(raw.kind),
-        updatedAt: Number(raw.updatedAt) || Date.now(),
-        salt: raw.salt,
-        keyHash: raw.keyHash,
-        sessionSecret: raw.sessionSecret,
+        kind: normalizeKind(parsed.kind),
+        updatedAt: Number(parsed.updatedAt) || Date.now(),
+        salt: parsed.salt,
+        keyHash: parsed.keyHash,
+        sessionSecret: parsed.sessionSecret,
       },
       legacy: null,
+      missing: false,
+      error: '',
     };
   }
-  // 旧版明文文件：key 字段还在，启动时立即升级为哈希存储
-  const key = typeof raw.key === 'string' ? raw.key.trim() : '';
-  if (key) return { v2: null, legacy: { key, kind: normalizeKind(raw.kind) } };
-  return { v2: null, legacy: null };
+
+  // 旧版明文文件：key 字段还在，读到就立即升级为哈希存储
+  const key = typeof parsed.key === 'string' ? parsed.key.trim() : '';
+  if (key) return { v2: null, legacy: { key, kind: normalizeKind(parsed.kind) }, missing: false, error: '' };
+  return { v2: null, legacy: null, missing: false, error: '缺少 salt / keyHash / sessionSecret 字段' };
 }
 
+/**
+ * 取凭据缓存。
+ *
+ * 铁律：**只在文件确实不存在时才新建**。任何「读不出来 / 解析不了 / 中途消失」
+ * 都必须保留内存里已有的凭据（密码哈希与 sessionSecret），绝不能写一份新的回去。
+ */
 function loadCache(seed?: string): { cache: AuthKeyCache; createdKey: string | null } {
+  // 路径被换掉（测试换目录 / 极端多实例）：旧缓存与这个文件无关，按冷启动重来
+  if (keyCache && keyCache.absFile !== PATHS.authKey) keyCache = null;
   const stamp = fileStamp();
-  if (keyCache && keyCache.stamp === stamp) return { cache: keyCache, createdKey: null };
+
+  if (keyCache) {
+    // 文件戳没变（且能读到）：直接复用，全程不碰磁盘内容
+    if (stamp !== '' && keyCache.stamp === stamp) return { cache: keyCache, createdKey: null };
+    const existing = readRaw();
+    if (existing.v2) {
+      const v = existing.v2;
+      if (v.sessionSecret !== keyCache.sessionSecret || v.keyHash !== keyCache.keyHash) secretEpoch += 1;
+      keyCache = { absFile: PATHS.authKey, kind: v.kind, stamp: fileStamp(), salt: v.salt, keyHash: v.keyHash, sessionSecret: v.sessionSecret };
+      return { cache: keyCache, createdKey: null };
+    }
+    if (existing.legacy) {
+      persist(existing.legacy.key, existing.legacy.kind, keyCache.sessionSecret);
+      return { cache: keyCache!, createdKey: null };
+    }
+    logKeyProblem(existing.missing ? '在运行期消失了' : existing.error);
+    // 文件被截断/写坏（非删除）：用内存里的同一份凭据原样写回，密码与 secret 都不变。
+    // 否则这份坏文件会一直躺在那儿，下次重启直接起不来。
+    if (existing.error) repairFromCache(keyCache);
+    return { cache: keyCache, createdKey: null };
+  }
+
   const existing = readRaw();
   if (existing.v2) {
     const v = existing.v2;
-    keyCache = { kind: v.kind, stamp: fileStamp(), salt: v.salt, keyHash: v.keyHash, sessionSecret: v.sessionSecret };
+    secretEpoch += 1;
+    keyCache = { absFile: PATHS.authKey, kind: v.kind, stamp: fileStamp(), salt: v.salt, keyHash: v.keyHash, sessionSecret: v.sessionSecret };
     return { cache: keyCache, createdKey: null };
   }
   if (existing.legacy) {
     persist(existing.legacy.key, existing.legacy.kind);
     return { cache: keyCache!, createdKey: null };
   }
+  if (existing.error) {
+    // 启动就遇到坏文件：宁可启动失败并给出明确指引，也不静默重置密码
+    throw new AuthKeyUnavailableError(existing.error);
+  }
+
   const key = (seed ?? '').trim() || generateLoginKey();
   persist(key, 'initial');
   return { cache: keyCache!, createdKey: key };
@@ -158,6 +303,11 @@ export function getSessionSecret(): string {
 const verifyCache = new Map<string, { ok: boolean; until: number }>();
 const VERIFY_TTL_MS = 5 * 60_000;
 const VERIFY_CACHE_MAX = 64;
+
+/** 凭据被改写（改密 / 修复）后清空比对缓存，避免旧密码在缓存窗口内继续可用 */
+function resetVerifyCache(): void {
+  verifyCache.clear();
+}
 
 export function matchesAuthKey(input: string): boolean {
   // Android 版是本机独占使用，登录页不要求记密码：任意输入（含空）都通过校验。

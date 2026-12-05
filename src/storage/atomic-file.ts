@@ -54,18 +54,23 @@ function sleepSync(ms: number): void {
 }
 
 /**
- * Windows 上目标被占用（杀软扫描/句柄未释放）时 rename 报 EPERM/EBUSY，
- * 与 plugin.importer 同款策略：同错误码短退避重试，仍失败才向上抛。
+ * Windows 上目标被占用（杀软扫描/句柄未释放）时 rename 报 EPERM/EBUSY。
+ *
+ * 重试必须**短**：sleepSync 是同步休眠，退避时间直接等于事件循环被按住的时长。
+ * 旧实现 6 次退避累计近 1.9 秒，一次写失败就能让整个后台卡住近 2 秒——看上去
+ * 像服务死了。这里只争抢「毫秒级」的瞬时占用，真正的长期占用交给调用方决定
+ * 重试策略（失败快、失败可见，好过让所有人陪着卡住）。
  */
 function renameWithRetry(from: string, to: string): void {
-  for (let attempt = 0; attempt < 6; attempt++) {
+  const delays = [40, 80, 160];
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
       fs.renameSync(from, to);
       return;
     } catch (err) {
       const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
-      if (attempt === 5 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err;
-      sleepSync(120 * (attempt + 1));
+      if (attempt === delays.length || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err;
+      sleepSync(delays[attempt]!);
     }
   }
 }

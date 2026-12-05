@@ -169,6 +169,7 @@ registerMessages({
   },
   'plugins.shareDone': { zh: '分享链接已生成', en: 'Share link ready' },
   'plugins.shareDoneDesc': { zh: '把链接发给对方即可下载，到期自动销毁', en: 'Send the link to share; the file auto-expires' },
+  'plugins.shareVia': { zh: '已通过 {name} 分享', en: 'Shared via {name}' },
   'plugins.shareRetentionNote': {
     zh: '保存时长：{retention}。链接是公开的，请注意不要携带敏感数据',
     en: 'Retention: {retention}. The link is public — avoid packaging sensitive data.',

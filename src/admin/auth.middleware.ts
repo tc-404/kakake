@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { createHmac, randomBytes } from 'node:crypto';
-import { getSessionSecret, matchesAuthKey } from './auth-key.js';
+import { AuthKeyUnavailableError, getSessionEpoch, getSessionSecret, matchesAuthKey } from './auth-key.js';
 import { describeRemoteAddress, remoteAddressOf } from '../core/net-address.js';
 import { IS_ANDROID } from '../core/runtime-env.js';
 import { rootLogger } from '../core/logger.js';
@@ -43,8 +43,23 @@ function signSession(raw: string, secret: string): string {
   return createHmac('sha256', secret).update(raw).digest('hex');
 }
 
+/**
+ * 会话校验用的 keyTag。
+ *
+ * 以前这里每个请求都会 `getSessionSecret()` → 读一次 `data/auth-key.json`：
+ * 一次瞬时读盘失败就能让每个请求都抛出 EPERM/EISDIR，同步中间件里会变成
+ * 满屏 500，异步路径则会挂住不响应——就是「后台全局死」。
+ * 现按 sessionSecret 的代号缓存，稳态下鉴权路径完全不再碰磁盘。
+ */
+let tagCache: { epoch: number; tag: string } | null = null;
+
 function sessionKeyTag(secret?: string): string {
-  return signSession('session', secret ?? getSessionSecret());
+  if (secret !== undefined) return signSession('session', secret);
+  const epoch = getSessionEpoch();
+  if (!tagCache || tagCache.epoch !== epoch) {
+    tagCache = { epoch, tag: signSession('session', getSessionSecret()) };
+  }
+  return tagCache.tag;
 }
 
 /* ───────────── 一次性快捷登录票据 ─────────────
@@ -299,9 +314,16 @@ function shouldAutoTouch(pathname: string): boolean {
   return pathname.startsWith('/api/');
 }
 
-/** 触发限速后的统一拒绝响应 */
+/**
+ * 触发限速后的统一拒绝响应。
+ *
+ * 401 分支会带 `Retry-After`：前端据此区分「限流」与「会话失效」。
+ * 少了这个头，限流会被当成掉登录——前端会主动 POST /api/auth/logout 把还能
+ * 用的会话自己销毁，然后又被限流挡在登录入口外，形成「怎么弄都进不去」的死局。
+ */
 function denyThrottled(req: Request, res: Response, remainingMs: number, reason: LoginBlockReason | null): void {
   const pathname = req.path || '';
+  res.setHeader('Retry-After', String(Math.max(1, Math.ceil(remainingMs / 1000))));
   if (reason === 'global') {
     if (pathname === '/api/auth/login') {
       res.status(401).json({ ok: false, message: '登录密钥错误' });
@@ -343,6 +365,7 @@ function logBanOnce(from: string): void {
 
 function denyBanned(req: Request, res: Response): void {
   const pathname = req.path || '';
+  res.setHeader('Retry-After', '60');
   if (pathname === '/api/auth/login') {
     res.status(401).json({ ok: false, message: '登录密钥错误' });
     return;
@@ -379,20 +402,63 @@ export function banGate() {
  * 返回的中间件是 async 的：登录失败时会按失败次数「慢一点再回」，这条延迟
  * 对真人无感，但能把爆破脚本的成本抬一个量级（配合 login-throttle 的四层
  * 计数，换 IP 撞库也会被全局层与密钥指纹层拦下）。
+ *
+ * 外面包一层兜底：鉴权是**每个请求的必经之路**，它一旦抛出，同步路径会变成
+ * 满屏 500「Internal Server Error」，异步路径（Express 4 不接 async 拒绝）会
+ * 变成永不响应的挂起请求——两种都是「整站看起来死了」。这里统一降级成
+ * 503 + 明确文案，让故障可见、可恢复，而不是伪装成服务崩了。
  */
 export function authMiddleware() {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    // Android 版本机服务不做登录门禁；无论从 App 内 WebView 还是外部浏览器访问都一样。
-    if (process.platform === 'android') {
-      next();
+    try {
+      await runAuthMiddleware(req, res, next);
+    } catch (err) {
+      if (res.headersSent) return;
+      if (err instanceof AuthKeyUnavailableError) {
+        rootLogger.error(`[鉴权] 登录凭据不可用，已拒绝本次请求（${err.reason}）`);
+        res.status(503).json({
+          ok: false,
+          code: -1,
+          message: '登录凭据文件 data/auth-key.json 不可读，已拒绝请求以免密码被重置；请修复该文件后重启（切勿删除）',
+        });
+        return;
+      }
+      rootLogger.error('[鉴权] 鉴权流程异常，已拒绝本次请求:', err);
+      res.status(503).json({ ok: false, code: -1, message: '鉴权服务暂时不可用，请稍后重试' });
+    }
+  };
+}
+
+async function runAuthMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
+  // Android 版本机服务不做登录门禁；无论从 App 内 WebView 还是外部浏览器访问都一样。
+  if (process.platform === 'android') {
+    next();
+    return;
+  }
+  const clientIp = remoteAddressOf(req);
+
+  // 一次性快捷登录票据：有效即建会话，无效按普通未登录请求继续走
+  const queryTicket = extractQueryTicket(req);
+  if (queryTicket && consumeLoginTicket(queryTicket)) {
+    recordLoginSuccess(clientIp, '快捷登录票据');
+    const session = createSession();
+    const rec = getSessionRecord(session);
+    res.setHeader('Set-Cookie', sessionCookieValue(session, rec?.createdAt, req));
+    let dest = stripAuthParamsFromUrl(req);
+    if (dest === '/login' || dest.startsWith('/login?')) dest = '/';
+    res.redirect(dest);
+    return;
+  }
+
+  const queryKey = extractQueryKey(req);
+  if (queryKey) {
+    const verdict = inspectLoginGuard(clientIp, queryKey);
+    if (verdict.blockedMs > 0) {
+      denyThrottled(req, res, verdict.blockedMs, verdict.reason);
       return;
     }
-    const clientIp = remoteAddressOf(req);
-
-    // 一次性快捷登录票据：有效即建会话，无效按普通未登录请求继续走
-    const queryTicket = extractQueryTicket(req);
-    if (queryTicket && consumeLoginTicket(queryTicket)) {
-      recordLoginSuccess(clientIp, '快捷登录票据');
+    if (matchesAuthKey(queryKey)) {
+      recordLoginSuccess(clientIp, '快捷登录链接');
       const session = createSession();
       const rec = getSessionRecord(session);
       res.setHeader('Set-Cookie', sessionCookieValue(session, rec?.createdAt, req));
@@ -401,72 +467,53 @@ export function authMiddleware() {
       res.redirect(dest);
       return;
     }
+    recordLoginFailure(clientIp, '快捷登录链接', queryKey);
+    if (verdict.delayMs > 0) await pauseLoginResponse(verdict.delayMs);
+    res.redirect('/login');
+    return;
+  }
 
-    const queryKey = extractQueryKey(req);
-    if (queryKey) {
-      const verdict = inspectLoginGuard(clientIp, queryKey);
-      if (verdict.blockedMs > 0) {
-        denyThrottled(req, res, verdict.blockedMs, verdict.reason);
-        return;
-      }
-      if (matchesAuthKey(queryKey)) {
-        recordLoginSuccess(clientIp, '快捷登录链接');
-        const session = createSession();
-        const rec = getSessionRecord(session);
-        res.setHeader('Set-Cookie', sessionCookieValue(session, rec?.createdAt, req));
-        let dest = stripAuthParamsFromUrl(req);
-        if (dest === '/login' || dest.startsWith('/login?')) dest = '/';
-        res.redirect(dest);
-        return;
-      }
-      recordLoginFailure(clientIp, '快捷登录链接', queryKey);
-      if (verdict.delayMs > 0) await pauseLoginResponse(verdict.delayMs);
-      res.redirect('/login');
+  if (isPublicPath(req.path)) {
+    next();
+    return;
+  }
+
+  // 自带密钥的请求同样受限速约束，否则可以绕开登录接口直接爆破 Authorization
+  const withKey = presentsAuthKey(req);
+  let verdict: LoginGuardVerdict | null = null;
+  if (withKey) {
+    const presented = presentedAuthKey(req) ?? '';
+    verdict = inspectLoginGuard(clientIp, presented);
+    if (verdict.blockedMs > 0) {
+      denyThrottled(req, res, verdict.blockedMs, verdict.reason);
       return;
     }
+  }
 
-    if (isPublicPath(req.path)) {
-      next();
-      return;
-    }
-
-    // 自带密钥的请求同样受限速约束，否则可以绕开登录接口直接爆破 Authorization
-    const withKey = presentsAuthKey(req);
-    let verdict: LoginGuardVerdict | null = null;
-    if (withKey) {
-      const presented = presentedAuthKey(req) ?? '';
-      verdict = inspectLoginGuard(clientIp, presented);
-      if (verdict.blockedMs > 0) {
-        denyThrottled(req, res, verdict.blockedMs, verdict.reason);
-        return;
-      }
-    }
-
-    if (isRequestAuthed(req)) {
-      if (shouldAutoTouch(req.path || '')) {
-        const sid = readSessionId(req);
-        if (touchSession(sid)) {
-          const rec = getSessionRecord(sid);
-          if (sid && rec) {
-            res.setHeader('Set-Cookie', sessionCookieValue(sid, rec.createdAt, req));
-          }
+  if (isRequestAuthed(req)) {
+    if (shouldAutoTouch(req.path || '')) {
+      const sid = readSessionId(req);
+      if (touchSession(sid)) {
+        const rec = getSessionRecord(sid);
+        if (sid && rec) {
+          res.setHeader('Set-Cookie', sessionCookieValue(sid, rec.createdAt, req));
         }
       }
-      next();
-      return;
     }
+    next();
+    return;
+  }
 
-    if (withKey) {
-      const presented = presentedAuthKey(req) ?? '';
-      recordLoginFailure(clientIp, 'Authorization 密钥', presented);
-      if (verdict && verdict.delayMs > 0) await pauseLoginResponse(verdict.delayMs);
-    }
+  if (withKey) {
+    const presented = presentedAuthKey(req) ?? '';
+    recordLoginFailure(clientIp, 'Authorization 密钥', presented);
+    if (verdict && verdict.delayMs > 0) await pauseLoginResponse(verdict.delayMs);
+  }
 
-    if (req.path.startsWith('/api/')) {
-      res.status(401).json({ code: -1, message: 'Unauthorized' });
-      return;
-    }
+  if (req.path.startsWith('/api/')) {
+    res.status(401).json({ code: -1, message: 'Unauthorized' });
+    return;
+  }
 
-    res.redirect('/login');
-  };
+  res.redirect('/login');
 }

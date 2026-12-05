@@ -362,7 +362,19 @@ async function bootstrap() {
   try { startProcessTreeMonitor(); } catch (e) { rootLogger.warn('[进程树] 监控启动失败:', e); }
 
   const legacyToken = configService.getConfig().token?.trim();
-  const auth = ensureAuthKey(legacyToken || undefined);
+  let auth: ReturnType<typeof ensureAuthKey>;
+  try {
+    auth = ensureAuthKey(legacyToken || undefined);
+  } catch (err) {
+    // 坏文件不再被静默重建成随机初始密钥（那会把用户密码永久废掉）。
+    // 启动即失败、并明确告诉用户该怎么办。
+    rootLogger.error(
+      `登录凭据文件无法使用：${PATHS.authKey}\n`
+      + `原因：${err instanceof Error ? err.message : String(err)}\n`
+      + '处理：如果是被误改/截断，请恢复备份；确认要重置密码时再删除该文件后重启（会生成新的初始密钥）。',
+    );
+    throw err;
+  }
   // 明文只在「本次新建」的这一瞬间存在于内存。交接文件必须立刻写，
   // 不能等到打印横幅时再写：中间要初始化插件，任何一步抛错都会让
   // auth-key.json 已经落盘、明文却再也拿不回来（只能重置密码）。
@@ -497,7 +509,16 @@ async function bootstrap() {
 
   app.use(banGate());
   app.use(trafficGuard());
-  app.use(jsonBodyReader(isRequestAuthed));
+  // 这里只是「按是否已登录选 body 上限」，鉴权本身由 authMiddleware 负责。
+  // 必须兜住异常：它跑在 Express 的同步中间件里，抛出去会变成 500，
+  // 一次瞬时读盘故障就会被放大成整站 500（详见 auth-key.ts / auth.middleware.ts）。
+  app.use(jsonBodyReader((req) => {
+    try {
+      return isRequestAuthed(req);
+    } catch {
+      return false;
+    }
+  }));
   app.use(express.urlencoded({ extended: true }));
   app.use((err: Error & { type?: string }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err?.type === 'entity.too.large') {

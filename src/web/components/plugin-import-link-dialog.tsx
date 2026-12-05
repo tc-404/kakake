@@ -74,7 +74,7 @@ export function PluginImportLinkDialog({
     try {
       const r = await runWithDownloadProgressToast({
         runningLabel: t('plugins.importLinkTitle'),
-        task: () => api.pluginShare.importFromText(linkText, 300_000, taskId),
+        task: () => api.pluginShare.importFromText(linkText, 15 * 60_000, taskId),
         poll: async () => {
           const p = await api.pluginStore.installProgress(taskId);
           return p.ok

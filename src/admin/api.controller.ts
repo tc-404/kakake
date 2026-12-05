@@ -18,8 +18,8 @@ import { globalBlockedMs } from './login-throttle.js';
 import { isInitialAuthKey } from './auth-key.js';
 import { getAgreementState, markAgreementAccepted, getFrameworkVersion } from './agreement.service.js';
 import { getAnnouncementUpdateState, acknowledgeAnnouncementUpdate } from './announcement-update.service.js';
-import { ANNOUNCEMENT_FETCH_WINDOW_MS, raceAnnouncementSources, type AnnouncementHit } from './announcement-source.js';
-import { triggerAutoCheck, pingSession, getSessionUpdateView, getActiveMirrorId } from './update-check.service.js';
+import { ANNOUNCEMENT_FETCH_WINDOW_MS, raceAnnouncementSources, fetchAnnouncementFromMirror, type AnnouncementHit } from './announcement-source.js';
+import { triggerAutoCheck, pingSession, getSessionUpdateView, getActiveMirrorId, mirrorPrefixFor } from './update-check.service.js';
 import { startInstall, getInstallView, cancelInstall } from './update-install.service.js';
 import { getSharpEnvView, startSharpInstall } from './sharp-install.service.js';
 import { requestRestart } from './restart.service.js';
@@ -161,10 +161,19 @@ export class ApiController {
    *
    * 双源竞速：自有站点与 GitHub 源同时发，谁先返回可用正文就用谁的；
    * 窗口内两个都没拿到 → 502，前端落到本地备份。
+   *
+   * `?mirror=<id>`：设置页「远程协议」指定镜像，只走 GitHub 源并套该镜像前缀
+   * （国内直连 raw.githubusercontent.com 很慢）。`mirror=auto` 表示跟随「检查更新」
+   * 当前生效的镜像（同一会话 / 同一来源），协议卡片不再单独提供镜像下拉。
+   * 不传 mirror 则保持原来的双源竞速。
    */
   @Get('announcement')
-  async announcement(@Res() res: Response) {
-    const hit = await loadAnnouncement();
+  async announcement(@Req() req: Request, @Res() res: Response, @Query('mirror') mirror?: string) {
+    const raw = typeof mirror === 'string' ? mirror.trim() : '';
+    const mirrorId = raw === 'auto' ? getActiveMirrorId(updateSessionKey(req)) : raw;
+    const hit = raw
+      ? await fetchAnnouncementFromMirror(mirrorPrefixFor(mirrorId))
+      : await loadAnnouncement();
     if (!hit) {
       res.status(502).json({ ok: false, message: '远程公告暂不可用（双源均未取到）' });
       return;

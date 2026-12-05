@@ -16,6 +16,13 @@ registerMessages({
   'announcement.readToBottom': { zh: '请阅读至底部后再确认', en: 'Please read to the bottom before confirming' },
   'announcement.fallbackNote': { zh: '本地备用文案', en: 'Local fallback copy' },
 
+  // 查看模式（设置 → 环境与帮助 → 用户协议）
+  'announcement.viewTitle': { zh: '用户协议', en: 'User Agreement' },
+  'announcement.viewLocal': { zh: '本地内置版本', en: 'Built-in local version' },
+  'announcement.viewRemote': { zh: '远程 GitHub 版本', en: 'Remote GitHub version' },
+  'announcement.viewBack': { zh: '返回设置', en: 'Back to Settings' },
+  'announcement.remoteFailed': { zh: '远程协议加载失败，已显示本地版本', en: 'Failed to load the remote agreement; showing the local copy' },
+
   // 滚动引导按钮
   'announcement.scrollDown': { zh: '向下阅读', en: 'Scroll down' },
   'announcement.jumpBottom': { zh: '跳至底部', en: 'Jump to bottom' },
