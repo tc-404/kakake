@@ -504,7 +504,14 @@ const TAR_BIN = windowsSystemTar() || 'tar';
 function extractZip(zipPath, outDir) {
   rmrf(outDir);
   mkdirp(outDir);
-  // Windows 10+ 自带 bsdtar 可解 zip，macOS/Linux 自带 tar 亦可，无需 adm-zip。
+  // Linux CI 上的 tar 是 GNU tar，不支持 zip；优先用 unzip / python3 zipfile。
+  if (process.platform !== 'win32') {
+    const u = runSyncQuiet('unzip', ['-q', '-o', zipPath, '-d', outDir]);
+    if (!u.error && u.status === 0) return;
+    const py = runSyncQuiet('python3', ['-m', 'zipfile', '-e', zipPath, outDir]);
+    if (!py.error && py.status === 0) return;
+  }
+  // Windows 10+ 自带 bsdtar 可解 zip，无需 adm-zip。
   // 坑：PATH 里若混进 Git Bash / MSYS 的 GNU tar（不支持 zip），`tar -xf x.zip` 会报
   // 「This does not look like a tar archive」。所以 Windows 上先点名 System32\tar.exe，
   // 再回退 PATH 里的 tar，最后用 PowerShell Expand-Archive 兜底。
