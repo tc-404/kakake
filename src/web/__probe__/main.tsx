@@ -37,7 +37,7 @@ const metrics = {
   time: Date.now(),
   uptimeSec: 3600,
   systemUptimeSec: 72000,
-  frameworkVersion: '0.6.9',
+  frameworkVersion: '0.7.0',
   host: {
     hostname: 'KAKAKE-PC', platform: 'win32', platformLabel: 'Windows', runtime: 'windows',
     release: '10.0.26100', arch: 'x64', type: 'Windows_NT', nodeVersion: 'v22.22.2',
@@ -64,7 +64,7 @@ const metrics = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const a = api as any;
 a.status = async () => ({
-  framework: 'kakake', version: '0.6.9',
+  framework: 'kakake', version: '0.7.0',
   connections: conns,
   plugins: [{ id: 'p1', loaded: true, enable: true }, { id: 'p2', loaded: false, enable: true }],
 });

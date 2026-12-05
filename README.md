@@ -2,7 +2,7 @@
 
 简体中文 | [English](./README.en-US.md)
 
-[![version](https://img.shields.io/badge/version-0.7.0--rc.3-2dd4bf?style=flat-square)](https://github.com/tc-404/kakake/releases)
+[![version](https://img.shields.io/badge/version-0.7.0-2dd4bf?style=flat-square)](https://github.com/tc-404/kakake/releases)
 [![license](https://img.shields.io/badge/license-MIT-2dd4bf?style=flat-square)](./README.md#开源许可与授权)
 [![download](https://img.shields.io/badge/下载-Releases-0ea5e9?style=flat-square&logo=github&logoColor=white)](https://github.com/tc-404/kakake/releases/latest)
 [![Node](https://img.shields.io/badge/Node-%E2%89%A5%2020%20%C2%B7%20%E6%8E%A8%E8%8D%90%2022%20LTS-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
