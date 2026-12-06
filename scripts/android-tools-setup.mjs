@@ -154,7 +154,15 @@ function installLibnode() {
   const headersTmp = path.join(CACHE, `node-headers-${NODE_VERSION}`);
   fs.rmSync(headersTmp, { recursive: true, force: true });
   mkdirp(headersTmp);
-  run('tar', ['-xzf', headersGz, '-C', headersTmp]);
+  // 不能用绝对路径：CI 的 shell: bash 让 Git Bash 的 GNU tar 排在 PATH 前面，
+  // 它会把 D:/... 当成远程主机，报 "Cannot connect to D:" 并以退出码 2 失败。
+  // 切到 CACHE 作 cwd、只传相对文件名，GNU tar 与 System32 bsdtar 都能跑。
+  const headersExtract = spawnSync('tar', [
+    '-xzf', path.basename(headersGz), '-C', path.basename(headersTmp),
+  ], { cwd: CACHE, shell: true, stdio: 'inherit' });
+  if (headersExtract.error || headersExtract.status !== 0) {
+    fail(`Node headers 解压失败（tar 退出码 ${headersExtract.status}）`);
+  }
   const srcInclude = path.join(headersTmp, `node-v${NODE_VERSION}`, 'include', 'node');
   if (!fs.existsSync(srcInclude)) fail(`headers 包内缺少 ${srcInclude}`);
 
