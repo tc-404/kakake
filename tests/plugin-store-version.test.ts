@@ -86,10 +86,10 @@ test('parseStoreJson：合法转义（引号/反斜杠/unicode）不被破坏', 
   assert.equal(data.c, '中文');
 });
 
-test('isGithubOfficialUrl：官方域名可被代理，镜像/咔咔珂源保持直连', () => {
+test('isGithubOfficialUrl：官方域名可被代理，镜像/自定义源保持直连', () => {
   assert.equal(isGithubOfficialUrl('https://raw.githubusercontent.com/a/b/main/index.json'), true);
   assert.equal(isGithubOfficialUrl('https://api.github.com/repos/a/b'), true);
   assert.equal(isGithubOfficialUrl('https://gh-proxy.com/https://raw.githubusercontent.com/a/b/index.json'), false);
-  assert.equal(isGithubOfficialUrl('https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/zhiyuan'), false);
+  assert.equal(isGithubOfficialUrl('https://example.com/index.json'), false);
   assert.equal(isGithubOfficialUrl('not a url'), false);
 });

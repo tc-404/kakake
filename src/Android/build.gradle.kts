@@ -34,7 +34,7 @@ android {
         versionCode = 4
         // 与根 package.json 的 version 保持一致，不加 -android 等平台后缀。
         // android-build.mjs 每次构建会按 package.json 自动同步这一行。
-        versionName = "0.7.0"
+        versionName = "0.7.1-beta.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

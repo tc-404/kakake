@@ -190,7 +190,7 @@ test('慢速下载中途取消：抛 StoreInstallCancelledError，进度账清�
     allow_detail: 1,
     allow_cover_preview: 1,
     download_block_reason: '',
-    origin: 'kakake',
+    origin: 'github',
     sha256: '',
     links: { download: url, cover: '' },
   };

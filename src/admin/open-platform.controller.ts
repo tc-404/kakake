@@ -22,15 +22,17 @@ import { createBindTask, bindQrUrl, pollBindResult, decryptBotSecret } from '../
 /**
  * 「开放平台」统一管理页：QQ 官方机器人的账号聚合 + 日活 + 扫码接入。
  *
- * 扫码接入走腾讯官方 SDK `@tencent-connect/qqbot-connector`（即 OpenClaw / Qwen Code
- * 用的那条通道）：`startQrConnect()` 吐出 `https://q.qq.com/qqbot/openclaw/connect.html`
- * 的二维码链接，用户用手机 QQ 扫码后 SDK 直接带回 `{ appId, appSecret }`，
- * 后端据此自动建连接——不用申请开发者账号、不用手填任何凭证。
+ * 扫码接入的协议对齐腾讯官方 SDK `@tencent-connect/qqbot-connector@1.2.0`
+ * （即 OpenClaw / Qwen Code 用的那条通道，等价于 SDK 的 startQrConnect 回调模式）：
+ * 二维码指向 `https://q.qq.com/qqbot/openclaw/connect.html`，用户用手机 QQ 扫码后
+ * 带回 `{ appId, appSecret }`，后端据此自动建连接——不用申请开发者账号、不用手填凭证。
+ * 官方包 license 为 UNLICENSED 且硬依赖 qrcode-terminal，故协议在 connection/qq-bind.ts
+ * 自实现，并未引入该 SDK；source 显示名需按官方 README 邮件申请，未申请时显示默认名。
  *
  * 账号数据两路来源：
  * 1. data/connections.json 里的 qq_official 连接（已接入的机器人），叠加运行时的
  *    连接状态 / 机器人资料（getStatusList），再补本地统计的日活；
- * 2. data/open-platform.json 里的 pending 列表。SDK 目前一次扫码只带回一个机器人，
+ * 2. data/open-platform.json 里的 pending 列表。官方 SDK 目前一次扫码只带回一个机器人，
  *    其余已有机器人可以手工登记 AppID 后再补密钥接入。
  */
 
@@ -119,7 +121,7 @@ interface BindSession {
   message: string;
   createdAt: number;
   ip: string;
-  /** 二维码链接；SDK 过期自动换新时会递增 version 并重新出图 */
+  /** 二维码链接；绑定 task 过期自动换新时递增 version 并重新出图 */
   url: string;
   version: number;
   qrDataUrl: string;

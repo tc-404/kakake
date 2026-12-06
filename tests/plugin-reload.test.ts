@@ -138,6 +138,9 @@ test('reloadPlugin 后运行副本与已加载模块都吃到新代码', async (
   });
   try {
     writePlugin(pluginsRoot, 'v1');
+    // 新语义：插件必须显式登记为启用才会加载
+    fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(path.join(data, 'plugins.json'), JSON.stringify({ [PLUGIN_ID]: true }));
     const manager = new PluginManager(quietLogger(), stubConnectionManager(), '127.0.0.1', 0);
     await manager.open();
 

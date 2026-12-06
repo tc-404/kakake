@@ -1,10 +1,6 @@
 import type { PluginItem, StoreOrigin, StoreResource } from './types';
 
-/** 咔咔资源官网（原资源页标题外链） */
-export const PLUGIN_STORE_OFFICIAL_URL =
-  'https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/zhiyuan/';
-
-/** 本商店 GitHub 仓库主页（GitHub 源标题外链） */
+/** 本商店 GitHub 仓库主页（资源页标题外链） */
 export const PLUGIN_STORE_GITHUB_URL =
   'https://github.com/tc-404/kakake-plugin-main';
 
@@ -16,7 +12,6 @@ export const UPLOAD_GUIDE_VIDEO_URL =
  * 所以这里只存 key，真正取文案走 storeOriginLabel()（需要传入 t）。
  */
 export const STORE_ORIGIN_LABEL_KEY: Record<StoreOrigin, string> = {
-  kakake: 'settings.originKakake',
   github: 'settings.originGithub',
   custom: 'settings.originCustom',
 };

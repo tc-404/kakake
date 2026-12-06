@@ -8,7 +8,7 @@ import { ANNOUNCEMENT_PROBE_TIMEOUT_MS, probeAnnouncementSources } from './annou
 /**
  * 远程公告版本提示：登录后后台探测，只写 pendingVersion；下次登录才提升为 showVersion。
  * 进入后台只读本地状态，不发起网络请求；探测失败只记 lastError，不重试。
- * 双源（自有站点 / GitHub）取版本号更高者。
+ * 从 GitHub 源（主仓库公告）取版本号。
  */
 
 type UpdateState = {
@@ -128,8 +128,7 @@ export function checkRemoteAnnouncementInBackground(): void {
   void (async () => {
     const state = readState();
     try {
-      // 两个源都发（后台 fire-and-forget，不挡界面，所以不像展示那样卡 10 秒窗口），
-      // 全部结束后取版本号最新的那个。
+      // 后台 fire-and-forget，不挡界面，所以不像展示那样卡 10 秒窗口。
       const { hits, errors } = await probeAnnouncementSources(ANNOUNCEMENT_PROBE_TIMEOUT_MS);
       state.lastCheckedAt = new Date().toISOString();
 
@@ -139,13 +138,13 @@ export function checkRemoteAnnouncementInBackground(): void {
 
       if (!found.length) {
         state.lastError = errors.length
-          ? `双源均未取到公告：${errors.join('；')}`
+          ? `GitHub 源未取到公告：${errors.join('；')}`
           : '远程公告未解析到版本号';
         writeState(state);
         return;
       }
 
-      // 哪个源的版本最新就用哪个（同一份公告两边可能一前一后更新）
+      // 保留取最高版本的写法，便于以后加入镜像源
       const best = found.reduce((a, b) => (compareVersions(b.version, a.version) > 0 ? b : a));
       state.lastError = '';
       if (errors.length) {

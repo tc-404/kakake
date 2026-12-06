@@ -29,7 +29,6 @@ import {
 } from '@/lib/appearance';
 import { getDeviceTier, subscribeDeviceTier } from '@/lib/device-tier';
 import {
-  PLUGIN_STORE_OFFICIAL_URL,
   PLUGIN_STORE_GITHUB_URL,
   isCustomIndexUrl,
   storeOriginLabel,
@@ -1126,11 +1125,11 @@ function AppearanceSection() {
 
 /* ══════════════════════ 分区三：资源与商店 ══════════════════════ */
 
-/** 资源商店来源切换卡：滑动高亮的三段选择条，点了即存；自定义源额外给地址输入框 */
+/** 资源商店来源切换卡：滑动高亮的两段选择条，点了即存；自定义源额外给地址输入框 */
 function StoreOriginCard() {
   const t = useT();
-  const ORIGINS: StoreOrigin[] = ['kakake', 'github', 'custom'];
-  const [storeOrigin, setStoreOrigin] = useState<StoreOrigin>('kakake');
+  const ORIGINS: StoreOrigin[] = ['github', 'custom'];
+  const [storeOrigin, setStoreOrigin] = useState<StoreOrigin>('github');
   const [storeOriginSaving, setStoreOriginSaving] = useState(false);
   const [customUrl, setCustomUrl] = useState('');
   const [auditStatus, setAuditStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
@@ -1143,7 +1142,10 @@ function StoreOriginCard() {
       .origin()
       .then((r) => {
         if (!r.ok) return;
-        if (r.origin === 'kakake' || r.origin === 'github' || r.origin === 'custom') {
+        // 旧配置里的 kakake 源已被后端强制迁移为 github，这里兼容旧响应
+        if (r.origin === 'kakake') {
+          setStoreOrigin('github');
+        } else if (r.origin === 'github' || r.origin === 'custom') {
           setStoreOrigin(r.origin);
         }
         if (r.customIndexUrl) {
@@ -1275,7 +1277,7 @@ function StoreOriginCard() {
         >
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-y-1 left-1 w-[calc(33.333%-0.167rem)] rounded-xl bg-teal-500/90 shadow-md kk-glow transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+            className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.167rem)] rounded-xl bg-teal-500/90 shadow-md kk-glow transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
             style={{ transform: `translateX(${originIndex * 100}%)` }}
           />
           {ORIGINS.map((key) => {
@@ -1672,14 +1674,6 @@ function StoreSection() {
         tourId="settings-resource"
       >
         <div className="flex flex-col gap-2">
-          <QuietExternal
-            href={PLUGIN_STORE_OFFICIAL_URL}
-            title={t('settings.resourceWebsiteOfficial')}
-            className="inline-flex w-full items-center gap-2 rounded-xl border border-white/40 bg-white/20 px-3.5 py-2.5 text-sm text-teal-700 backdrop-blur-sm transition-colors hover:bg-white/30 hover:text-teal-800"
-          >
-            <ExternalLink className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-left">{PLUGIN_STORE_OFFICIAL_URL}</span>
-          </QuietExternal>
           <QuietExternal
             href={PLUGIN_STORE_GITHUB_URL}
             title={t('settings.resourceWebsiteGithub')}

@@ -147,7 +147,7 @@ export class PluginImporter {
         ok: true,
         pluginId,
         kind,
-        message: `导入成功（已识别为${kindLabel}插件，已安装到 plugins/）`,
+        message: `导入成功（已识别为${kindLabel}插件，已安装到 plugins/）。插件默认未启用，请在插件页手动打开总开关后再绑定连接。`,
         installPath: targetDir,
       };
     } catch (error: unknown) {

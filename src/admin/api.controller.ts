@@ -159,13 +159,12 @@ export class ApiController {
   /**
    * 代理拉取远程公告，避免浏览器 CORS；失败由前端改用本地备用文案。
    *
-   * 双源竞速：自有站点与 GitHub 源同时发，谁先返回可用正文就用谁的；
-   * 窗口内两个都没拿到 → 502，前端落到本地备份。
+   * 单一 GitHub 源（主仓库 announcement-fallback.md）；窗口内没拿到 → 502，前端落到本地备份。
    *
    * `?mirror=<id>`：设置页「远程协议」指定镜像，只走 GitHub 源并套该镜像前缀
    * （国内直连 raw.githubusercontent.com 很慢）。`mirror=auto` 表示跟随「检查更新」
    * 当前生效的镜像（同一会话 / 同一来源），协议卡片不再单独提供镜像下拉。
-   * 不传 mirror 则保持原来的双源竞速。
+   * 不传 mirror 则走 GitHub 源。
    */
   @Get('announcement')
   async announcement(@Req() req: Request, @Res() res: Response, @Query('mirror') mirror?: string) {
@@ -175,7 +174,7 @@ export class ApiController {
       ? await fetchAnnouncementFromMirror(mirrorPrefixFor(mirrorId))
       : await loadAnnouncement();
     if (!hit) {
-      res.status(502).json({ ok: false, message: '远程公告暂不可用（双源均未取到）' });
+      res.status(502).json({ ok: false, message: '远程公告暂不可用（GitHub 源未取到）' });
       return;
     }
     res.json({ ok: true, source: hit.id, markdown: hit.markdown });

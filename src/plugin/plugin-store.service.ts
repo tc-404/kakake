@@ -43,8 +43,8 @@ async function fetchTextWithProxy(
   return fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
 }
 
-/** 资源商店来源 */
-export type StoreOrigin = 'kakake' | 'github' | 'custom';
+/** 资源商店来源（咔咔珂自有源已下线，旧值在 getOrigin 强制迁移到 github） */
+export type StoreOrigin = 'github' | 'custom';
 
 /** 自定义源地址：必须是精确到 .json 的 http(s) 链接 */
 export function isCustomIndexUrl(raw: unknown): raw is string {
@@ -57,15 +57,7 @@ export function isCustomIndexUrl(raw: unknown): raw is string {
   return /\.json$/i.test(u.pathname);
 }
 
-/** 咔咔珂源：资源商城公开 API（Node 版：/zhiyuan） */
-export const PLUGIN_STORE_BASE =
-  'https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/zhiyuan';
-
-/** 站点根（用于补全相对 links） */
-export const PLUGIN_STORE_ORIGIN =
-  'https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s';
-
-/** 仅对接此分类名 */
+/** 分类名（GitHub index.json 沿用此名，仅用于归类展示） */
 export const PLUGIN_STORE_CAT_NAME = '咔咔插件';
 
 /** GitHub 源：index.json raw 直链（可替换为自定义商店仓库） */
@@ -265,7 +257,6 @@ export type StoreResource = {
   updated_at: string;
   links: { cover: string; download: string };
 
-  /* ---- GitHub 源扩展字段（咔咔源为空/缺省） ---- */
   /** 数据来源 */
   origin?: StoreOrigin;
   /** 插件包标识（= 插件 plugin.json 的 name），用于「已安装/可更新」判断 */
@@ -319,36 +310,6 @@ type ListCache = {
   resources: StoreResource[];
   pinned: StoreResource[];
 };
-
-function absoluteUrl(maybeRelative: string): string {
-  const s = (maybeRelative || '').trim();
-  if (!s) return '';
-  if (/^https?:\/\//i.test(s)) return s;
-  if (s.startsWith('/')) return `${PLUGIN_STORE_ORIGIN}${s}`;
-  return `${PLUGIN_STORE_BASE}/${s.replace(/^\.\//, '')}`;
-}
-
-function normalizeResource(raw: StoreResource): StoreResource {
-  return {
-    ...raw,
-    version: raw.version || '',
-    author: raw.author || '',
-    resource_type: raw.resource_type || '',
-    summary: raw.summary || '',
-    description: raw.description || '',
-    update_notes: raw.update_notes || '',
-    tags: Array.isArray(raw.tags) ? raw.tags : [],
-    download_count: typeof raw.download_count === 'number' && Number.isFinite(raw.download_count)
-      ? raw.download_count
-      : 0,
-    download_block_reason: raw.download_block_reason || '',
-    origin: 'kakake',
-    links: {
-      cover: absoluteUrl(raw.links?.cover || ''),
-      download: absoluteUrl(raw.links?.download || ''),
-    },
-  };
-}
 
 /** 稳定字符串 → 正整数（作为 GitHub 源资源的合成 id） */
 function stableId(key: string): number {
@@ -481,12 +442,11 @@ function capMap<T>(m: Map<string, T>, limit: number): void {
 
 class PluginStoreService {
   /** 多源内存缓存（可为过期陈旧数据，用于秒开 + 兜底） */
-  private listCache: Record<StoreOrigin, ListCache | null> = { kakake: null, github: null, custom: null };
+  private listCache: Record<StoreOrigin, ListCache | null> = { github: null, custom: null };
   /** 同源刷新去重：并发请求共享同一个在途 Promise */
-  private inflight: Record<StoreOrigin, Promise<ListCache> | null> = { kakake: null, github: null, custom: null };
+  private inflight: Record<StoreOrigin, Promise<ListCache> | null> = { github: null, custom: null };
   /** 是否已尝试从磁盘载入过缓存 */
   private diskLoaded = false;
-  private catIdCache: { at: number; id: number } | null = null;
   private repoMetaCache = new Map<string, { at: number; stars?: number; updatedAt?: string }>();  /** GitHub 仓库下载次数缓存（仅配置 Token 时才会写入） */
   private repoDownloadsCache = new Map<string, { at: number; downloads: number | null }>();
   private readmeCache = new Map<string, { at: number; markdown: string | null }>();
@@ -609,7 +569,13 @@ class PluginStoreService {
   getOrigin(): StoreOrigin {
     if (this.originCache) return this.originCache;
     const raw = this.readStateFile();
-    if (raw.origin === 'github' || raw.origin === 'kakake' || raw.origin === 'custom') {
+    // 咔咔珂自有源已下线：旧配置里的 kakake 强制迁移到 github 并落盘
+    if (raw.origin === 'kakake') {
+      this.originCache = 'github';
+      this.writeStateFile({ origin: 'github' });
+      return 'github';
+    }
+    if (raw.origin === 'github' || raw.origin === 'custom') {
       this.originCache = raw.origin;
       return raw.origin;
     }
@@ -618,7 +584,7 @@ class PluginStoreService {
   }
 
   setOrigin(origin: StoreOrigin): StoreOrigin {
-    const next: StoreOrigin = origin === 'github' ? 'github' : origin === 'custom' ? 'custom' : 'kakake';
+    const next: StoreOrigin = origin === 'custom' ? 'custom' : 'github';
     this.originCache = next;
     this.writeStateFile({ origin: next });
     return next;
@@ -706,7 +672,7 @@ class PluginStoreService {
       { label: 'plugin-store-cache.json' },
     );
     if (!raw) return;
-    for (const src of ['kakake', 'github', 'custom'] as StoreOrigin[]) {
+    for (const src of ['github', 'custom'] as StoreOrigin[]) {
       const entry = raw[src];
       if (entry && Array.isArray(entry.resources) && !this.listCache[src]) {
         this.listCache[src] = entry;
@@ -719,7 +685,6 @@ class PluginStoreService {
       writeJsonAtomic(
         PATHS.pluginStoreCache,
         {
-          kakake: this.listCache.kakake,
           github: this.listCache.github,
           custom: this.listCache.custom,
         },
@@ -733,9 +698,7 @@ class PluginStoreService {
     if (this.inflight[src]) return this.inflight[src]!;
     const task = (async () => {
       let built: ListCache;
-      if (src === 'kakake') {
-        built = await this.buildKakakeList();
-      } else if (src === 'custom') {
+      if (src === 'custom') {
         const indexUrl = this.getCustomIndexUrl();
         if (!indexUrl) throw new Error('尚未配置自定义源地址');
         built = await this.buildGithubList(mirrorPrefix, indexUrl);
@@ -787,65 +750,6 @@ class PluginStoreService {
 
     // 无任何缓存：只能前台等待一次冷抓取
     return { origin: src, ...this.pick(await this.refresh(src, mirrorPrefix)) };
-  }
-
-  /* ================= 咔咔珂源（原逻辑） ================= */
-
-  private async resolveKakakeCatId(force = false): Promise<number> {
-    const now = Date.now();
-    if (!force && this.catIdCache && now - this.catIdCache.at < LIST_CACHE_TTL_MS) {
-      return this.catIdCache.id;
-    }
-    const data = await fetchJson<{
-      ok?: boolean;
-      categories?: StoreCategory[];
-    }>(`${PLUGIN_STORE_BASE}/api/list`);
-    if (!data.ok || !Array.isArray(data.categories)) {
-      throw new Error('无法获取商城分类');
-    }
-    const hit = data.categories.find((c) => c.name === PLUGIN_STORE_CAT_NAME);
-    if (!hit) {
-      throw new Error(`未找到分类「${PLUGIN_STORE_CAT_NAME}」`);
-    }
-    this.catIdCache = { at: now, id: hit.id };
-    return hit.id;
-  }
-
-  private async buildKakakeList(): Promise<ListCache> {
-    const now = Date.now();
-    const catId = await this.resolveKakakeCatId(true);
-    const data = await fetchJson<{
-      ok?: boolean;
-      format?: string;
-      categories?: StoreCategory[];
-      pinned?: StoreResource[];
-      main?: Array<{ resources?: StoreResource[] }>;
-    }>(`${PLUGIN_STORE_BASE}/api/list?cat=${catId}`);
-
-    if (!data.ok || data.format !== 'zhiyuan-storefront-list') {
-      throw new Error('商城列表格式无效');
-    }
-
-    const pinned = (data.pinned || []).map(normalizeResource);
-    const mainResources = (data.main || []).flatMap((g) => g.resources || []).map(normalizeResource);
-    const seen = new Set<number>();
-    const resources: StoreResource[] = [];
-    for (const r of [...pinned, ...mainResources]) {
-      if (seen.has(r.id)) continue;
-      if (r.cat_name && r.cat_name !== PLUGIN_STORE_CAT_NAME) continue;
-      if (r.category_id && r.category_id !== catId) continue;
-      seen.add(r.id);
-      resources.push(r);
-    }
-
-    const categories = (data.categories || []).filter((c) => c.name === PLUGIN_STORE_CAT_NAME);
-    return {
-      at: now,
-      catId,
-      categories,
-      pinned: pinned.filter((r) => r.category_id === catId || r.cat_name === PLUGIN_STORE_CAT_NAME),
-      resources,
-    };
   }
 
   /* ================= GitHub 源 ================= */
@@ -1010,13 +914,11 @@ class PluginStoreService {
   }
 
   /**
-   * 当前源是否具备「下载次数」数据：
-   * 咔咔珂源由商城接口直出，恒为 true；GitHub 源要靠本机 Token 逐个仓库查，没配就没有。
+   * 当前源是否具备「下载次数」数据：需要本机 GitHub Token 逐个仓库查，没配就没有。
    * 前端据此决定「下载次数(多/少)」排序项是否出现。
    */
-  downloadCountsAvailable(origin?: StoreOrigin): boolean {
-    const src = origin || this.getOrigin();
-    return src !== 'github' && src !== 'custom' || !!getGithubToken();
+  downloadCountsAvailable(_origin?: StoreOrigin): boolean {
+    return !!getGithubToken();
   }
 
   /** Token 变更后调用：丢掉 GitHub 列表与下载次数缓存，下次拉取即带新数据 */
@@ -1075,27 +977,8 @@ class PluginStoreService {
     total: number;
     comments: StoreComment[];
   }> {
-    // GitHub 源与自定义源无评论
-    const src = this.getOrigin();
-    if (src === 'github' || src === 'custom') {
-      return { resource_id: id, total: 0, comments: [] };
-    }
-    const lim = Math.min(100, Math.max(1, limit));
-    const data = await fetchJson<{
-      ok?: boolean;
-      message?: string;
-      resource_id?: number;
-      total?: number;
-      comments?: StoreComment[];
-    }>(`${PLUGIN_STORE_BASE}/api/comments?id=${id}&limit=${lim}`);
-    if (!data.ok) {
-      throw new Error(data.message || '获取评论失败');
-    }
-    return {
-      resource_id: data.resource_id ?? id,
-      total: data.total ?? (data.comments?.length ?? 0),
-      comments: data.comments || [],
-    };
+    // 自有源已下线，GitHub / 自定义源均无评论接口
+    return { resource_id: id, total: 0, comments: [] };
   }
 
   /** 封面内存缓存：脚本可绕过浏览器缓存反复回源，这里按资源 id LRU 兜底 */
@@ -1121,7 +1004,6 @@ class PluginStoreService {
       headers: {
         Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
         'User-Agent': 'Kakake-PluginStore/0.1',
-        Referer: `${PLUGIN_STORE_ORIGIN}/zhiyuan/`,
       },
       signal: AbortSignal.timeout(apiTimeoutMs()),
       redirect: 'follow',
@@ -1411,9 +1293,7 @@ class PluginStoreService {
   }
 
   invalidateCache(): void {
-    this.listCache.kakake = null;
     this.listCache.github = null;
-    this.catIdCache = null;
     this.repoMetaCache.clear();
     this.readmeCache.clear();
   }

@@ -58,11 +58,9 @@ registerMessages({
   'settings.backgroundPresetDesc': { zh: '没设置自定义背景时，用它替换整片氛围底；波浪只在完整特效下绘制', en: 'When no custom background is set, use this to replace the ambient backdrop; the wave is only drawn at the full-effects tier' },
 
   'settings.resourceWebsite': { zh: '资源官网', en: 'Resource Website' },
-  'settings.resourceWebsiteOfficial': { zh: '咔咔资源官网', en: 'Kakake Official Site' },
   'settings.resourceWebsiteGithub': { zh: 'GitHub 插件市场仓库', en: 'GitHub Plugin Store Repo' },
   'settings.storeOrigin': { zh: '资源来源', en: 'Resource Source' },
 
-  'settings.originKakake': { zh: '咔咔珂源', en: 'Kakake Source' },
   'settings.originGithub': { zh: 'GitHub 源', en: 'GitHub Source' },
   'settings.originCustom': { zh: '自定义', en: 'Custom' },
   'settings.customUrlPlaceholder': { zh: 'https://example.com/index.json', en: 'https://example.com/index.json' },

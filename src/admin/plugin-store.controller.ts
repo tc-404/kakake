@@ -34,7 +34,9 @@ function storeErrorPayload(e: unknown, fallback: string): { ok: false; code?: st
 }
 
 function parseOrigin(raw?: string): StoreOrigin | undefined {
-  if (raw === 'github' || raw === 'kakake' || raw === 'custom') return raw;
+  // 旧客户端可能仍传 kakake：自有源已下线，统一按 github 处理
+  if (raw === 'kakake') return 'github';
+  if (raw === 'github' || raw === 'custom') return raw;
   return undefined;
 }
 

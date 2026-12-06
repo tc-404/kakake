@@ -16,6 +16,7 @@ import {
   isKakakePluginDir,
   KAKAKE_BUILTIN_PLUGIN_ID,
   resolveKakakePluginId,
+  resolvePluginHttpIds,
   toKakakePluginDirName,
 } from './plugin-id.js';
 import { writeJsonAtomic } from '../storage/atomic-file.js';
@@ -376,8 +377,12 @@ export class PluginLoader {
 
   /**
    * 插件总开关：plugins.json / gf-plugins.json
-   * - 显式 false → 总关
-   * - true 或缺失 → 总开（默认开启，由连接子开关决定是否真正跑）
+   * - 只有显式 true → 总开
+   * - 缺失 / false / 任何其他值 → 总关
+   *
+   * 安全默认（fail-closed）：新装插件（市场 / URL / 本地同步）在用户手动启用前不执行。
+   * 插件目录是用户可写入的，缺省放行等于让任意落地的代码在下次扫描时自动获得执行权。
+   * 显式 false 具有最高优先级，压过任何别名里的 true（防止旧 ID 残留绕过用户的关闭操作）。
    */
   isMasterEnabled(pluginId: string, aliases: string[] = []): boolean {
     const config = this.loadPluginStatusConfig();
@@ -385,7 +390,11 @@ export class PluginLoader {
     for (const a of aliases) {
       if (a && config[a] === false) return false;
     }
-    return true;
+    if (config[pluginId] === true) return true;
+    for (const a of aliases) {
+      if (a && config[a] === true) return true;
+    }
+    return false;
   }
 
   setMasterEnabled(pluginId: string, enable: boolean): void {
@@ -394,12 +403,20 @@ export class PluginLoader {
     this.savePluginStatusConfig(config);
   }
 
-  /** 卸载插件时从总开关配置里删掉该键 */
+  /**
+   * 卸载 / 重新导入时从总开关配置里删掉该插件的全部 ID 变体。
+   * 只删主键会漏掉旧版 NapCat 别名——残留的 true 会让同名插件下次加载时自动启用。
+   */
   removeMasterStatus(pluginId: string): void {
     const config = this.loadPluginStatusConfig();
-    if (!(pluginId in config)) return;
-    delete config[pluginId];
-    this.savePluginStatusConfig(config);
+    let changed = false;
+    for (const id of resolvePluginHttpIds(pluginId)) {
+      if (id in config) {
+        delete config[id];
+        changed = true;
+      }
+    }
+    if (changed) this.savePluginStatusConfig(config);
   }
 
   async scanPlugins(): Promise<PluginEntry[]> {
@@ -508,10 +525,12 @@ export class PluginLoader {
       const pluginId = this.isAllowedDir(dirname) ? dirname : (manifestId || dirname);
       const entryFile = this.findEntryFile(pluginDir, packageJson, pluginJson);
       const entryPath = entryFile ? path.join(pluginDir, entryFile) : undefined;
-      const enable = !(
-        statusConfig[pluginId] === false
-        || (manifestId ? statusConfig[manifestId] === false : false)
-      );
+      // 与 isMasterEnabled 同口径：显式 false 优先（含旧 manifest ID），
+      // 其余只有显式 true 才启用；新装插件落地即禁用。
+      const enable = statusConfig[pluginId] !== false
+        && (manifestId ? statusConfig[manifestId] !== false : true)
+        && (statusConfig[pluginId] === true
+          || (manifestId ? statusConfig[manifestId] === true : false));
 
       const meta = mergePluginMetadata(dirname, pluginDir, packageJson, pluginJson);
 
@@ -542,7 +561,7 @@ export class PluginLoader {
         id: dirname,
         fileId: dirname,
         pluginPath: pluginDir,
-        enable: statusConfig[dirname] !== false,
+        enable: statusConfig[dirname] === true,
         loaded: false,
         runtime: { status: 'error', error: msg },
       };

@@ -383,9 +383,13 @@ export class KzPluginManager implements IPluginManager {
     const old = this.plugins.get(id);
     if (old) await this.unloadEntry(old);
     this.plugins.set(entry.id, entry);
-    this.loader.setMasterEnabled(entry.id, true);
+    // 安全默认：导入只落地代码，绝不自动启用。清掉旧状态键（覆盖安装时可能是 true），
+    // 让 isMasterEnabled 的缺省禁用生效；用户必须手动点启用才会执行插件代码。
+    this.loader.removeMasterStatus(entry.id);
     await this.syncPlugin(entry.id);
-    return entry.loaded;
+    // 注册成功 ≠ 已加载：默认禁用下 syncPlugin 故意不加载，entry.loaded 恒为 false。
+    // 这里有有效入口就算注册成功，返回 loaded 会让每个导入的 KZ 插件都误报「注册失败」。
+    return true;
   }
 
   async reloadPlugin(pluginId: string): Promise<boolean> {

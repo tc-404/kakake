@@ -3,23 +3,41 @@ import { apiTimeoutMs } from '../core/api-timeout.js';
 
 /**
  * QQ 开放平台扫码绑定（q.qq.com/lite/*），不属于机器人 OpenAPI。
- * 官方 SDK UNLICENSED 且带终端二维码依赖，不能整包分发，这里按抓包自实现。
+ *
+ * 协议对齐腾讯官方 SDK `@tencent-connect/qqbot-connector@1.2.0`：
+ * dist/esm/qqbot-session.js 与 qr-connect.js。端点、状态枚举、AES 帧结构、
+ * 二维码 URL 均按该版本实现。官方包公开可下载，但 license 为 UNLICENSED
+ * 且硬依赖 qrcode-terminal，不适合整包分发，故在此按协议自实现。
+ *
+ * 本文件等价于 SDK 的回调模式 `startQrConnect({ displayQrCodeToConsole: false,
+ * onQrDisplayed })`：二维码由 Web 控制台自行渲染，轮询与过期换图由上层驱动。
  * 流程：本地生成 AES-256 密钥 → create_bind_task → 轮询 poll_bind_result → 本地解密 AppSecret。
- * 线上一次扫码只回一个机器人；保留数组解析以兼容未来批量返回。
  */
 
+/** 对齐 SDK getQQBotHost('production')；SDK 另有 test.q.qq.com，本项目只用正式环境 */
 const PORTAL = 'https://q.qq.com';
+/** 对齐 SDK createBindTask() / pollBindResult() 的请求路径 */
 const CREATE_PATH = '/lite/create_bind_task';
 const POLL_PATH = '/lite/poll_bind_result';
+/** 对齐 SDK buildConnectUrl()；二维码 URL 始终使用正式域名 */
 const QR_PAGE = `${PORTAL}/qqbot/openclaw/connect.html`;
-/** 接入方标识，扫码页会显示成「咔咔珂」以外的默认名，不影响绑定 */
+/**
+ * 接入方标识，对应 SDK 的 options.source（默认 ''）。
+ * 官方 README：留空显示「第三方机器人」；要在扫码页展示平台名需邮件 qq_bot_api@tencent.com 申请。
+ * 未经申请时显示默认名，不影响绑定。
+ */
 const SOURCE = 'kakake';
 
-/** q.qq.com 有 JS 挑战页，用浏览器 UA 才不会被挡 */
+/**
+ * 浏览器 UA 与 Referer/Cookie 均为 kakake 自加，不在官方 SDK 协议内。
+ * q.qq.com 有 JS 挑战页，用浏览器 UA 才不会被挡；官方 SDK 只发 Content-Type/Accept/Content-Length。
+ */
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
+/** 对齐 SDK generateBindKey()：randomBytes(32).toString('base64') */
 const KEY_BYTES = 32;
+/** 对齐 SDK decryptSecret() 的密文格式：IV(12) + ciphertext(N) + AuthTag(16) */
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
@@ -34,7 +52,10 @@ export interface QqBoundBot {
 
 export interface QqBindPollResult {
   status: QqBindStatus;
-  /** 线上目前回单个对象，但腾讯自家客户端会包成数组——多机器人时全收 */
+  /**
+   * SDK 的 pollBindResult 目前只回单个对象；但其 startQrConnect 的 onSuccess
+   * 把凭据包成数组，README 明确说未来可能支持多机器人并建议遍历，故这里兼容数组。
+   */
   bots: QqBoundBot[];
 }
 
@@ -55,7 +76,7 @@ let portalCookie = '';
 let portalCookieAt = 0;
 const COOKIE_TTL_MS = 30 * 60 * 1000;
 
-/** 预取 q.qq.com 首页 cookie，避免撞 JS 挑战页 */
+/** 预取 q.qq.com 首页 cookie，避免撞 JS 挑战页（kakake 自加，官方 SDK 无此步骤） */
 async function portalHeaders(): Promise<Record<string, string>> {
   if (!portalCookie || Date.now() - portalCookieAt > COOKIE_TTL_MS) {
     try {
@@ -107,6 +128,7 @@ async function post<T>(path: string, payload: Record<string, unknown>): Promise<
   return body.data as T;
 }
 
+/** 对齐 SDK BindStatus：NONE=0 / PENDING=1 / COMPLETED=2 / EXPIRED=3 */
 function statusOf(raw: unknown): QqBindStatus {
   switch (Number(raw)) {
     case 0: return 'none';
@@ -132,7 +154,7 @@ function botsOf(data: BindResultData | BindResultData[] | undefined): QqBoundBot
   return bots;
 }
 
-/** 开一个绑定任务，返回 task_id 与本次的 AES 密钥（密钥只留在内存） */
+/** 对齐 SDK createBindTask()：开绑定任务，返回 task_id 与本次 AES 密钥（密钥只留在内存） */
 export async function createBindTask(): Promise<{ taskId: string; key: string }> {
   const key = randomBytes(KEY_BYTES).toString('base64');
   const data = await post<{ task_id?: string }>(CREATE_PATH, { key });
@@ -141,11 +163,12 @@ export async function createBindTask(): Promise<{ taskId: string; key: string }>
   return { taskId, key };
 }
 
-/** 二维码里编码的链接（服务端不会去访问它，由手机 QQ 打开） */
+/** 对齐 SDK buildConnectUrl()：二维码里编码的链接（服务端不访问，由手机 QQ 打开） */
 export function bindQrUrl(taskId: string): string {
   return `${QR_PAGE}?task_id=${encodeURIComponent(taskId)}&source=${encodeURIComponent(SOURCE)}&_wv=2`;
 }
 
+/** 对齐 SDK pollBindResult()：轮询扫码状态，expired 由上层换 task 重出二维码 */
 export async function pollBindResult(taskId: string): Promise<QqBindPollResult> {
   const data = await post<BindResultData | BindResultData[]>(POLL_PATH, { task_id: taskId });
   const first = Array.isArray(data) ? data[0] : data;
@@ -153,8 +176,10 @@ export async function pollBindResult(taskId: string): Promise<QqBindPollResult> 
 }
 
 /**
- * 解密 bot_encrypt_secret。
- * 帧结构是约定的、不自描述：base64 解码后前 12 字节 IV、后 16 字节 GCM tag、中间是密文。
+ * 对齐 SDK decryptSecret()：解密 bot_encrypt_secret。
+ * key 为 createBindTask 时生成的 base64 AES-256 密钥（32 字节）；密文格式不自描述：
+ * base64 解码后前 12 字节 IV、后 16 字节 AuthTag、中间是密文。
+ * 比 SDK 多做了密钥长度、载荷长度与空结果校验。
  */
 export function decryptBotSecret(keyBase64: string, encryptedBase64: string): string {
   const key = Buffer.from(keyBase64, 'base64');

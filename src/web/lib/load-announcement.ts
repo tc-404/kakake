@@ -6,8 +6,7 @@ import { getDeviceTier } from './device-tier';
 /**
  * 远程公告正文拉取超时（毫秒）——仅用于展示，不作为门禁。
  *
- * 后端在这个窗口内对「自有站点 + GitHub 源」双源竞速，谁先返回可用正文就用谁；
- * 超过这个时间还没拿到 → 直接用本地备用文案，不再等。
+ * 后端在这个窗口内拉取 GitHub 源公告；超过这个时间还没拿到 → 直接用本地备用文案，不再等。
  * 后端窗口（ANNOUNCEMENT_FETCH_WINDOW_MS = 9.5s）比这里略短，是给「后端返回 →
  * 前端收到」留往返余量，否则后端刚算出结果、前端这边已经放弃了。
  */
@@ -55,7 +54,7 @@ export async function loadAnnouncementMarkdown(): Promise<LoadedAnnouncement> {
       'announcement',
     );
     if (remote.markdown.trim()) {
-      return { markdown: remote.markdown, source: 'remote' };
+      return { markdown: remote.markdown, source: 'github' };
     }
   } catch {
     // fall through

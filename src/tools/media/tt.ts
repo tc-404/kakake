@@ -3,7 +3,8 @@
 // 进程内完成，不开端口、不依赖独立 Cobalt
 // ---------------------------------------------------------------------------
 
-import { cleanUrlTail, createDeadline, fetchWithTimeout, isAllowedDomain, PAGE_TIMEOUT_MS } from './http-utils';
+import { cleanUrlTail, createDeadline, fetchWithTimeout, FETCH_TIMEOUT_MS, isAllowedDomain, PAGE_TIMEOUT_MS } from './http-utils';
+import { proxyConfigured, proxyFetch } from './http-proxy';
 
 const ALLOWED_DOMAINS = ['tiktok.com', 'tiktokv.com', 'tiktokcdn.com', 'musical.ly'];
 
@@ -19,6 +20,31 @@ const UA_DESKTOP =
 const UA_SHORT_LINK = UA_DESKTOP.split(' Chrome/')[0];
 
 const FETCH_UA_LIST = [UA_COBALT_LIKE, UA_IPHONE, UA_ANDROID, UA_DESKTOP];
+
+/**
+ * TikTok 请求统一走代理通道（与 X / Telegram 同一条），失败再回退直连。
+ * 国内直连 tiktok.com 基本必超时，原生 fetch 又不支持代理，所以不能只靠 fetchWithTimeout。
+ * redirect: manual 时让代理不跟随跳转，保留 Location 头供短链解析读取。
+ */
+async function fetchTikTok(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  if (proxyConfigured()) {
+    try {
+      return await proxyFetch(url, {
+        method: init.method,
+        headers: (init.headers || {}) as Record<string, string>,
+        timeoutMs,
+        maxRedirects: init.redirect === 'manual' ? 0 : 4,
+      });
+    } catch {
+      // 代理不可用 / 被拒时回退直连，保持原有行为
+    }
+  }
+  return fetchWithTimeout(url, init, timeoutMs);
+}
 
 export interface TtMediaData {
   type: 'video' | 'image';
@@ -121,7 +147,7 @@ function extractShortLinkCode(url: string): string | null {
  */
 async function resolveShortLinkPostId(shortCode: string): Promise<{ postId: string; finalUrl: string } | null> {
   try {
-    const res = await fetchWithTimeout(`https://vt.tiktok.com/${shortCode}`, {
+    const res = await fetchTikTok(`https://vt.tiktok.com/${shortCode}`, {
       method: 'GET',
       redirect: 'manual',
       headers: { 'User-Agent': UA_SHORT_LINK },
@@ -379,7 +405,7 @@ async function fetchPage(
   ua: string,
   cookie = '',
 ): Promise<{ ok: boolean; status: number; finalUrl: string; html: string; cookie: string }> {
-  const res = await fetchWithTimeout(url, {
+  const res = await fetchTikTok(url, {
     method: 'GET',
     redirect: 'follow',
     headers: {

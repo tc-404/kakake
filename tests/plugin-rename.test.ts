@@ -314,7 +314,8 @@ test('同名冲突、总开关未关闭、清单损坏都会被拒绝且不改�
     if (!conflict.ok) assert.equal(conflict.code, 'NAME_CONFLICT');
     assert.equal(fs.existsSync(path.join(pluginsRoot, OLD_ID)), true);
 
-    writeJsonAtomic(path.join(data, 'plugins.json'), {});
+    // 新语义：只有显式 true 才算总开关打开，空状态 = 默认关闭
+    writeJsonAtomic(path.join(data, 'plugins.json'), { [OLD_ID]: true });
     const busy = await updatePluginMeta(OLD_ID, { name: 'other' }, 'kakake', manager);
     assert.equal(busy.ok, false);
     if (!busy.ok) assert.equal(busy.code, 'PLUGIN_META_MASTER_ON');

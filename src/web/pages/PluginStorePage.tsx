@@ -10,7 +10,6 @@ import { useBrandTitle } from '@/hooks/use-brand-title';
 import type { PluginItem, StoreComment, StoreOrigin, StoreResource } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import {
-  PLUGIN_STORE_OFFICIAL_URL,
   PLUGIN_STORE_GITHUB_URL,
   UPLOAD_GUIDE_VIDEO_URL,
   compareVersion,
@@ -437,7 +436,6 @@ export default function PluginStorePage() {
    */
   const [caps, setCaps] = useState<{ downloadCounts: boolean }>({ downloadCounts: true });
 
-  const isJsonSource = origin === 'github' || origin === 'custom';
   const isMobile = useIsMobile();
   const [mobilePane, setMobilePane] = useState<'root' | 'category' | 'sort'>('root');
 
@@ -465,7 +463,8 @@ export default function PluginStorePage() {
         }
         return { ok: false, stale: false };
       }
-      if (res.origin === 'github' || res.origin === 'kakake' || res.origin === 'custom') setOrigin(res.origin);
+      if (res.origin === 'kakake') setOrigin('github');
+      else if (res.origin === 'github' || res.origin === 'custom') setOrigin(res.origin);
       setResources(res.resources || []);
       setPinnedIds(new Set((res.pinned || []).map((p) => p.id)));
       setCaps({ downloadCounts: res.capabilities?.downloadCounts !== false });
@@ -882,7 +881,7 @@ export default function PluginStorePage() {
           ) : null}
           {!isMobile ? (
             <QuietExternal
-              href={customIndexUrl || (isJsonSource ? PLUGIN_STORE_GITHUB_URL : PLUGIN_STORE_OFFICIAL_URL)}
+              href={customIndexUrl || PLUGIN_STORE_GITHUB_URL}
               title={t('plugin-store.openSource')}
               aria-label={t('plugin-store.openSource')}
               data-tour="store-origin"
@@ -920,7 +919,7 @@ export default function PluginStorePage() {
                       <ArrowUpDown className="h-4 w-4" />
                       <span>{t('plugin-store.sort')}</span>
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => window.open(customIndexUrl || (isJsonSource ? PLUGIN_STORE_GITHUB_URL : PLUGIN_STORE_OFFICIAL_URL), '_blank', 'noopener,noreferrer')}>
+                    <DropdownMenuItem onSelect={() => window.open(customIndexUrl || PLUGIN_STORE_GITHUB_URL, '_blank', 'noopener,noreferrer')}>
                       <ExternalLink className="h-4 w-4" />
                       <span>{t('plugin-store.source')}</span>
                     </DropdownMenuItem>
@@ -1003,7 +1002,7 @@ export default function PluginStorePage() {
         </>
       ),
     }),
-    [isJsonSource, customIndexUrl, isMobile, mobilePane, sortLabel, sortOptions, sortMode, handleRefresh, handleDownloadGuide, loading, refreshing,
+    [customIndexUrl, isMobile, mobilePane, sortLabel, sortOptions, sortMode, handleRefresh, handleDownloadGuide, loading, refreshing,
       category, activeCategory],
   );
 

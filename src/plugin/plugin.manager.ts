@@ -691,7 +691,9 @@ export class PluginManager implements IPluginManager {
       return false;
     }
     this.plugins.set(entry.id, entry);
-    this.loader.setMasterEnabled(entry.id, true);
+    // 安全默认：导入只落地代码，绝不自动启用。清掉旧状态键（覆盖安装时可能是 true），
+    // 让 isMasterEnabled 的缺省禁用生效；用户必须手动点启用才会执行插件代码。
+    this.loader.removeMasterStatus(entry.id);
     // 覆盖导入（更新同名插件）时先把已加载实例卸掉：清缓存 + 代次 +1，
     // syncPluginRuntime 会重新走 loadRuntime（副本按指纹判定刷新），新实例吃全新模块图
     for (const rk of this.runtimeKeysForPlugin(entry.id)) {

@@ -1,9 +1,10 @@
 /**
  * 远程公告「来源清单 + 取正文」公共逻辑（原先在 api.controller 与 update.service 各硬编码一份，易漂移，故收敛共用）。
- * 两条路线：remote（自有站点）/ github（raw.githubusercontent.com —— 用 raw 而非 blob 页面，否则取到 HTML 外壳而非 Markdown）。
+ * 唯一来源：GitHub raw（用 raw 而非 blob 页面，否则取到 HTML 外壳而非 Markdown），
+ * 直接读主仓库内的 announcement-fallback.md，与本地内置公告同源。
  */
 
-export type AnnouncementSourceId = 'remote' | 'github';
+export type AnnouncementSourceId = 'github';
 
 export type AnnouncementSource = {
   id: AnnouncementSourceId;
@@ -12,12 +13,8 @@ export type AnnouncementSource = {
 
 export const ANNOUNCEMENT_SOURCES: readonly AnnouncementSource[] = [
   {
-    id: 'remote',
-    url: 'https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/mkbot/%E5%92%94%E5%92%94%E5%85%AC%E5%91%8A.md',
-  },
-  {
     id: 'github',
-    url: 'https://raw.githubusercontent.com/tc-404/kakake-plugin-main/main/%E5%92%94%E5%92%94%E5%85%AC%E5%91%8A.md',
+    url: 'https://raw.githubusercontent.com/tc-404/kakake/main/src/web/content/announcement-fallback.md',
   },
 ];
 
@@ -59,8 +56,8 @@ export async function fetchAnnouncementText(url: string, signal: AbortSignal): P
 }
 
 /**
- * 展示用：两个源同时发，**谁先拿到可用正文就用谁的**，其余请求立刻中断。
- * 窗口内一个都没拿到 → null（调用方改走本地备用文案）。
+ * 展示用：所有源同时发，**谁先拿到可用正文就用谁的**，其余请求立刻中断。
+ * 当前仅 GitHub 一个源，保留竞速结构便于以后加镜像源；窗口内没拿到 → null（前端走本地备用）。
  */
 export async function raceAnnouncementSources(
   windowMs: number = ANNOUNCEMENT_FETCH_WINDOW_MS,
@@ -100,8 +97,8 @@ export async function raceAnnouncementSources(
 }
 
 /**
- * 后台版本探测：两个源都发，**等全部结束**，把成功的正文一起交回去。
- * 谁的版本号最新由调用方（announcement-update.service）比较后决定。
+ * 后台版本探测：所有源都发，**等全部结束**，把成功的正文一起交回去。
+ * 版本号由调用方（announcement-update.service）比较；当前仅 GitHub 一个源。
  */
 export async function probeAnnouncementSources(
   timeoutMs: number = ANNOUNCEMENT_PROBE_TIMEOUT_MS,

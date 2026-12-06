@@ -122,7 +122,7 @@ const EXACT: Array<[string, string, string]> = [
   ['便携包不是有效的 zip 归档', '便携包不是有效的 zip 归档', 'The portable package is not a valid zip archive'],
   ['便携包体积异常', '便携包体积异常', 'Portable package size looks wrong'],
   ['当前平台无对应便携发行包', '当前平台无对应便携发行包', 'No portable release for the current platform'],
-  ['远程公告暂不可用（双源均未取到）', '远程公告暂不可用（双源均未取到）', 'Remote announcement unavailable (both sources failed)'],
+  ['远程公告暂不可用（GitHub 源未取到）', '远程公告暂不可用（GitHub 源未取到）', 'Remote announcement unavailable (GitHub source failed)'],
   ['远程公告为空', '远程公告为空', 'Remote announcement is empty'],
 
   // ===== 设置 / 外观 / Token =====

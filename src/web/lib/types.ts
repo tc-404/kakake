@@ -293,8 +293,8 @@ export const STATUS_MAP: Record<string, { textKey: string; variant: 'success' | 
   error: { textKey: 'plugins.statusError', variant: 'destructive' },
 };
 
-/** 资源商店来源 */
-export type StoreOrigin = 'kakake' | 'github' | 'custom';
+/** 资源商店来源（咔咔珂自有源已下线） */
+export type StoreOrigin = 'github' | 'custom';
 
 /** 插件商城资源（咔咔插件分区） */
 export interface StoreResource {
@@ -312,7 +312,7 @@ export interface StoreResource {
   sort_order: number;
   preview_count: number;
   /**
-   * 下载次数。咔咔珂源恒为数字；GitHub 源**缺省 = 拿不到**
+   * 下载次数。**缺省 = 拿不到**
    * （未配置 GitHub Token，或接口限流失败），此时界面不显示该项。
    */
   download_count?: number;
@@ -327,7 +327,6 @@ export interface StoreResource {
   updated_at: string;
   links: { cover: string; download: string };
 
-  /* ---- GitHub 源扩展字段（咔咔源为空/缺省） ---- */
   origin?: StoreOrigin;
   /** 插件包标识（= 插件 plugin.json 的 name），用于已安装/可更新判断 */
   plugin_id?: string;

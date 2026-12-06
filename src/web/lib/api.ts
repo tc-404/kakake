@@ -590,8 +590,8 @@ export const api = {
     if (!res.ok || !data.ok || !data.markdown?.trim()) {
       throw new Error(data.message || `公告加载失败 HTTP ${res.status}`);
     }
-    // 来源要透传：后端双源竞速后赢的可能是 GitHub 源，写死 remote 会让来源信息失真
-    const source: AnnouncementSource = data.source === 'github' ? 'github' : 'remote';
+    // 后端唯一来源就是 GitHub；非 github 一律按 github 处理，兼容旧后端返回值
+    const source: AnnouncementSource = 'github';
     return { ok: true as const, source, markdown: data.markdown };
   },
 
@@ -1347,11 +1347,11 @@ export const api = {
         `/api/plugin-store/upload-guide-urls${mirror ? `?mirror=${encodeURIComponent(mirror)}` : ''}`,
       ),
     origin: () =>
-      request<{ ok: boolean; origin?: 'kakake' | 'github' | 'custom'; customIndexUrl?: string; message?: string }>(
+      request<{ ok: boolean; origin?: 'github' | 'custom'; customIndexUrl?: string; message?: string }>(
         '/api/plugin-store/origin',
       ),
-    setOrigin: (origin: 'kakake' | 'github' | 'custom', customIndexUrl?: string) =>
-      request<{ ok: boolean; origin?: 'kakake' | 'github' | 'custom'; message?: string }>(
+    setOrigin: (origin: 'github' | 'custom', customIndexUrl?: string) =>
+      request<{ ok: boolean; origin?: 'github' | 'custom'; message?: string }>(
         '/api/plugin-store/origin',
         {
           method: 'POST',
@@ -1382,7 +1382,7 @@ export const api = {
           signal: AbortSignal.timeout(getApiTimeoutMs() + 5000),
         },
       ),
-    list: (refresh = false, origin?: 'kakake' | 'github' | 'custom') => {
+    list: (refresh = false, origin?: 'github' | 'custom') => {
       const q = new URLSearchParams();
       if (refresh) q.set('refresh', '1');
       if (origin) q.set('origin', origin);
@@ -1392,7 +1392,7 @@ export const api = {
       return request<{
         ok: boolean;
         message?: string;
-        origin?: 'kakake' | 'github' | 'custom';
+        origin?: 'github' | 'custom';
         catName?: string;
         catId?: number;
         pinned?: StoreResource[];

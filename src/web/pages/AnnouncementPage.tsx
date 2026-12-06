@@ -29,7 +29,7 @@ export default function AnnouncementPage() {
   /**
    * 查看模式：设置 → 环境与帮助 → 用户协议点进来时带 ?view=1。
    * 只展示，不走同意门禁、不重定向；底部按钮换成「返回设置」。
-   * source=local 用打包内置的协议正文，source=remote 走 GitHub（可带 mirror）。
+   * source=local 用打包内置的协议正文，source=remote 走 GitHub（可带 mirror，兼容旧参数名）。
    */
   const viewMode = searchParams.get('view') === '1';
   const viewSource: 'local' | 'remote' = searchParams.get('source') === 'remote' ? 'remote' : 'local';
@@ -37,7 +37,7 @@ export default function AnnouncementPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<Phase>('boot');
   const [markdown, setMarkdown] = useState('');
-  const [source, setSource] = useState<AnnouncementSource>('remote');
+  const [source, setSource] = useState<AnnouncementSource>('github');
   const [progress, setProgress] = useState(0);
   const [canAgree, setCanAgree] = useState(false);
   const [busy, setBusy] = useState(false);

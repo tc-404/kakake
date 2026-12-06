@@ -99,6 +99,14 @@ function injectRuntime(manager: AccountPluginManagerBase | PluginManager, module
 
 /** 重定向 PATHS 与配置/子开关单例，测试结束全部还原 */
 function isolate(tmp: string, paths: Record<string, string> = {}): { restore: () => void } {
+  // 新语义：总开关只有显式 true 才启用。测试注入的假 runtime 也要登记，
+  // 否则 onEvent 的 isMasterEnabled 检查会把它当成未启用插件跳过。
+  fs.mkdirSync(tmp, { recursive: true });
+  // 基类测试的 resolveId 是原样返回，PluginManager 会规范化成 kakake-plugin-*，两边都登记
+  fs.writeFileSync(path.join(tmp, 'plugins.json'), JSON.stringify({
+    [PLUGIN_ID]: true,
+    [`kakake-plugin-${PLUGIN_ID}`]: true,
+  }));
   const patches: Patch[] = [];
   const patch = (target: object, key: string, value: unknown) => {
     const t = target as Record<string, unknown>;
