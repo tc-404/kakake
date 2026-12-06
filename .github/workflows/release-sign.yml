@@ -20,6 +20,9 @@ name: Build & Sign Release Assets (Ed25519)
 on:
   release:
     types: [published]
+  # 手动验证用：只跑 build-apk，不打 exe、不上传 Release。
+  # 重跑失败 job 会复用旧 commit，必须用这个入口才能验证最新代码。
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -27,6 +30,7 @@ permissions:
 jobs:
   # 单文件 exe 必须在 Windows 上打：NSIS portable + Electron win32 目标。
   build-exe:
+    if: github.event_name == 'release'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -121,6 +125,7 @@ jobs:
           if-no-files-found: error
 
   sign:
+    if: github.event_name == 'release'
     needs: [build-exe, build-apk]
     runs-on: ubuntu-latest
     steps:
