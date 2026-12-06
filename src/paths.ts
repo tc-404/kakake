@@ -23,26 +23,45 @@ function resolveProjectRoot(startDir: string): string {
   return path.resolve(startDir, '..');
 }
 
-/** 项目根目录（kakake/） */
-export const ROOT_DIR = resolveProjectRoot(__dirname);
+/**
+ * 项目根目录（kakake/）——代码/产物根目录，不等于运行时数据根目录。
+ * 单文件 EXE 的临时解包目录里没有可向上探测的源码标记，改由桌面壳通过
+ * KAKAKE_APP_ROOT 显式传入资源目录；源码版 / 便携版继续走原来的向上探测。
+ */
+export const ROOT_DIR = (() => {
+  const raw = (process.env.KAKAKE_APP_ROOT || '').trim();
+  return raw ? path.resolve(raw) : resolveProjectRoot(__dirname);
+})();
+
+/**
+ * 运行时数据根目录。
+ * 源码版 / 便携版默认与代码根目录相同；桌面 EXE 版由启动器把
+ * KAKAKE_DATA_ROOT 设为「exe 被启动时所在的目录」，于是 data / plugins / log
+ * 等全部落在用户启动 exe 的地方，而不是程序安装目录。
+ */
+export const DATA_ROOT = (() => {
+  const raw = (process.env.KAKAKE_DATA_ROOT || '').trim();
+  if (!raw) return ROOT_DIR;
+  return path.resolve(raw);
+})();
 
 /** 源码目录 */
 export const SRC_DIR = path.join(ROOT_DIR, 'src');
 
 /** 数据目录 - 所有持久化读写 */
-export const DATA_DIR = path.join(ROOT_DIR, 'data');
+export const DATA_DIR = path.join(DATA_ROOT, 'data');
 
 /** 插件安装目录（kakake-* / GF-* / WX-* 统一存放，按文件夹名前缀区分） */
-export const PLUGINS_DIR = path.join(ROOT_DIR, 'plugins');
+export const PLUGINS_DIR = path.join(DATA_ROOT, 'plugins');
 
 /**
  * 按账号隔离的插件运行副本目录：plugins_two/<QQ或AppID>/<pluginId>
  * （旧 GF_plugins 仅作迁移来源，不再作为安装目录）
  */
-export const PLUGINS_TWO_DIR = path.join(ROOT_DIR, 'plugins_two');
+export const PLUGINS_TWO_DIR = path.join(DATA_ROOT, 'plugins_two');
 
 /** @deprecated 旧官方插件目录，启动时迁入 plugins/ */
-export const GF_PLUGINS_DIR = path.join(ROOT_DIR, 'GF_plugins');
+export const GF_PLUGINS_DIR = path.join(DATA_ROOT, 'GF_plugins');
 
 /** 静态资源目录（旧 EJS 资源，保留兼容） */
 export const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -55,10 +74,14 @@ export const WEB_SPA_DIST_DIR = path.join(ROOT_DIR, 'packages', 'web', 'dist');
 export const WEB_PKG_DIR = path.join(ROOT_DIR, 'packages', 'web');
 
 /** 运行日志目录 */
-export const LOG_DIR = path.join(ROOT_DIR, 'log');
+export const LOG_DIR = path.join(DATA_ROOT, 'log');
 
 export const PATHS = {
   root: ROOT_DIR,
+  /** 运行时数据根目录（EXE 版 = exe 启动目录） */
+  dataRoot: DATA_ROOT,
+  /** 插件兼容用的 config 目录，与数据同根 */
+  configRoot: path.join(DATA_ROOT, 'config'),
   src: SRC_DIR,
   data: DATA_DIR,
   plugins: PLUGINS_DIR,

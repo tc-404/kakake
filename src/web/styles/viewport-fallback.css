@@ -1,0 +1,76 @@
+/*
+ * 旧 WebView 的 dvh 兜底。
+ *
+ * 背景（Android 13 / OPPO 等机型实测故障）：
+ *   CSS 动态视口单位 dvh/lvh/svh 从 Chromium 108 才支持。Android 13 出厂自带
+ *   WebView 多为 Chromium 103~107；国内 ROM 的 WebView 走系统更新而非 Play 商店，
+ *   长期停在旧版本是常态。
+ *
+ *   旧 WebView 遇到 height:100dvh 会把整条声明当作无效值丢弃。此时外壳
+ *   (App.tsx 的 flex h-dvh / console-shell.tsx 的 h-dvh) 高度塌成 auto；
+ *   内部滚动容器是 flex-1 + min-h-0 + overflow-y-auto，父级没有确定高度时
+ *   flex 算不出可滚动高度；而 html/body 又是 overflow:hidden（base.css），
+ *   根滚动也被堵死 —— 结果就是「所有页面都能显示，但全局完全无法上下滑动」，
+ *   且只在这类旧 WebView 机型上出现。
+ *
+ * 修法：仅在不支持 dvh 的环境里，把同类名回退到等价的 vh 写法。
+ *   - 用 @supports 守卫：支持 dvh 的浏览器完全不走这里，观感零变化。
+ *   - 用未分层规则（不套 @layer）：必须压过 Tailwind utilities 层里的
+ *     .h-dvh{height:100dvh} 等裸声明，否则旧 WebView 上无效声明仍会覆盖兜底值。
+ *
+ * 必须和 globals.css 的 import 顺序保持一致：本文件最后导入。
+ */
+@supports not (height: 1dvh) {
+  /* 外壳 / 协议页 / 插件后台 / 密码设置页：撑起整屏高度链 */
+  .h-dvh,
+  .h-\[100dvh\] {
+    height: 100vh;
+  }
+
+  .max-h-dvh {
+    max-height: 100vh;
+  }
+
+  /* 登录页：最小高度兜底 */
+  .min-h-\[100dvh\] {
+    min-height: 100vh;
+  }
+
+  /* 各类弹窗 / 对话框的高度上限 */
+  .max-h-\[52dvh\] {
+    max-height: 52vh;
+  }
+
+  .max-h-\[80dvh\] {
+    max-height: 80vh;
+  }
+
+  .max-h-\[88dvh\] {
+    max-height: 88vh;
+  }
+
+  .max-h-\[90dvh\] {
+    max-height: 90vh;
+  }
+
+  /* min(...) 形式：把里面的 dvh 全部换成 vh，rem 项保持不变 */
+  .max-h-\[min\(50dvh\,22rem\)\] {
+    max-height: min(50vh, 22rem);
+  }
+
+  .max-h-\[min\(80dvh\,40rem\)\] {
+    max-height: min(80vh, 40rem);
+  }
+
+  .max-h-\[min\(80dvh\,100dvh-2rem\)\] {
+    max-height: min(80vh, 100vh - 2rem);
+  }
+
+  .max-h-\[min\(85dvh\,100dvh-2rem\)\] {
+    max-height: min(85vh, 100vh - 2rem);
+  }
+
+  .max-h-\[min\(88dvh\,100dvh-2rem\)\] {
+    max-height: min(88vh, 100vh - 2rem);
+  }
+}

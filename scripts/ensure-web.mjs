@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * 确保 packages/web 下有依赖与 Vite 构建产物。
- * packages/ 整夹可删（含 web + server）；本脚本会按 src/web/package.json 重新生成 web。
+ * 构建 Web 控制台到 packages/web/dist。
+ *
+ * 依赖统一装在项目根 node_modules，不再往 src/web 里创建 junction / 复制依赖：
+ * src/ 只允许存在源码，任何 node_modules、tsbuildinfo 等依赖/构建产物都必须留在 src 之外。
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WEB_SRC = path.join(ROOT, 'src', 'web');
 const WEB_PKG = path.join(ROOT, 'packages', 'web');
-const WEB_MODULES = path.join(WEB_PKG, 'node_modules');
+/** Web 依赖统一从项目根 node_modules 解析；src/web 内不得放任何依赖 */
+const WEB_MODULES = path.join(ROOT, 'node_modules');
 const WEB_DIST = path.join(WEB_PKG, 'dist');
 const DIST_INDEX = path.join(WEB_DIST, 'index.html');
 const isWin = process.platform === 'win32';
@@ -144,106 +147,6 @@ function ensurePkgDir() {
   fs.copyFileSync(srcPkg, path.join(WEB_PKG, 'package.json'));
 }
 
-/**
- * 逐文件复制并上报进度。这个回退路径动辄几万个文件，几十秒没有任何输出，
- * 用户会以为卡死；先数一遍总数，再按百分比往外报。
- */
-function copyTreeWithProgress(from, to) {
-  const files = [];
-  const dirs = [];
-  const seen = new Set();
-  const walk = (dir) => {
-    let real;
-    try {
-      real = fs.realpathSync(dir);
-    } catch {
-      return;
-    }
-    if (seen.has(real)) return;
-    seen.add(real);
-    let names;
-    try {
-      names = fs.readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const p = path.join(dir, name);
-      let st;
-      try {
-        st = fs.statSync(p);
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) {
-        dirs.push(p);
-        walk(p);
-      } else if (st.isFile()) {
-        files.push(p);
-      }
-    }
-  };
-  walk(from);
-
-  fs.mkdirSync(to, { recursive: true });
-  for (const dir of dirs) fs.mkdirSync(path.join(to, path.relative(from, dir)), { recursive: true });
-
-  const total = files.length;
-  let done = 0;
-  let lastLog = 0;
-  for (const src of files) {
-    const dst = path.join(to, path.relative(from, src));
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
-    done += 1;
-    const now = Date.now();
-    if (now - lastLog >= 400) {
-      lastLog = now;
-      const pct = total > 0 ? Math.floor((done / total) * 100) : 100;
-      log(`复制依赖 ${pct}%（${done}/${total}）`);
-    }
-  }
-  log(`已复制 ${done} 个文件到 src/web/node_modules`);
-}
-
-function linkModulesIntoSrc() {
-  const link = path.join(WEB_SRC, 'node_modules');
-  const target = WEB_MODULES;
-  try {
-    const st = fs.lstatSync(link);
-    if (st.isSymbolicLink() || st.isDirectory()) {
-      let same = false;
-      try {
-        same = path.resolve(fs.realpathSync(link)) === path.resolve(target);
-      } catch { /* recreate */ }
-      if (same) return;
-      fs.rmSync(link, { recursive: true, force: true });
-    }
-  } catch {
-    // missing
-  }
-  fs.mkdirSync(path.dirname(link), { recursive: true });
-  try {
-    fs.symlinkSync(target, link, isWin ? 'junction' : 'dir');
-    note('已链接 src/web/node_modules → packages/web/node_modules');
-    return;
-  } catch (err) {
-    log(`创建 src/web/node_modules 链接失败: ${err.message || err}`);
-  }
-
-  // 安卓共享存储（/sdcard 等）不支持符号链接；退一步整目录复制，能跑就行
-  log('改用复制方式准备 src/web/node_modules（较慢，仅在不支持符号链接的文件系统上发生）');
-  try {
-    copyTreeWithProgress(target, link);
-  } catch (err) {
-    console.error('[前端构建] 无法准备 src/web/node_modules:', err.message || err);
-    if (isTermux) {
-      console.error('[前端构建] Termux 提示：把项目从 /sdcard 移到 Termux 家目录（~/kakake）再重试');
-    }
-    process.exit(1);
-  }
-}
-
 /** 低内存机型（手机为主）给 Vite 一个明确的堆上限，避免构建中途被系统杀掉 */
 function viteNodeOptions() {
   const existing = (process.env.NODE_OPTIONS || '').trim();
@@ -256,25 +159,25 @@ function viteNodeOptions() {
 }
 
 /**
- * packages/web 的依赖是否真的装齐了。
+ * Web 依赖是否真的装齐了。
  *
- * 与 scripts/bootstrap.mjs 的后端依赖自检同一个原因：在线更新只替换源码与 package.json
+ * 依赖清单来自 src/web/package.json（纯源码声明），实际安装位置是项目根 node_modules。
+ * 与 scripts/bootstrap.mjs 的后端依赖自检同一原因：在线更新只替换源码与 package.json
  * （apply-update.mjs 保留 node_modules），新版新增的前端依赖不会自动装上；旧逻辑只看
  * vite 在不在，于是构建时报 “Failed to resolve import …”——启动同样失败。
- * 这里按 packages/web/package.json 逐个确认能否解析（dependencies + devDependencies，
- * vite/tailwind/typescript 都在 devDependencies 里，构建少一个都不行）。
+ * dependencies + devDependencies 都检查（vite/tailwind/typescript 都在 devDependencies）。
  */
 function declaredWebDeps() {
   let pkg = {};
   try {
-    pkg = JSON.parse(fs.readFileSync(path.join(WEB_PKG, 'package.json'), 'utf8'));
+    pkg = JSON.parse(fs.readFileSync(path.join(WEB_SRC, 'package.json'), 'utf8'));
   } catch { /* 读不到就当作没有依赖声明，交给下面的 vite 检查 */ }
   return [...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})];
 }
 
 function resolvableFromWeb(name) {
   try {
-    createRequire(path.join(WEB_PKG, 'package.json')).resolve(name);
+    createRequire(path.join(ROOT, 'package.json')).resolve(name);
     return true;
   } catch {
     // 有些包的 exports 只给 import 条件，require.resolve 会失败，但包其实装好了
@@ -294,8 +197,8 @@ function ensureDeps() {
     note('Web 依赖已就绪');
   } else {
     log(missing.length
-      ? `补齐 Web 依赖 → packages/web/node_modules（缺 ${missing.join(', ')}）`
-      : '安装 Web 依赖 → packages/web/node_modules');
+      ? `补齐 Web 依赖 → 项目根 node_modules（缺 ${missing.join(', ')}）`
+      : '安装 Web 依赖 → 项目根 node_modules');
     const env = {};
     if (isTermux) {
       // 手机上关掉 audit/fund 并降并发，移动网络下更容易一次装完
@@ -309,18 +212,17 @@ function ensureDeps() {
       'https://registry.npmmirror.com',
       ...(process.env.KAKAKE_NPM_HTTP_LOG === '1' ? ['--loglevel=http'] : []),
     ], {
-      cwd: WEB_PKG,
+      cwd: ROOT,
       shell: isWin,
       env,
     });
     const still = missingWebDeps();
     if (!fs.existsSync(marker) || still.length > 0) {
       console.error(`[前端构建] Web 依赖仍然缺失: ${still.join(', ') || 'vite'}`);
-      console.error(`[前端构建] 请在 ${WEB_PKG} 下手动执行 npm install 后重试（删掉该目录的 node_modules 可强制重装）`);
+      console.error(`[前端构建] 请在 ${ROOT} 下手动执行 npm install 后重试`);
       process.exit(1);
     }
   }
-  linkModulesIntoSrc();
 }
 
 function needsBuild() {
@@ -338,7 +240,7 @@ function needsBuild() {
 function runVite(args) {
   const viteBin = path.join(WEB_MODULES, 'vite', 'bin', 'vite.js');
   if (!fs.existsSync(viteBin)) {
-    console.error('[前端构建] vite 未安装，请检查 packages/web');
+    console.error('[前端构建] vite 未安装，请在项目根目录执行 npm install');
     process.exit(1);
   }
   const env = {

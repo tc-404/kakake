@@ -320,7 +320,7 @@ export function updatePluginMeta(
           undos.push(() => moveDir(dataTo, dataFrom));
         }
 
-        const configRoot = path.join(PATHS.root, 'config', 'plugins');
+        const configRoot = path.join(PATHS.configRoot, 'plugins');
         const linkOld = path.join(configRoot, resolved.dirName);
         const linkNew = path.join(configRoot, newDirName);
         const stat = fs.lstatSync(linkOld, { throwIfNoEntry: false });

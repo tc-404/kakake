@@ -1,0 +1,36 @@
+# electron-builder 配置：把 dist/.exe-app 打成「一个 exe 文件」。
+# portable 目标 = 自解包便携版，双击即用，不安装、不弹控制台。
+directories:
+  app: ../../dist/.exe-app
+  output: ../../dist
+
+productName: kakake
+appId: com.kakake.desktop
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+
+# sharp 是原生模块：.node 与 libvips DLL 不能从 asar 内直接加载，解包到 app.asar.unpacked。
+# JS 入口仍在 asar 内，Node 会自动把原生文件重定向到 unpacked 路径。
+asarUnpack:
+  - node_modules/sharp/**/*
+  - node_modules/@img/**/*
+
+# 所有负载都进 app.asar：首次启动只解包一个大文件，而不是上万个碎文件。
+# 已验证 Electron 45 的 ELECTRON_RUN_AS_NODE 模式支持从 asar 运行 ESM、动态 import 与 fs 读取。
+files:
+  - main.cjs
+  - package.json
+  - packages/**/*
+  - node_modules/**/*
+  - README.txt
+
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+
+portable:
+  artifactName: kakake-exe-v${version}-win-x64.exe
+  unpackDirName: kakake-portable-${version}

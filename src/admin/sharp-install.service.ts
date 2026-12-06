@@ -421,7 +421,13 @@ export async function getSharpEnvView(mirrorId?: string | null): Promise<SharpEn
 
   const canInstall = npm.available && job?.phase !== 'running';
   let note = '';
-  if (!npm.available) {
+  if (edition === 'desktop') {
+    // 单文件 exe 已内置 sharp：这里不再引导用户装系统 npm（普通用户机器上没有，
+    // 而且便携 exe 的运行时旁边也没有 npm，点了必然失败）。
+    note = probe.ok
+      ? '桌面版已内置图片引擎，无需安装，也不需要系统 Node 或 npm。'
+      : '内置图片引擎加载失败；请到 GitHub 重新下载最新版 exe 覆盖当前文件。';
+  } else if (!npm.available) {
     note = edition === 'portable'
       ? '便携版内置的 Node 不带 npm，无法在控制台安装；请改用带 npm 的 Node 环境执行 npm install。'
       : '未找到可用的 npm（Node 可能只装了运行时）。请在项目目录手动执行 npm install。';
@@ -498,6 +504,10 @@ function finishJob(phase: 'done' | 'error', message: string, error = '', exitCod
 
 /** 开始安装（单飞）。返回 false 时 message 说明原因（界面直接提示）。 */
 export async function startSharpInstall(mirrorId?: string | null): Promise<{ ok: boolean; message?: string }> {
+  // 桌面 exe 的 sharp 随 exe 一起发布；没有系统 npm 可装，也不该让用户去装。
+  if (detectEdition() === 'desktop') {
+    return { ok: false, message: '桌面版已内置图片引擎，无需安装；若引擎不可用请重新下载最新版 exe。' };
+  }
   if (job?.phase === 'running' || running) return { ok: false, message: '已有安装任务进行中' };
 
   const npm = await probeNpm();

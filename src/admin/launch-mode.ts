@@ -5,14 +5,21 @@ import { PATHS } from '../paths.js';
 /**
  * 启动方式 / 版本形态识别：只有外层启动器设置 KAKAKE_MANAGED_RELAUNCH=1 才支持网页重启；
  * 其余方式只暂存更新并提示手动重启。source 走源码 tarball，portable 走平台 zip。
+ * desktop 是单文件 exe：本体就是用户双击的那个文件，在线下载的源码包/zip 无法应用到它，
+ * 唯一更新途径是 GitHub Release 手动下载新 exe 覆盖同目录旧文件。
  */
 
 /** 约定的「请应用暂存更新并重启」退出码；外层启动器只认这一个码做重启循环 */
 export const RELAUNCH_EXIT_CODE = 86;
 
-export type Edition = 'source' | 'portable';
+export type Edition = 'source' | 'portable' | 'desktop';
 
-/** 当前启动器是否支持网页触发的自动重启 */
+/** 当前是否运行在单文件 exe 的桌面壳里（由 desktop/main.cjs 设置） */
+export function isDesktopExe(): boolean {
+  return process.env.KAKAKE_DESKTOP_EXE === '1';
+}
+
+/** 当前启动器是否支持网页触发的自动重启（桌面壳也实现了受管重启循环） */
 export function isManagedRelaunch(): boolean {
   return process.env.KAKAKE_MANAGED_RELAUNCH === '1';
 }
@@ -27,6 +34,9 @@ function fileExists(p: string): boolean {
 
 /** 版本形态判定（与 mk 脚本 kakake_is_portable / kakake_is_source 对齐） */
 export function detectEdition(): Edition {
+  // 单文件 exe 的负载在 asar 内，没有 bootstrap / runtime，按目录特征会被判成 source；
+  // 必须先按桌面壳注入的标志识别，否则会错误开放在线安装。
+  if (isDesktopExe()) return 'desktop';
   const root = PATHS.root;
   const hasBootstrap = fileExists(path.join(root, 'scripts', 'bootstrap.mjs'));
   const hasPackageJson = fileExists(path.join(root, 'package.json'));
@@ -58,9 +68,9 @@ export type LaunchModeInfo = {
   canRestart: boolean;
   edition: Edition;
   platform: 'win' | 'linux' | 'other';
-  /** 便携版在 macOS 等无对应发行包的平台上无法在线更新 */
+  /** 当前环境是否允许在线下载并安装更新（单文件 exe 恒为 false） */
   onlineUpdateSupported: boolean;
-  /** 面向用户的说明（不可重启 / 平台不支持时给出提示） */
+  /** 面向用户的说明（不可重启 / 平台不支持 / 单文件 exe 时给出提示） */
   note: string;
 };
 
@@ -68,10 +78,14 @@ export function getLaunchModeInfo(): LaunchModeInfo {
   const edition = detectEdition();
   const platform = currentPlatformToken();
   const canRestart = isManagedRelaunch();
-  // 便携版依赖 Release 里的 win/linux 包；macOS 等无包，无法在线安装便携更新
-  const onlineUpdateSupported = edition === 'source' || platform !== 'other';
+  // 便携版依赖 Release 里的 win/linux 包；macOS 等无包，无法在线安装便携更新。
+  // 单文件 exe 没有可替换的目录结构：在线下载源码包/zip 是无效操作，直接禁掉。
+  const onlineUpdateSupported =
+    edition !== 'desktop' && (edition === 'source' || platform !== 'other');
   let note = '';
-  if (!canRestart) {
+  if (edition === 'desktop') {
+    note = '单文件 exe 不支持在线更新。请到 GitHub 发布页下载最新版 exe，放到当前目录覆盖旧文件后重新启动；data / plugins / plugins_two / log / config 等数据会原样保留。';
+  } else if (!canRestart) {
     note = '当前启动方式不支持自动重启：可下载并暂存新版本，但需你自己手动重启进程后生效。';
   } else if (!onlineUpdateSupported) {
     note = '当前平台缺少对应的便携发行包，暂不支持在线更新，请手动下载安装。';

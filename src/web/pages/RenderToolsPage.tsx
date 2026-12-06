@@ -172,8 +172,8 @@ function SharpCard() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
-        {/* Android 用内置纯 JS 引擎，无需也不能 npm 安装：隐藏安装/命令按钮，只显示状态 */}
-        {env?.vips !== 'pure-js' ? (
+        {/* Android 纯 JS 引擎 / Windows exe 内置 sharp：都不需要 npm 安装 */}
+        {env?.vips !== 'pure-js' && env?.edition !== 'desktop' ? (
           <>
             <Button size="sm" disabled={!env?.canInstall || starting || running} onClick={install}>
               {starting || running
@@ -194,7 +194,10 @@ function SharpCard() {
             </Button>
           </>
         ) : null}
-        {!env?.canInstall && env?.note && env?.vips !== 'pure-js' ? (
+        {env?.edition === 'desktop' ? (
+          <span className="text-[11px] text-slate-500">{t('render.sharp.exeBuiltin')}</span>
+        ) : null}
+        {!env?.canInstall && env?.note && env?.vips !== 'pure-js' && env?.edition !== 'desktop' ? (
           <span className="text-[11px] text-slate-500">{env.note}</span>
         ) : null}
         {env?.loadable ? (

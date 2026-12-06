@@ -13,7 +13,7 @@ import { getLogs, subscribeLogs, clearLogs, formatLogsAsText, type LogEntry, typ
 import { parseLogFile } from '../core/log-file-reader.js';
 import { PATHS } from '../paths.js';
 import { eventBus } from '../event/event-bus.js';
-import { isRequestAuthed } from './auth.middleware.js';
+import { isDesktopTrustedRequest, isRequestAuthed } from './auth.middleware.js';
 import { globalBlockedMs } from './login-throttle.js';
 import { isInitialAuthKey } from './auth-key.js';
 import { getAgreementState, markAgreementAccepted, getFrameworkVersion } from './agreement.service.js';
@@ -192,19 +192,20 @@ export class ApiController {
   @Get('auth/state')
   authState(@Req() req: Request) {
     const authed = checkApiAuth(req);
-    const rec = authed ? getSessionRecord(readSessionId(req)) : undefined;
+    const desktop = isDesktopTrustedRequest(req);
+    const rec = authed && !desktop ? getSessionRecord(readSessionId(req)) : undefined;
     const now = Date.now();
     return {
       authed,
-      authRequired: true,
+      authRequired: !desktop,
       sessionTtlMs: SESSION_IDLE_MS,
       idleTimeoutMs: SESSION_IDLE_MS,
       absoluteTimeoutMs: SESSION_ABSOLUTE_MS,
       idleRemainingMs: rec ? Math.max(0, SESSION_IDLE_MS - (now - rec.lastActiveAt)) : 0,
       absoluteRemainingMs: rec ? Math.max(0, SESSION_ABSOLUTE_MS - (now - rec.createdAt)) : 0,
-      /** 初始密钥时需进入设密页；自定义密码则跳过。密钥形态只在已登录后可见，匿名者无权探测 */
-      needsPasswordSetup: authed ? isInitialAuthKey() : false,
-      authKeyKind: authed ? (isInitialAuthKey() ? 'initial' : 'custom') : undefined,
+      /** 初始密钥时需进入设密页；桌面 exe 免登录且本机独占，不弹设密页 */
+      needsPasswordSetup: authed && !desktop ? isInitialAuthKey() : false,
+      authKeyKind: authed && !desktop ? (isInitialAuthKey() ? 'initial' : 'custom') : undefined,
       retryAfterMs: globalBlockedMs(),
     };
   }

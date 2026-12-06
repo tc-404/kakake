@@ -80,6 +80,11 @@ registerMessages({
   'uc.installTitleHint': { zh: '下载并暂存该版本，完成后按提示重启应用', en: 'Download and stage this version; restart from the prompt when ready' },
   'uc.onlineUnsupported': { zh: '当前环境不支持在线更新', en: 'Online update is not supported in this environment' },
 
+  // ───────── 单文件 exe：唯一更新途径是去 GitHub 手动下载 ─────────
+  'uc.downloadFromGithub': { zh: '去 GitHub 下载新版 exe', en: 'Download new exe from GitHub' },
+  'uc.downloadFromGithubHint': { zh: '打开 GitHub 发布页手动下载，覆盖当前 exe 后重新启动', en: 'Open GitHub releases, download manually, replace the current exe and restart' },
+  'uc.desktopManualHint': { zh: '单文件 exe 不支持在线更新。下载新版 exe 放到当前目录覆盖旧文件后重新启动即可，data / plugins / plugins_two / log / config 等数据会原样保留。', en: 'The single-file exe has no in-app update. Download the new exe from GitHub, replace the old file in this folder, then restart. data / plugins / plugins_two / log / config are preserved.' },
+
   // ───────── 安装进度 / 结果 ─────────
   'uc.processing': { zh: '处理中…', en: 'Processing…' },
   'uc.cancelDownload': { zh: '取消下载', en: 'Cancel download' },

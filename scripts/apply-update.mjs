@@ -37,7 +37,16 @@ const PROTECTED = new Set(['data', 'log', 'plugins', 'plugins_two']);
  * - config：用户配置目录（部分版本用到），等同用户数据，绝不能删；
  * - .git：开发元数据。
  */
-const KEEP_LOCAL = new Set(['node_modules', 'packages', 'runtime', 'config', '.git']);
+const KEEP_LOCAL = new Set([
+  'node_modules',
+  'packages',
+  'runtime',
+  'resources',
+  'kakake.exe',
+  'desktop',
+  'config',
+  '.git',
+]);
 
 function log(msg) {
   console.log(`[apply-update] ${msg}`);
@@ -235,15 +244,14 @@ function replaceEntry(srcEntry, targetPath) {
 }
 
 /**
- * 清理源码版的构建产物，确保下次启动从新源码全量重建。
- * 只删产物（Web dist、服务端 bundle、TS 增量缓存），保留 packages/web/node_modules
- * 避免重复安装依赖。产物缺失时 ensureWebBuild / ensureServerBuild 会自动触发重建。
+ * 清理构建产物，确保下次启动从新源码 / 新 payload 全量重建。
+ * 只删 packages/ 下的产物；src/ 保持纯源码，里面不存在 tsbuildinfo 等缓存。
+ * 依赖统一在根 node_modules，保留它避免重复安装。
  */
 function invalidateBuildOutputs() {
   const targets = [
     path.join(ROOT, 'packages', 'web', 'dist'),
     path.join(ROOT, 'packages', 'server', 'main.mjs'),
-    path.join(ROOT, 'src', 'web', 'tsconfig.tsbuildinfo'),
   ];
   let cleared = 0;
   for (const t of targets) {

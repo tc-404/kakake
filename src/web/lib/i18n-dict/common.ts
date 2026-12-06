@@ -139,6 +139,7 @@ const commonMessages = {
   'render.sharp.title': { zh: 'Sharp 引擎', en: 'Sharp engine' },
   'render.sharp.title.js': { zh: '图片引擎（内置）', en: 'Image engine (built-in)' },
   'render.sharp.builtin': { zh: '纯 JS 引擎', en: 'Pure JS engine' },
+  'render.sharp.exeBuiltin': { zh: '已内置，无需安装', en: 'Built in — no install needed' },
   'render.browser.start': { zh: '拉起', en: 'Start' },
   'render.browser.stop': { zh: '停止', en: 'Stop' },
   'render.browser.restart': { zh: '重启', en: 'Restart' },

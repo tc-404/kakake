@@ -239,7 +239,7 @@ export class KzPluginManager implements IPluginManager {
     const coreCompat: KakakeCoreCompat = {
       context: {
         pathWrapper: {
-          configPath: path.join(PATHS.root, 'config'),
+          configPath: PATHS.configRoot,
           pluginPath: PATHS.plugins,
           dataPath: PATHS.data,
         },
@@ -434,7 +434,7 @@ export class KzPluginManager implements IPluginManager {
     }
 
     // config/plugins/<id> 联接一并摘掉，避免指向已删除的数据目录
-    const link = path.join(PATHS.root, 'config', 'plugins', entry.id);
+    const link = path.join(PATHS.configRoot, 'plugins', entry.id);
     try {
       const st = fs.lstatSync(link);
       if (st.isSymbolicLink() || st.isDirectory()) fs.rmSync(link, { recursive: true, force: true });

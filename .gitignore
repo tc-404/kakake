@@ -10,6 +10,7 @@ dist/
 .DS_Store
 *.tsbuildinfo
 .build-lock/
+.exe-deps-key
 .env
 .env.*
 

@@ -606,7 +606,7 @@ export class AccountPluginManagerBase {
     const coreCompat: KakakeCoreCompat = {
       context: {
         pathWrapper: {
-          configPath: path.join(PATHS.root, 'config'),
+          configPath: PATHS.configRoot,
           pluginPath: PATHS.plugins,
           dataPath: PATHS.data,
         },

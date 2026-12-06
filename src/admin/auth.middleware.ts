@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AuthKeyUnavailableError, getSessionEpoch, getSessionSecret, matchesAuthKey } from './auth-key.js';
-import { describeRemoteAddress, remoteAddressOf } from '../core/net-address.js';
+import { describeRemoteAddress, isLoopbackAddress, remoteAddressOf } from '../core/net-address.js';
 import { IS_ANDROID } from '../core/runtime-env.js';
 import { rootLogger } from '../core/logger.js';
 import type { LoginBlockReason, LoginGuardVerdict } from './login-throttle.js';
@@ -17,6 +17,44 @@ import {
 } from './login-throttle.js';
 
 export const SESSION_COOKIE = 'kakake_session';
+
+/**
+ * 桌面 exe 专用免登录票据。
+ *
+ * Electron 壳启动时生成一次随机 token，只通过环境变量告诉后端、通过专属请求头/会话 Cookie
+ * 告诉内嵌 WebView。它不落盘、不进 URL，也不在系统浏览器里；因此「桌面窗口免登录」不会
+ * 顺手把 127.0.0.1:8787、局域网或公网访问也变成免登录。
+ */
+export const DESKTOP_TOKEN_HEADER = 'x-kakake-desktop-token';
+export const DESKTOP_TOKEN_COOKIE = 'kakake_desktop';
+
+function desktopExpectedToken(): string {
+  return (process.env.KAKAKE_DESKTOP_TOKEN || '').trim();
+}
+
+function desktopTokenFromRequest(req: Request): string {
+  const raw = req.headers[DESKTOP_TOKEN_HEADER];
+  if (typeof raw === 'string' && raw) return raw;
+  if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0];
+  const cookie = req.headers.cookie || '';
+  for (const part of cookie.split(';')) {
+    const item = part.trim();
+    if (item.startsWith(`${DESKTOP_TOKEN_COOKIE}=`)) return item.slice(DESKTOP_TOKEN_COOKIE.length + 1);
+  }
+  return '';
+}
+
+/** 只有「桌面壳进程 + 回环来源 + 当次随机票据」三者同时成立才免鉴权。 */
+export function isDesktopTrustedRequest(req: Request): boolean {
+  const expected = desktopExpectedToken();
+  if (!expected) return false;
+  if (!isLoopbackAddress(remoteAddressOf(req))) return false;
+  const presented = desktopTokenFromRequest(req);
+  if (!presented) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(presented);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 /**
  * 无互动空闲超时：桌面 30 分钟失效。
@@ -193,8 +231,9 @@ export function clearSessionCookie(): string {
 }
 
 export function isRequestAuthed(req: Request): boolean {
-  // Android 版是本机免登录形态：连 127.0.0.1:8787 用别的浏览器打开也不走登录，
-  // 避免出现 /login 重定向或登录界面。桌面版保持原有会话鉴权。
+  // 桌面 exe 仅放行带当次票据的内嵌 WebView 请求；其它浏览器/局域网/公网请求照样走会话。
+  if (isDesktopTrustedRequest(req)) return true;
+  // Android 版是本机独占形态：连 127.0.0.1:8787 用别的浏览器打开也不走登录。
   if (process.platform === 'android') return true;
   const auth = req.headers.authorization;
   if (typeof auth === 'string' && auth.trim()) {
@@ -386,6 +425,10 @@ export function banGate() {
       next();
       return;
     }
+    if (isDesktopTrustedRequest(req)) {
+      next();
+      return;
+    }
     const from = remoteAddressOf(req);
     if (isBannedSource(from, req.headers)) {
       logBanOnce(from);
@@ -430,6 +473,11 @@ export function authMiddleware() {
 }
 
 async function runAuthMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
+  // 桌面 exe 的内嵌窗口带一次性票据，直接放行；其它来源一律保持原鉴权链。
+  if (isDesktopTrustedRequest(req)) {
+    next();
+    return;
+  }
   // Android 版本机服务不做登录门禁；无论从 App 内 WebView 还是外部浏览器访问都一样。
   if (process.platform === 'android') {
     next();

@@ -44,7 +44,7 @@ export function initDataDirs(): void {
     PATHS.log,
     path.join(PATHS.data, 'tmp'),
     path.join(PATHS.data, 'agreement'),
-    path.join(PATHS.root, 'config', 'plugins'),
+    path.join(PATHS.configRoot, 'plugins'),
   ]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -113,7 +113,7 @@ export function ensureExtensionDataLink(pluginId: string): void {
 
 /** 把 config/plugins/<id> 的联接指向 target（已一致则原样保留） */
 function ensureDataLink(pluginId: string, target: string): void {
-  const link = path.join(PATHS.root, 'config', 'plugins', pluginId);
+  const link = path.join(PATHS.configRoot, 'plugins', pluginId);
   const linkParent = path.dirname(link);
   if (!fs.existsSync(linkParent)) fs.mkdirSync(linkParent, { recursive: true });
 

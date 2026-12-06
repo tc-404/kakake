@@ -435,7 +435,7 @@ async function ensureDeps() {
 
 /** packages/web 的“已完成状态”指纹：依赖是否装好 + dist/index.html 的构建时间 */
 function webStamp() {
-  const deps = exists('packages/web/node_modules/vite/package.json') ? '1' : '0';
+  const deps = exists('node_modules/vite/package.json') ? '1' : '0';
   let dist = '0';
   try {
     dist = String(fs.statSync(path.join(ROOT, 'packages', 'web', 'dist', 'index.html')).mtimeMs);

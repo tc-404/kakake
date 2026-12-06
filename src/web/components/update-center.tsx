@@ -774,6 +774,8 @@ function UpdatePopover({
     installJob?.phase === 'resolving';
   const staged = !!install?.pending || installJob?.phase === 'staged';
   const onlineSupported = install ? install.onlineUpdateSupported : true;
+  // 单文件 exe：后端禁止在线安装，这里只引导用户去 GitHub 手动下载新 exe 覆盖旧文件。
+  const isDesktopExe = install?.edition === 'desktop';
 
   const pingAll = async () => {
     if (pingMode) return;
@@ -1004,65 +1006,102 @@ function UpdatePopover({
           </div>
         ) : null}
 
-        {/* 主操作：只有「安装」用实心渐变；检查更新是安静的次级按钮 */}
+        {/* 主操作：单文件 exe 只引导去 GitHub 手动下载；其余形态保留在线安装 */}
         <div data-tour="uc-actions" className="mt-1 flex flex-col gap-2">
-          {staged && !installActive ? (
-            <p className="rounded-lg border border-emerald-300/50 bg-emerald-500/10 px-2.5 py-2 text-[12px] font-medium leading-relaxed text-emerald-800">
-              {t('uc.stagedReady', { v: install?.pending?.version || installJob?.version || '' })}
-            </p>
-          ) : null}
-
-          {staged && !installActive ? (
-            <button
-              type="button"
-              onClick={showStagedPrompt}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 text-sm font-semibold text-white shadow-lg kk-glow-emerald transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.98]"
-            >
-              <RotateCw className="h-4 w-4" />
-              {t('uc.viewStagedPrompt')}
-            </button>
-          ) : showInstall ? (
-            <button
-              type="button"
-              onClick={() => void doInstall()}
-              disabled={!selVersion || installActive || !onlineSupported}
-              title={
-                !onlineSupported
-                  ? install?.launchNote || t('uc.onlineUnsupported')
-                  : t('uc.installTitleHint')
-              }
-              className={cn(
-                'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all',
-                selVersion && !installActive && onlineSupported
-                  ? isDowngrade
-                    ? 'border border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 active:scale-[0.98]'
-                    : 'bg-gradient-to-r from-teal-500 to-emerald-500 text-white shadow-lg kk-glow-emerald hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.98]'
-                  : 'cursor-not-allowed bg-white/30 text-slate-500',
-              )}
-            >
-              {installActive ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+          {isDesktopExe ? (
+            <>
+              {showInstall ? (
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(releaseHref || state?.releaseUrl || '')}
+                  title={t('uc.downloadFromGithubHint')}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 text-sm font-semibold text-white shadow-lg kk-glow-emerald transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.98]"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  {t('uc.downloadFromGithub')}
+                </button>
               ) : (
-                <DownloadCloud className="h-4 w-4" />
+                <button
+                  type="button"
+                  onClick={() => void doRefresh()}
+                  disabled={busy}
+                  aria-busy={busy}
+                  className={cn(
+                    'inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors',
+                    busy
+                      ? 'cursor-not-allowed border-white/25 bg-white/10 text-slate-400'
+                      : 'border-white/40 bg-white/20 text-slate-600 hover:bg-white/35 active:scale-[0.98]',
+                  )}
+                >
+                  <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+                  {busy ? t('uc.statusChecking') : t('uc.checkUpdate')}
+                </button>
               )}
-              {installLabel}
-            </button>
+              <p className="rounded-lg border border-white/40 bg-white/25 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600">
+                {t('uc.desktopManualHint')}
+              </p>
+            </>
           ) : (
-            <button
-              type="button"
-              onClick={() => void doRefresh()}
-              disabled={busy}
-              aria-busy={busy}
-              className={cn(
-                'inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors',
-                busy
-                  ? 'cursor-not-allowed border-white/25 bg-white/10 text-slate-400'
-                  : 'border-white/40 bg-white/20 text-slate-600 hover:bg-white/35 active:scale-[0.98]',
+            <>
+              {staged && !installActive ? (
+                <p className="rounded-lg border border-emerald-300/50 bg-emerald-500/10 px-2.5 py-2 text-[12px] font-medium leading-relaxed text-emerald-800">
+                  {t('uc.stagedReady', { v: install?.pending?.version || installJob?.version || '' })}
+                </p>
+              ) : null}
+
+              {staged && !installActive ? (
+                <button
+                  type="button"
+                  onClick={showStagedPrompt}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 text-sm font-semibold text-white shadow-lg kk-glow-emerald transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.98]"
+                >
+                  <RotateCw className="h-4 w-4" />
+                  {t('uc.viewStagedPrompt')}
+                </button>
+              ) : showInstall ? (
+                <button
+                  type="button"
+                  onClick={() => void doInstall()}
+                  disabled={!selVersion || installActive || !onlineSupported}
+                  title={
+                    !onlineSupported
+                      ? install?.launchNote || t('uc.onlineUnsupported')
+                      : t('uc.installTitleHint')
+                  }
+                  className={cn(
+                    'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all',
+                    selVersion && !installActive && onlineSupported
+                      ? isDowngrade
+                        ? 'border border-amber-500/50 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 active:scale-[0.98]'
+                        : 'bg-gradient-to-r from-teal-500 to-emerald-500 text-white shadow-lg kk-glow-emerald hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.98]'
+                      : 'cursor-not-allowed bg-white/30 text-slate-500',
+                  )}
+                >
+                  {installActive ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <DownloadCloud className="h-4 w-4" />
+                  )}
+                  {installLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void doRefresh()}
+                  disabled={busy}
+                  aria-busy={busy}
+                  className={cn(
+                    'inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors',
+                    busy
+                      ? 'cursor-not-allowed border-white/25 bg-white/10 text-slate-400'
+                      : 'border-white/40 bg-white/20 text-slate-600 hover:bg-white/35 active:scale-[0.98]',
+                  )}
+                >
+                  <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+                  {busy ? t('uc.statusChecking') : t('uc.checkUpdate')}
+                </button>
               )}
-            >
-              <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-              {busy ? t('uc.statusChecking') : t('uc.checkUpdate')}
-            </button>
+            </>
           )}
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
@@ -1102,8 +1141,8 @@ function UpdatePopover({
             </div>
           </div>
 
-          {/* 在线安装进度 / 出错 / 环境说明 */}
-          {installActive && installJob ? (
+          {/* 在线安装进度 / 出错 / 环境说明（单文件 exe 不在线下载，不展示） */}
+          {!isDesktopExe && installActive && installJob ? (
             <div className="rounded-lg border border-white/40 bg-white/25 p-2.5">
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px] font-medium text-slate-600">
                 <span className="truncate">{svcText(installJob.message) || t('uc.processing')}</span>
@@ -1135,18 +1174,19 @@ function UpdatePopover({
             </div>
           ) : null}
 
-          {installJob?.phase === 'error' && !installActive ? (
+          {!isDesktopExe && installJob?.phase === 'error' && !installActive ? (
             <div className="rounded-lg border border-rose-300/50 bg-rose-500/10 p-2.5 text-[12px] font-medium text-rose-700">
               {svcText(installJob.message) || t('uc.installFailed')}
             </div>
           ) : null}
 
-          {!staged && !installActive && install && install.launchNote && (!onlineSupported || !install.canRestart) ? (
+          {!isDesktopExe && !staged && !installActive && install && install.launchNote && (!onlineSupported || !install.canRestart) ? (
             <p className="text-[11px] leading-relaxed text-amber-700">{install.launchNote}</p>
           ) : null}
         </div>
 
-        {/* 高级：镜像源 / 测速，默认收起，日常更新不用管 */}
+        {/* 高级：镜像源 / 测速，默认收起；单文件 exe 不在线下载，无需镜像 */}
+        {!isDesktopExe ? (
         <div className="mt-3 border-t border-white/50 pt-2">
           <button
             type="button"
@@ -1268,6 +1308,7 @@ function UpdatePopover({
             </div>
           ) : null}
         </div>
+        ) : null}
       </div>
 
       {pickerAnchor ? (

@@ -11,3 +11,5 @@
 @import './ink-gradient.css';
 @import './watermark.css';
 @import './sponsors.css';
+/* 必须最后导入：未分层兜底规则要压过上面所有 Tailwind utilities 层的 dvh 声明 */
+@import './viewport-fallback.css';

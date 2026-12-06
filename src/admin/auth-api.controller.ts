@@ -10,7 +10,7 @@ import { kakakeApp } from '../kakake-app.js';
 import { configService } from '../core/config.service.js';
 import { IS_ANDROID } from '../core/runtime-env.js';
 import { PATHS } from '../paths.js';
-import { createSession, destroySession, isRequestAuthed, sessionCookieValue, clearSessionCookie, clearAllSessions, touchSession, readSessionId, getSessionRecord, SESSION_IDLE_MS, SESSION_ABSOLUTE_MS, createLoginTicket } from './auth.middleware.js';
+import { createSession, destroySession, isRequestAuthed, isDesktopTrustedRequest, sessionCookieValue, clearSessionCookie, clearAllSessions, touchSession, readSessionId, getSessionRecord, SESSION_IDLE_MS, SESSION_ABSOLUTE_MS, createLoginTicket } from './auth.middleware.js';
 import { ensureAuthKey, isInitialAuthKey, matchesAuthKey, setCustomAuthKey } from './auth-key.js';
 import { remoteAddressOf } from '../core/net-address.js';
 import { logAction } from '../core/log-store.js';
@@ -108,6 +108,11 @@ export class AuthApiController {
 
   @Post('auth/touch')
   touch(@Req() req: Request, @Res() res: Response) {
+    // 桌面 exe 没有会话 Cookie，票据请求直接返回成功，避免前端误判为会话失效跳登录。
+    if (isDesktopTrustedRequest(req)) {
+      res.json({ ok: true, idleTimeoutMs: 0, absoluteTimeoutMs: 0, idleRemainingMs: 0, absoluteRemainingMs: 0 });
+      return;
+    }
     const sid = readSessionId(req);
     if (!touchSession(sid)) {
       res.status(401).json({ ok: false, message: '会话已失效，请重新登录' });

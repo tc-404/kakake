@@ -1,9 +1,10 @@
-name: Sign Release Assets (Ed25519)
+name: Build & Sign Release Assets (Ed25519)
 
 # 在每次发版（GitHub Release 发布）后自动：
-#   1. 构建便携版 win/linux zip
-#   2. 把 zip 上传到同一个 Release
-#   3. 给所有资产（含源码 tarball 的 .sig）签名并回传
+#   1. Windows runner 构建单文件 exe 桌面版
+#   2. Ubuntu runner 构建便携版 win/linux zip
+#   3. 把 exe 与 zip 上传到同一个 Release
+#   4. 给所有资产（含源码 tarball 的 .sig）签名并回传
 #
 # 一次性准备（你来做，不用给我账号）：
 #   1. 仓库 Settings → Secrets and variables → Actions → New repository secret
@@ -21,7 +22,41 @@ permissions:
   contents: write
 
 jobs:
+  # 单文件 exe 必须在 Windows 上打：NSIS portable + Electron win32 目标。
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: 构建单文件 Windows exe
+        env:
+          KAKAKE_NPM_REGISTRY: 'https://registry.npmjs.org'
+          # electron-builder 默认读代理环境变量；CI 上没有本地代理，显式清空。
+          HTTP_PROXY: ''
+          HTTPS_PROXY: ''
+          ALL_PROXY: ''
+        run: |
+          node scripts/pack-exe.mjs
+          Get-ChildItem dist/kakake-exe-*.exe | Select-Object Name,Length
+
+      - name: 上传 exe 为 workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kakake-exe
+          path: dist/kakake-exe-*.exe
+          if-no-files-found: error
+
   sign:
+    needs: build-exe
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (取 sign-release.mjs 与打包脚本)
@@ -42,7 +77,13 @@ jobs:
           node scripts/pack-portable.mjs
           ls -lh dist/kakake-win-x64.zip dist/kakake-linux-x64.zip
 
-      - name: 上传便携包 → 下载资产 → 签名 → 回传 .sig
+      - name: 下载 Windows exe 构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: kakake-exe
+          path: dist
+
+      - name: 上传 exe / 便携包 → 下载资产 → 签名 → 回传 .sig
         env:
           # 注意：sign-release.mjs 只认 KAKAKE_SIGN_KEY / KAKAKE_SIGN_KEY_PATH，
           # 这里必须用这个名字承载 Secret（Secret 本身仍叫 RELEASE_SIGN_KEY）。
@@ -57,15 +98,16 @@ jobs:
           fi
           TAG="${{ github.event.release.tag_name }}"
 
-          # 刚构建的便携包先上传到 Release，才会被后面的签名循环覆盖到
-          for f in dist/kakake-win-x64.zip dist/kakake-linux-x64.zip; do
+          # 刚构建的便携包 / exe 先上传到 Release，才会被后面的签名循环覆盖到
+          for f in dist/kakake-win-x64.zip dist/kakake-linux-x64.zip dist/kakake-exe-*.exe; do
             [ -f "$f" ] || continue
             gh release upload "$TAG" "$f" --clobber
           done
 
           mkdir -p _assets
-          # 刚上传的 zip 直接拷进来，避免重复下载
+          # 刚上传的 zip / exe 直接拷进来，避免重复下载
           cp dist/kakake-*.zip _assets/ 2>/dev/null || true
+          cp dist/kakake-exe-*.exe _assets/ 2>/dev/null || true
 
           # 源码版更新用 GitHub 自动生成的 tarball，它不是 Release 资产，
           # 所以这里单独下载并按客户端约定的文件名命名，随其它资产一起签名。
