@@ -36,6 +36,21 @@ const NODE_VERSION = '24.22.1';
 const LIBNODE_APK_URL = 'https://github.com/jackwener/DSH-Android/releases/download/v0.3.7/DSH-Android-v0.3.7-arm64.apk';
 const NODE_HEADERS_URL = `https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-headers.tar.gz`;
 
+// Android SDK 许可证 hash：从本机已接受过的 licenses/ 目录抄录。
+// CI 里 sdkmanager --licenses 的交互式 stdin 在某些 shell 下喂不进去，
+// 直接预写这些文件最稳。缺哪个就跳装哪个包，但 sdkmanager 仍返回 0，
+// 所以必须由下游 sdkOk() 做最终校验。
+const SDK_LICENSES = {
+  'android-sdk-license': '24333f8a63b6825ea9c5514f83c2829b004d1fee',
+  'android-sdk-preview-license': '84831b9409646a918e30573bab4c9c91346d8abd',
+  'android-googletv-license': '601085b94cd77f0b54ff86406957099ebe79c4d6',
+  'android-googlexr-license': 'ceff83576aac4f7f37cb98fe189e9fb3c49d3b81',
+  'android-sdk-arm-dbt-license': '859f317696f67ef3d7f30a50a5560e7834b43903',
+  'google-gdk-license': '33b6a2b64607f11b759f320ef9dff4ae5c47d97a',
+  'microxr-sysimage-license': '3a7848b1d7366ca5cfa0be477627644ca73f47e3',
+  'mips-android-sysimage-license': 'e9acab5b5fbb560a72cfaecce8946896ff6aab9d',
+};
+
 function log(msg) { console.log(`[Android工具链] ${msg}`); }
 function fail(msg) { console.error(`[Android工具链] 失败：${msg}`); process.exit(1); }
 function mkdirp(p) { fs.mkdirSync(p, { recursive: true }); }
@@ -115,13 +130,12 @@ function installAndroidSdk() {
     ANDROID_SDK_ROOT: ANDROID_SDK,
     GRADLE_USER_HOME: GRADLE_HOME,
   };
-  // sdkmanager 对每份许可证逐条询问，需要的 y 次数不固定。
-  // 用大量 y 管道一次性喂进去，覆盖全部许可证；Windows 下经 cmd 转发 stdin。
-  const licenseInput = Array(200).fill('y').join('\n') + '\n';
-  const yes = spawnSync('cmd', ['/c', `"${sdkManager}" --licenses`], {
-    cwd: TOOLS, env, input: licenseInput, stdio: ['pipe', 'inherit', 'inherit'],
-  });
-  if (yes.status !== 0) log('许可证确认返回非零，继续尝试安装组件');
+  // 预写已接受的许可证，避免交互式 --licenses 在 CI 下 stdin 喂不进去。
+  const licenseDir = path.join(ANDROID_SDK, 'licenses');
+  mkdirp(licenseDir);
+  for (const [name, hash] of Object.entries(SDK_LICENSES)) {
+    fs.writeFileSync(path.join(licenseDir, name), `\n${hash}`);
+  }
   run('cmd', ['/c', `"${sdkManager}" platforms;android-36 build-tools;36.0.0 platform-tools`], env);
 }
 
