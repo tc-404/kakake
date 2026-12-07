@@ -127,16 +127,23 @@ npm run dev
 
 ### Linux 命令行安装 / 更新（专属脚本）
 
-不想手动 clone 仓库时，可用仓库根目录的 `kakake.sh`（彩色交互菜单，支持 GitHub Releases 验签与镜像加速）：
+不想手动 clone 仓库时，可用仓库根目录的 `kakake.sh` v1.1.0（彩色交互菜单 + 阶段进度条，支持 GitHub Releases 验签与镜像加速）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tc-404/kakake/main/kakake.sh -o kakake.sh
 chmod +x kakake.sh
-sudo ./kakake.sh --install      # 交互选择源码版 / 便携版、镜像与版本
+sudo ./kakake.sh --install      # 交互选择形态 / 镜像 / 正式版或 beta-rc / 端口与监听地址
 sudo ./kakake.sh --update       # 更新应用，自动保留 data/、plugins/ 等
 ./kakake.sh --status             # 查看安装形态、版本、运行状态
 ./kakake.sh --self-update        # 更新 kakake.sh 自身
+kakake                          # 安装后直接在控制台呼出专属菜单
 ```
+
+`--install` 的交互顺序为：版本形态 →（源码版先检测 Node 20+，含 mk 私有 Node）→ 下载镜像 → 最新正式版 / 最新 beta-rc → 端口与监听地址 → 后台安装。端口留空或非法回退 `8787`，监听地址留空或非法回退 `0.0.0.0`。
+
+安装和启动都脱离 SSH 会话在后台运行；关闭终端或安装脚本不会中断。进度可在 `kakake` 菜单的 **控制** 中查看，日志在 `$KAKAKE_HOME/install.log`（root 安装时为 `/opt/kakake/install.log`）。控制菜单提供启动、暂停、重启；源码版额外提供 **重写构建 WEB 控制台**。
+
+> 注意：当前 Release 若只提供便携包签名、没有源码包签名，选择源码版时脚本会询问「是否允许未签名安装」；拒绝会在验签阶段停止。需要严格验签时请选便携版。
 
 首次启动会：
 
@@ -381,7 +388,8 @@ NapCat 在 Docker、咔咔在宿主机时，容器内访问宿主机常见网关
 | 命令 | 说明 |
 |------|------|
 | `start.bat` / `start.sh` | 一键安装依赖、按需构建 Web、启动 |
-| `kakake.sh` | Linux / Termux 专属脚本：交互式安装 / 更新 / 启停 / 验签；也支持 `--install --update --status` 等命令行参数 |
+| `kakake.sh` | Linux / Termux 专属脚本 v1.1.0：交互式安装 / 更新 / 验签 / 端口配置 / 后台运行；也支持 `--install --update --status` 等命令行参数 |
+| `kakake` | 安装后写入 PATH 的快捷命令，直接呼出专属菜单（含「控制」子菜单） |
 | `start.bat force` | 强制重建 Web UI 后启动 |
 | `start.bat verbose` | 保留安装/构建过程输出（默认安静，构建完再清屏） |
 | `npm start` | 构建 Web 并启动 `src/main.ts` |

@@ -13,7 +13,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.0.0"
+readonly SCRIPT_VERSION="1.1.0"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -29,6 +29,10 @@ CLI_TAG=""
 CLI_MIRROR=""
 CLI_YES=0
 CLI_ALLOW_UNSIGNED=0
+WANT_PRERELEASE=0
+BG_PORT=8787
+BG_HOST="0.0.0.0"
+BG_UNSIGNED=0
 
 SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]}")"
 IS_TERMUX=0
@@ -66,6 +70,7 @@ ui_title() {
   printf '\n'
   printf '%s╭──────────────────────────────────────────────╮%s\n' "$C_CYAN" "$C_RESET"
   printf '%s│%s %s%s%s\n' "$C_CYAN" "$C_RESET" "$C_BOLD" "$text" "$C_RESET"
+  printf '%s│%s %s脚本 v%s%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$SCRIPT_VERSION" "$C_RESET"
   printf '%s╰──────────────────────────────────────────────╯%s\n' "$C_CYAN" "$C_RESET"
 }
 
@@ -75,6 +80,25 @@ ui_item() {
 
 ui_kv() {
   printf '  %s%-16s%s %s\n' "$C_DIM" "$1" "$C_RESET" "$2"
+}
+
+# 彩色阶段进度条：不逐项打印复制文件，只展示整体阶段。
+progress_bar() {
+  local pct="$1" label="${2:-进度}" width=26 filled i
+  (( pct < 0 )) && pct=0
+  (( pct > 100 )) && pct=100
+  filled=$(( pct * width / 100 ))
+  printf '\r%s%s%s [' "$C_BOLD" "$label" "$C_RESET"
+  for (( i = 0; i < width; i++ )); do
+    if (( i < filled )); then
+      printf '%s█%s' "$C_GREEN" "$C_RESET"
+    else
+      printf '%s░%s' "$C_DIM" "$C_RESET"
+    fi
+  done
+  printf '] %s%3d%%%s' "$C_CYAN" "$pct" "$C_RESET"
+  (( pct == 100 )) && printf '\n'
+  return 0
 }
 
 info()  { printf '%s[INFO]%s %s\n'    "$C_BLUE"   "$C_RESET" "$*"; }
@@ -324,6 +348,20 @@ choose_mirror() {
   ui_kv "当前镜像" "$SELECTED_MIRROR"
 }
 
+choose_release_channel() {
+  ui_title "选择下载版本"
+  ui_item 1 "最新正式版"
+  ui_item 2 "最新 beta / rc 版（非正式发布）"
+  ui_line
+  local c=""
+  read_choice c "请选择 [1-2]"
+  case "$c" in
+    2) WANT_PRERELEASE=1 ;;
+    *) WANT_PRERELEASE=0 ;;
+  esac
+  ui_kv "版本通道" "$([[ $WANT_PRERELEASE -eq 1 ]] && printf '预发布 beta/rc' || printf '正式版')"
+}
+
 # ---------------------------------------------------------------------------
 # 版本选择
 # ---------------------------------------------------------------------------
@@ -377,7 +415,7 @@ pick_tag() {
     return 0
   fi
 
-  local i tag pre
+  local i cur_tag pre
   case "$mode" in
     stable)
       for i in "${!REL_TAGS[@]}"; do
@@ -386,7 +424,18 @@ pick_tag() {
           return 0
         fi
       done
-      # 没有正式版时退化到最新
+      warn "没有正式版，退化到最新发布"
+      printf -v "$__out" '%s' "${REL_TAGS[0]}"
+      return 0
+      ;;
+    prerelease)
+      for i in "${!REL_TAGS[@]}"; do
+        if [[ "${REL_PRE[$i]}" == "1" || "${REL_TAGS[$i]}" == *-* ]]; then
+          printf -v "$__out" '%s' "${REL_TAGS[$i]}"
+          return 0
+        fi
+      done
+      warn "没有 beta/rc 版，退化到最新正式版"
       printf -v "$__out" '%s' "${REL_TAGS[0]}"
       return 0
       ;;
@@ -398,11 +447,11 @@ pick_tag() {
 
   ui_title "选择版本（最近 ${#REL_TAGS[@]} 个）"
   for i in "${!REL_TAGS[@]}"; do
-    tag="${REL_TAGS[$i]}"; pre="${REL_PRE[$i]}"
-    if [[ "$pre" == "1" || "$tag" == *-* ]]; then
-      ui_item "$((i + 1))" "${tag} ${C_YELLOW}(预发布)${C_RESET}"
+    cur_tag="${REL_TAGS[$i]}"; pre="${REL_PRE[$i]}"
+    if [[ "$pre" == "1" || "$cur_tag" == *-* ]]; then
+      ui_item "$((i + 1))" "${cur_tag} ${C_YELLOW}(预发布)${C_RESET}"
     else
-      ui_item "$((i + 1))" "${tag}"
+      ui_item "$((i + 1))" "${cur_tag}"
     fi
   done
   ui_item m "手动输入 tag"
@@ -542,6 +591,7 @@ prepare_package() {
   sig_url="${url}.sig"
   local sig_file="$WORK_TMP/package.sig"
 
+  progress_bar 10 "准备下载"
   if ! http_download "$url" "$PKG_FILE" "下载 ${tag} ${edition} 包"; then
     if [[ "$edition" == "source" ]]; then
       warn "Release 源码资产不存在，尝试 GitHub tag 归档（可能无签名）"
@@ -553,6 +603,7 @@ prepare_package() {
     fi
   fi
 
+  progress_bar 40 "包体下载完成"
   if (( fallback == 0 )); then
     if ! http_download "$sig_url" "$sig_file" "下载签名"; then
       warn "签名下载失败，包体保留待确认"
@@ -561,8 +612,10 @@ prepare_package() {
   else
     : > "$sig_file"
   fi
+  progress_bar 50 "签名就绪"
 
   verify_signature "$PKG_FILE" "$sig_file" || return 1
+  progress_bar 58 "验签通过"
 }
 
 find_payload_root() {
@@ -583,6 +636,7 @@ extract_package() {
   local pkg="$1" format="$2" out="$WORK_TMP/extract"
   rm -rf "$out" 2>/dev/null || true
   mkdir -p "$out"
+  progress_bar 66 "解压中"
   spinner_start "正在解压..."
   local rc=0
   if [[ "$format" == "tar.gz" ]]; then
@@ -598,6 +652,7 @@ extract_package() {
   fi
   spinner_stop
   (( rc == 0 )) || { error "解压失败"; return 1; }
+  progress_bar 74 "解压完成"
   find_payload_root "$out"
 }
 
@@ -614,24 +669,36 @@ backup_user_data() {
   local d
   for d in "${PROTECTED_DIRS[@]}"; do
     if [[ -e "$KAKAKE_HOME/$d" ]]; then
-      cp -a "$KAKAKE_HOME/$d" "$PRESERVE_DIR/$d" 2>/dev/null || true
+      if ! cp -a "$KAKAKE_HOME/$d" "$PRESERVE_DIR/$d" 2>/dev/null; then
+        error "暂存 $d 失败，已中止：原目录未做任何改动"
+        return 1
+      fi
     fi
   done
   ok "已暂存用户数据（data / log / plugins / plugins_two / config）"
+  return 0
 }
 
 restore_user_data() {
   local d
   for d in "${PROTECTED_DIRS[@]}"; do
-    if [[ -e "$PRESERVE_DIR/$d" ]]; then
-      mkdir -p "$KAKAKE_HOME"
-      cp -a "$PRESERVE_DIR/$d" "$KAKAKE_HOME/$d" 2>/dev/null || true
+    [[ -e "$PRESERVE_DIR/$d" ]] || continue
+    # 注意：cp -a 源目录 目标目录 在目标已存在时会生成 目标/源目录名，
+    # 即 data/data。apply_package 本就跳过这些目录，所以只有在目标意外
+    # 消失时才回填，且绝不覆盖现存目录。
+    if [[ -e "$KAKAKE_HOME/$d" ]]; then
+      continue
+    fi
+    mkdir -p "$KAKAKE_HOME" 2>/dev/null || true
+    if ! cp -a "$PRESERVE_DIR/$d" "$KAKAKE_HOME/$d" 2>/dev/null; then
+      warn "回填 $d 失败，请检查 $KAKAKE_HOME/$d"
     fi
   done
   # kakake.sh 自身不随应用包覆盖，脚本自更新单独管理
   if [[ -f "$SELF_PATH" && "$SELF_PATH" == "$KAKAKE_HOME/kakake.sh" ]]; then
     :
   fi
+  return 0
 }
 
 fix_perms() {
@@ -652,7 +719,7 @@ apply_package() {
     service_stop >/dev/null 2>&1 || true
   fi
 
-  backup_user_data
+  backup_user_data || return 1
   mkdir -p "$KAKAKE_HOME"
 
   local ent name src dest
@@ -676,6 +743,7 @@ apply_package() {
   if (( stop_was_running == 1 )); then
     service_start >/dev/null 2>&1 || warn "应用已替换，但服务重启失败，请手动执行 --start"
   fi
+  progress_bar 86 "应用文件写入"
   ok "应用文件已更新（版本数据保留）"
 }
 
@@ -683,13 +751,42 @@ apply_package() {
 # Node 保障（源码版）
 # ---------------------------------------------------------------------------
 node_bin_path() {
-  if [[ -x "$KAKAKE_HOME/.kakake-node/bin/node" ]]; then
-    printf '%s' "$KAKAKE_HOME/.kakake-node/bin/node"
-  elif command -v node >/dev/null 2>&1; then
-    command -v node
-  else
-    printf ''
+  local -a candidates=(
+    "$KAKAKE_HOME/.kakake-node/bin/node"
+    "/usr/local/lib/mk-tools/nodejs/bin/node"
+    "/usr/lib/mk-tools/nodejs/bin/node"
+    "${HOME:-/root}/.local/lib/mk-tools/nodejs/bin/node"
+    "${HOME:-/root}/mk-tools/nodejs/bin/node"
+  )
+  [[ -n "${PREFIX:-}" ]] && candidates+=("${PREFIX}/lib/mk-tools/nodejs/bin/node")
+  if command -v node >/dev/null 2>&1; then
+    candidates+=("$(command -v node)")
   fi
+  local c
+  for c in "${candidates[@]}"; do
+    if [[ -x "$c" ]]; then
+      printf '%s' "$c"
+      return 0
+    fi
+  done
+  printf ''
+}
+
+# 安装源码版前先探测（含 mk 私有 Node）；确定没有 20+ 时询问是否安装。
+node_permission() {
+  local node
+  node="$(node_bin_path)"
+  if node_supported "$node"; then
+    ok "Node 已就绪: $("$node" -v 2>/dev/null)（$node）"
+    return 0
+  fi
+  warn "未检测到 Node 20+（系统 PATH 与 mk 私有 Node 都查过了）"
+  if ask_yes_no "是否安装私有 Node ${NODE_VERSION}？" "Y"; then
+    info "已同意安装，稍后由后台安装任务完成"
+    return 0
+  fi
+  error "用户拒绝安装 Node，退出安装任务"
+  return 1
 }
 
 node_supported() {
@@ -747,6 +844,110 @@ ensure_node() {
   ok "Node 已安装到 $dest/bin/node"
 }
 
+# ---------------------------------------------------------------------------
+# 端口 / 监听地址（与服务端 core/listen-address.ts 规则对齐）
+# ---------------------------------------------------------------------------
+valid_port() {
+  local p="${1:-}"
+  [[ "$p" =~ ^[0-9]+$ ]] || return 1
+  (( 10#$p >= 1024 && 10#$p <= 65535 )) || return 1
+  case " $(printf '%s ' 1080 1433 1521 1723 2049 2375 3128 3306 3389 5432 5900 5984 6379 6443 8080 8081 8443 8880 8888 9000 9090 9200 9300 11211 27017 27018 1111 1234 2222 3333 4444 5555 6666 7777 9999 12345 54321) " in
+    *" $((10#$p)) "*) return 1 ;;
+  esac
+  return 0
+}
+
+valid_host() {
+  local h="${1:-}"
+  [[ -n "$h" && ${#h} -le 253 ]] || return 1
+  # 纯数字点分但非法 IPv4（如 123、999.999.999.999）直接拒绝
+  if [[ "$h" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+    [[ "$h" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local -a parts=()
+    local o
+    IFS='.' read -r -a parts <<< "$h"
+    for o in "${parts[@]}"; do
+      (( 10#$o <= 255 )) || return 1
+    done
+    return 0
+  fi
+  if [[ "$h" == *:* ]]; then
+    [[ "$h" =~ ^[0-9a-fA-F:]+$ ]] || return 1
+    return 0
+  fi
+  [[ "$h" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$ ]]
+}
+
+configure_network() {
+  if ! ask_yes_no "是否修改控制台端口 / 监听地址？" "N"; then
+    BG_PORT=8787
+    BG_HOST="0.0.0.0"
+    info "使用默认：端口 8787，监听 0.0.0.0"
+    return 0
+  fi
+  local p h
+  read_choice p "控制台端口（留空或非法则 8787）"
+  valid_port "$p" || { warn "端口无效，使用 8787"; p=8787; }
+  read_choice h "监听地址（留空或非法则 0.0.0.0）"
+  valid_host "$h" || { warn "监听地址无效，使用 0.0.0.0"; h="0.0.0.0"; }
+  BG_PORT="$((10#$p))"
+  BG_HOST="$h"
+  ok "已设置：端口 $BG_PORT，监听 $BG_HOST"
+}
+
+write_network_config() {
+  local f="$KAKAKE_HOME/data/config.json"
+  mkdir -p "$(dirname "$f")" 2>/dev/null || true
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$f" "$BG_PORT" "$BG_HOST" <<'PY' >/dev/null 2>&1
+import json, sys
+path, port, host = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+try:
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        data = {}
+except Exception:
+    data = {}
+data['port'] = port
+data['host'] = host
+with open(path, 'w', encoding='utf-8') as fh:
+    json.dump(data, fh, ensure_ascii=False, indent=2)
+    fh.write('\n')
+PY
+    return $?
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node -e 'const fs=require("fs");const [p,port,host]=process.argv.slice(1);let d={};try{d=JSON.parse(fs.readFileSync(p,"utf8"))||{}}catch(e){};d.port=Number(port);d.host=host;fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n")' "$f" "$BG_PORT" "$BG_HOST" >/dev/null 2>&1
+    return $?
+  fi
+  warn "无 python3/node，仅写入最小配置（可能覆盖原 config.json）"
+  printf '{\n  "host": "%s",\n  "port": %s\n}\n' "$BG_HOST" "$BG_PORT" > "$f"
+}
+
+install_script_and_command() {
+  local target="$KAKAKE_HOME/kakake.sh" wrapper=""
+  if [[ -f "$SELF_PATH" && "$SELF_PATH" != "$target" ]]; then
+    install -m 755 "$SELF_PATH" "$target" 2>/dev/null || {
+      cp -a "$SELF_PATH" "$target" 2>/dev/null || warn "复制脚本到 $target 失败"
+    }
+  fi
+  [[ -f "$target" ]] && chmod +x "$target" 2>/dev/null || true
+
+  if [[ $EUID -eq 0 && -d /usr/local/bin ]]; then
+    wrapper="/usr/local/bin/kakake"
+  else
+    mkdir -p "${HOME:-/root}/.local/bin" 2>/dev/null || true
+    wrapper="${HOME:-/root}/.local/bin/kakake"
+  fi
+  cat > "$wrapper" <<EOF
+#!/bin/sh
+exec /bin/bash "$target" "\$@"
+EOF
+  chmod +x "$wrapper" 2>/dev/null || true
+  ok "命令已安装: kakake -> $target（$wrapper）"
+}
+
 run_bootstrap_dry() {
   local node
   node="$(node_bin_path)"
@@ -763,6 +964,7 @@ run_bootstrap_dry() {
   ) >"$WORK_TMP/bootstrap.log" 2>&1 || rc=1
   spinner_stop
   if (( rc == 0 )); then
+    progress_bar 100 "依赖与构建完成"
     ok "依赖与构建检查通过"
   else
     warn "依赖/构建检查未通过，请查看日志或手动运行 start.sh"
@@ -808,8 +1010,9 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=${KAKAKE_HOME}
 Environment=KAKAKE_MANAGED_RELAUNCH=1
+StandardInput=null
 ExecStart=/bin/bash ${entry}
-Restart=on-failure
+Restart=always
 RestartSec=5
 
 [Install]
@@ -832,9 +1035,15 @@ service_start() {
   fi
   mkdir -p "$KAKAKE_HOME/log" 2>/dev/null || true
   pid_file="$KAKAKE_HOME/log/kakake.pid"
-  nohup bash "$entry" > "$KAKAKE_HOME/log/termux.out" 2>&1 &
+  # setsid + nohup + 关闭 stdin：脱离 SSH 会话与安装脚本，关闭终端也继续跑。
+  if command -v setsid >/dev/null 2>&1; then
+    setsid nohup bash "$entry" </dev/null >> "$KAKAKE_HOME/log/termux.out" 2>&1 &
+  else
+    nohup bash "$entry" </dev/null >> "$KAKAKE_HOME/log/termux.out" 2>&1 &
+  fi
   printf '%s\n' "$!" > "$pid_file"
-  ok "已后台启动（PID $(cat "$pid_file")）"
+  disown 2>/dev/null || true
+  ok "已后台启动（PID $(cat "$pid_file")，脱离终端会话）"
 }
 
 service_stop() {
@@ -883,7 +1092,7 @@ show_status() {
 # 安装 / 更新 / 卸载 / 自更新
 # ---------------------------------------------------------------------------
 do_install() {
-  local edition="" tag="" mirror_choice=""
+  local edition="" tag="" log=""
   if [[ -n "$CLI_EDITION" ]]; then
     edition="$CLI_EDITION"
   else
@@ -905,14 +1114,34 @@ do_install() {
   fi
   [[ "$edition" == "source" || "$edition" == "portable" ]] || { error "未知版本形态: $edition"; return 1; }
 
+  if [[ "$edition" == "source" ]]; then
+    node_permission || return 1
+    if ask_yes_no "源码包若无签名，是否允许未签名安装？" "N"; then
+      BG_UNSIGNED=1
+    else
+      BG_UNSIGNED=0
+    fi
+  else
+    BG_UNSIGNED=0
+  fi
+
   if [[ -n "$CLI_MIRROR" ]]; then
     SELECTED_MIRROR="$CLI_MIRROR"
   else
     choose_mirror
   fi
 
-  pick_tag tag stable || return 0
+  if [[ -n "$CLI_TAG" ]]; then
+    tag="$CLI_TAG"
+  else
+    choose_release_channel
+    local channel="stable"
+    (( WANT_PRERELEASE == 1 )) && channel="prerelease"
+    pick_tag tag "$channel" || return 0
+  fi
   info "目标版本: $tag"
+
+  configure_network
 
   if [[ -e "$KAKAKE_HOME" && -n "$(ls -A "$KAKAKE_HOME" 2>/dev/null)" ]]; then
     if ! ask_yes_no "目录 $KAKAKE_HOME 非空，继续会覆盖应用文件（保留数据）？" "N"; then
@@ -921,22 +1150,75 @@ do_install() {
     fi
   fi
 
-  prepare_package "$edition" "$tag" || return 1
-  local payload
-  payload="$(extract_package "$PKG_FILE" "$PKG_FORMAT")" || return 1
-  apply_package "$edition" "$payload" || return 1
+  mkdir -p "$KAKAKE_HOME" 2>/dev/null || true
+  log="$KAKAKE_HOME/install.log"
+  : > "$log" 2>/dev/null || log="${TMPDIR:-/tmp}/kakake-install.$$.log"
+  printf 'running\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+  write_network_config || warn "写入网络配置失败"
+
+  progress_bar 5 "后台安装已启动"
+  local -a envs=(
+    env
+    "KAKAKE_BG_EDITION=$edition"
+    "KAKAKE_BG_TAG=$tag"
+    "KAKAKE_BG_MIRROR=$SELECTED_MIRROR"
+    "KAKAKE_BG_PORT=$BG_PORT"
+    "KAKAKE_BG_HOST=$BG_HOST"
+    "KAKAKE_BG_UNSIGNED=$BG_UNSIGNED"
+  )
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
+  else
+    "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
+  fi
+  disown 2>/dev/null || true
+  ok "安装任务已在后台启动，日志: $log"
+  ok "输入 kakake 呼出菜单，选「控制」查看进度"
+}
+
+do_background_install() {
+  CLI_EDITION="${KAKAKE_BG_EDITION:-}"
+  CLI_TAG="${KAKAKE_BG_TAG:-}"
+  CLI_MIRROR="${KAKAKE_BG_MIRROR:-}"
+  SELECTED_MIRROR="$CLI_MIRROR"
+  BG_PORT="${KAKAKE_BG_PORT:-8787}"
+  BG_HOST="${KAKAKE_BG_HOST:-0.0.0.0}"
+  BG_UNSIGNED="${KAKAKE_BG_UNSIGNED:-0}"
+  AUTO_YES=1
+  ALLOW_UNSIGNED="$BG_UNSIGNED"
+
+  local edition="$CLI_EDITION" tag="$CLI_TAG" payload=""
+  printf 'running\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+  progress_bar 8 "后台安装开始"
+
+  if ! prepare_package "$edition" "$tag"; then
+    printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+    error "后台安装失败：下载或验签未通过"
+    return 1
+  fi
+  payload="$(extract_package "$PKG_FILE" "$PKG_FORMAT")" || {
+    printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+    return 1
+  }
+  apply_package "$edition" "$payload" || {
+    printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+    return 1
+  }
 
   if [[ "$edition" == "source" ]]; then
-    ensure_node || warn "Node 未就绪，请稍后手动安装 Node 20+"
-    run_bootstrap_dry
+    ensure_node || warn "Node 未就绪，请在「控制」菜单重试"
+    run_bootstrap_dry || warn "依赖/构建检查未通过，详见 install.log"
   fi
   service_install_unit
+  write_network_config || warn "写入网络配置失败"
+  install_script_and_command || warn "kakake 命令安装失败，可直接用 bash $SELF_PATH"
 
-  if ask_yes_no "现在启动咔咔珂吗？" "Y"; then
-    service_start || true
+  if ! service_is_running; then
+    service_start || warn "后台启动失败，请在「控制」菜单点启动"
   fi
-  show_status
-  ok "安装完成，浏览器打开 http://127.0.0.1:8787"
+  printf 'done\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+  progress_bar 100 "后台安装完成"
+  ok "安装完成：http://${BG_HOST}:${BG_PORT}（日志 $KAKAKE_HOME/install.log）"
 }
 
 do_update() {
@@ -952,7 +1234,14 @@ do_update() {
   else
     choose_mirror
   fi
-  pick_tag tag any || return 0
+  if [[ -n "$CLI_TAG" ]]; then
+    tag="$CLI_TAG"
+  else
+    choose_release_channel
+    local channel="stable"
+    (( WANT_PRERELEASE == 1 )) && channel="prerelease"
+    pick_tag tag "$channel" || return 0
+  fi
 
   if [[ "$(current_version)" == "${tag#v}" || "$(current_version)" == "$tag" ]]; then
     warn "当前已是 $tag，仍将继续重装"
@@ -1067,20 +1356,100 @@ service_menu() {
   done
 }
 
+port_listening() {
+  local p="${1:-8787}"
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | grep -qE "[:.]${p}[[:space:]]" && return 0
+  fi
+  if command -v netstat >/dev/null 2>&1; then
+    netstat -ltn 2>/dev/null | grep -qE "[:.]${p}[[:space:]]" && return 0
+  fi
+  ( exec 3<>"/dev/tcp/127.0.0.1/${p}" ) 2>/dev/null && { exec 3<&- 3>&-; return 0; }
+  return 1
+}
+
+rebuild_web() {
+  local node rc=0
+  node="$(node_bin_path)"
+  if ! node_supported "$node"; then
+    error "未找到 Node 20+，无法重建 Web 控制台"
+    return 1
+  fi
+  if service_is_running; then
+    service_stop >/dev/null 2>&1 || true
+  fi
+  progress_bar 30 "强制重建 Web"
+  spinner_start "正在强制重建 Web 控制台..."
+  (
+    cd "$KAKAKE_HOME" || exit 1
+    export PATH="$(dirname "$node"):$PATH"
+    KAKAKE_FORCE_WEB_BUILD=1 KAKAKE_BOOTSTRAP_DRY_RUN=1 "$node" scripts/bootstrap.mjs
+  ) > "$WORK_TMP/rebuild-web.log" 2>&1 || rc=1
+  spinner_stop
+  if (( rc == 0 )); then
+    progress_bar 100 "Web 重建完成"
+    ok "Web 控制台已强制重建"
+  else
+    warn "Web 重建失败，详见重建日志"
+    tail -20 "$WORK_TMP/rebuild-web.log" 2>/dev/null || true
+  fi
+  service_start >/dev/null 2>&1 || warn "重建后启动失败，请在控制菜单手动启动"
+}
+
+control_menu() {
+  detect_edition >/dev/null
+  local port="" running="" pstat="" install_state=""
+  if [[ -f "$KAKAKE_HOME/data/config.json" ]]; then
+    port="$(grep -o '"port"[[:space:]]*:[[:space:]]*[0-9]*' "$KAKAKE_HOME/data/config.json" 2>/dev/null | head -1 | grep -o '[0-9]*' || true)"
+  fi
+  [[ -n "$port" ]] || port="8787"
+  if service_is_running; then running="${C_GREEN}运行中${C_RESET}"; else running="${C_YELLOW}未运行${C_RESET}"; fi
+  if port_listening "$port"; then pstat="${C_GREEN}正常${C_RESET}"; else pstat="${C_YELLOW}未监听${C_RESET}"; fi
+  install_state="$(cat "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || printf '未知')"
+
+  ui_title "控制"
+  ui_kv "安装目录" "$KAKAKE_HOME"
+  ui_kv "当前形态" "$(edition_label "$CURRENT_EDITION")"
+  ui_kv "运行状态" "$running"
+  ui_kv "控制台端口" "$port（$pstat）"
+  ui_kv "安装任务" "$install_state"
+  ui_line
+  ui_item 1 "启动"
+  ui_item 2 "暂停（停止）"
+  ui_item 3 "重启"
+  if [[ "$CURRENT_EDITION" == "source" ]]; then
+    ui_item 4 "重写构建 WEB 控制台"
+  fi
+  ui_item 0 "返回"
+  ui_line
+  local c=""
+  read_choice c "请选择"
+  case "$c" in
+    1) service_start ;;
+    2) service_stop ;;
+    3) service_restart ;;
+    4) if [[ "$CURRENT_EDITION" == "source" ]]; then rebuild_web; else warn "当前不是源码版，无此选项"; fi ;;
+    0) return 0 ;;
+    *) warn "无效选择" ;;
+  esac
+  press_enter
+}
+
 main_menu() {
   while :; do
-    ui_title "咔咔珂 kakake.sh v${SCRIPT_VERSION}"
+    ui_title "咔咔珂 kakake.sh"
     ui_kv "安装目录" "$KAKAKE_HOME"
     ui_kv "当前形态" "$(edition_label "$(detect_edition)")"
     ui_line
     ui_item 1 "安装咔咔珂"
     ui_item 2 "更新咔咔珂"
     ui_item 3 "卸载咔咔珂"
-    ui_item 4 "启动 / 停止 / 重启"
-    ui_item 5 "运行状态"
-    ui_item 6 "查看登录密钥"
-    ui_item 7 "切换下载镜像（当前: $SELECTED_MIRROR）"
-    ui_item 8 "更新 kakake.sh 自身"
+    ui_item 4 "控制"
+    ui_item 5 "启动 / 停止 / 重启"
+    ui_item 6 "运行状态"
+    ui_item 7 "查看登录密钥"
+    ui_item 8 "切换下载镜像（当前: $SELECTED_MIRROR）"
+    ui_item 9 "更新 kakake.sh 自身"
     ui_item 0 "退出"
     ui_line
     local c=""
@@ -1089,11 +1458,12 @@ main_menu() {
       1) do_install ;;
       2) do_update ;;
       3) do_uninstall ;;
-      4) service_menu ;;
-      5) show_status ;;
-      6) show_auth_key ;;
-      7) choose_mirror ;;
-      8) do_self_update ;;
+      4) control_menu ;;
+      5) service_menu ;;
+      6) show_status ;;
+      7) show_auth_key ;;
+      8) choose_mirror ;;
+      9) do_self_update ;;
       0) info "再见"; return 0 ;;
       *) warn "无效选择" ;;
     esac
@@ -1164,6 +1534,7 @@ while (( $# > 0 )); do
     --status) ACTION="status" ;;
     --key) ACTION="key" ;;
     --self-update) ACTION="self-update" ;;
+    --_background-install) ACTION="background-install" ;;
     --edition) CLI_EDITION="${2:-}"; shift ;;
     --tag) CLI_TAG="${2:-}"; shift ;;
     --mirror) CLI_MIRROR="${2:-}"; shift ;;
@@ -1187,6 +1558,7 @@ case "$ACTION" in
   status)     show_status ;;
   key)        show_auth_key ;;
   self-update) do_self_update ;;
+  background-install) do_background_install ;;
   "")         main_menu ;;
   *)          error "未指定操作"; usage; exit 1 ;;
 esac
