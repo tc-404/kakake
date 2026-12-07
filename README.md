@@ -125,6 +125,19 @@ npm start
 npm run dev
 ```
 
+### Linux 命令行安装 / 更新（专属脚本）
+
+不想手动 clone 仓库时，可用仓库根目录的 `kakake.sh`（彩色交互菜单，支持 GitHub Releases 验签与镜像加速）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tc-404/kakake/main/kakake.sh -o kakake.sh
+chmod +x kakake.sh
+sudo ./kakake.sh --install      # 交互选择源码版 / 便携版、镜像与版本
+sudo ./kakake.sh --update       # 更新应用，自动保留 data/、plugins/ 等
+./kakake.sh --status             # 查看安装形态、版本、运行状态
+./kakake.sh --self-update        # 更新 kakake.sh 自身
+```
+
 首次启动会：
 
 - 初始化 `data/` 等本地目录
@@ -155,6 +168,7 @@ Android 版把插件框架与 Web 控制台完整运行在手机本地，`dist/k
 ```text
 kakake/
 ├── start.bat / start.sh     # 一键启动
+├── kakake.sh                # Linux / Termux 专属安装与管理脚本（彩色交互菜单）
 ├── 打包.bat                 # 构建 Windows / Linux 桌面便携版
 ├── Android打包.bat          # 构建 Android APK
 ├── package.json             # 后端依赖与脚本
@@ -367,6 +381,7 @@ NapCat 在 Docker、咔咔在宿主机时，容器内访问宿主机常见网关
 | 命令 | 说明 |
 |------|------|
 | `start.bat` / `start.sh` | 一键安装依赖、按需构建 Web、启动 |
+| `kakake.sh` | Linux / Termux 专属脚本：交互式安装 / 更新 / 启停 / 验签；也支持 `--install --update --status` 等命令行参数 |
 | `start.bat force` | 强制重建 Web UI 后启动 |
 | `start.bat verbose` | 保留安装/构建过程输出（默认安静，构建完再清屏） |
 | `npm start` | 构建 Web 并启动 `src/main.ts` |
