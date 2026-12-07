@@ -6,6 +6,7 @@
 #   sudo bash kakake.sh --install       安装（可配 --edition / --tag / --mirror / --yes）
 #   sudo bash kakake.sh --update        更新咔咔珂
 #   bash kakake.sh --status             查看状态
+#   sudo bash kakake.sh --autostart     管理开机自启
 #   bash kakake.sh --self-update        更新 kakake.sh 自身
 #
 # 设计目标：不依赖 mk，彩色 TUI、交互菜单、进度提示、GitHub Releases 验签、保留用户数据。
@@ -13,7 +14,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.1.0"
+readonly SCRIPT_VERSION="1.2.0"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -319,31 +320,66 @@ probe_mirror() {
 
 choose_mirror() {
   ui_title "选择下载镜像"
-  ui_item 1 "GitHub 官方（国际 / 港澳台）"
-  ui_item 2 "gh-proxy.com（大陆加速）"
-  ui_item 3 "gh.catmak.name（大陆加速）"
-  ui_item 4 "ghfast.top（大陆加速）"
-  ui_item 5 "自动测速选择"
-  ui_line
+  local -a ids=(github gh_proxy catmak ghfast)
+  local -a labels=(
+    "GitHub 官方（国际 / 港澳台）"
+    "gh-proxy.com（大陆加速）"
+    "gh.catmak.name（大陆加速）"
+    "ghfast.top（大陆加速）"
+  )
+  local -a times=("测速中..." "测速中..." "测速中..." "测速中...")
+  local interactive=0 i t disp up down
+  local best_idx=0 best_t="999"
+  local original_mirror="${SELECTED_MIRROR:-${ids[0]}}"
+  [[ -t 1 ]] && interactive=1
+
+  local mirror_row
+  mirror_row() {
+    printf '  %s[%s]%s %-26s %s%s%s\n' \
+      "$C_CYAN" "$(( $1 + 1 ))" "$C_RESET" "${labels[$1]}" \
+      "$C_DIM" "${2:-}" "$C_RESET"
+  }
+
+  if (( interactive )); then
+    for i in 0 1 2 3; do mirror_row "$i" "${times[$i]}"; done
+    ui_item 5 "自动选择最快（按上面的测速结果）"
+    ui_line
+  fi
+
+  for i in 0 1 2 3; do
+    SELECTED_MIRROR="${ids[$i]}"
+    t="$(probe_mirror)"
+    disp="$(awk -v x="$t" 'BEGIN { if (x+0 >= 9) print "超时"; else printf "%.2fs", x }')"
+    times[$i]="$disp"
+    if awk -v a="$t" -v b="$best_t" 'BEGIN{exit !(a+0 < b+0)}'; then
+      best_t="$t"
+      best_idx=$i
+    fi
+    if (( interactive )); then
+      up=$(( 6 - i ))
+      down=$(( 5 - i ))
+      printf '\033[%dA\r' "$up"
+      mirror_row "$i" "$disp"
+      (( down > 0 )) && printf '\033[%dB' "$down"
+    fi
+  done
+
+  if (( ! interactive )); then
+    for i in 0 1 2 3; do mirror_row "$i" "${times[$i]}"; done
+    ui_item 5 "自动选择最快（按上面的测速结果）"
+    ui_line
+  fi
+
+  SELECTED_MIRROR="$original_mirror"
   local c=""
   read_choice c "请选择 [1-5]"
   case "$c" in
-    1) SELECTED_MIRROR="github" ;;
-    2) SELECTED_MIRROR="gh_proxy" ;;
-    3) SELECTED_MIRROR="catmak" ;;
-    4) SELECTED_MIRROR="ghfast" ;;
-    5)
-      local best="github" best_t="999" id t
-      for id in github gh_proxy catmak ghfast; do
-        SELECTED_MIRROR="$id"
-        t="$(probe_mirror)"
-        printf '  %-24s %ss\n' "$id" "$t"
-        if awk -v a="$t" -v b="$best_t" 'BEGIN{exit !(a+0 < b+0)}'; then best="$id"; best_t="$t"; fi
-      done
-      SELECTED_MIRROR="$best"
-      ok "已选用: $best"
-      ;;
-    *) SELECTED_MIRROR="${SELECTED_MIRROR:-github}" ;;
+    1) SELECTED_MIRROR="${ids[0]}" ;;
+    2) SELECTED_MIRROR="${ids[1]}" ;;
+    3) SELECTED_MIRROR="${ids[2]}" ;;
+    4) SELECTED_MIRROR="${ids[3]}" ;;
+    5) SELECTED_MIRROR="${ids[$best_idx]}"; ok "已选用: $SELECTED_MIRROR" ;;
+    *) SELECTED_MIRROR="${SELECTED_MIRROR:-${ids[0]}}" ;;
   esac
   ui_kv "当前镜像" "$SELECTED_MIRROR"
 }
@@ -1070,6 +1106,186 @@ service_restart() {
   service_start
 }
 
+# ---------------------------------------------------------------------------
+# 开机自启：只管理咔咔珂本身，不碰 mk / NapCat 的自启。
+# Linux 用 kakake.service；Termux 用独立的 boot 脚本，避免覆盖 mk 的文件。
+# ---------------------------------------------------------------------------
+AUTOSTART_UNIT="kakake.service"
+AUTOSTART_BOOT_FILE="30-kakake.sh"
+
+termux_boot_script_path() {
+  printf '%s/.termux/boot/%s' "${HOME:-/root}" "$AUTOSTART_BOOT_FILE"
+}
+
+autostart_enabled() {
+  if (( IS_TERMUX == 1 )); then
+    [[ -f "$(termux_boot_script_path)" ]]
+    return $?
+  fi
+  command -v systemctl >/dev/null 2>&1 || return 1
+  systemctl is-enabled --quiet "$AUTOSTART_UNIT" 2>/dev/null
+}
+
+autostart_unit_failed() {
+  (( IS_TERMUX == 1 )) && return 1
+  command -v systemctl >/dev/null 2>&1 || return 1
+  [[ "$(systemctl show "$AUTOSTART_UNIT" -p ActiveState --value 2>/dev/null)" == "failed" ]]
+}
+
+autostart_status_text() {
+  detect_edition >/dev/null
+  if [[ "$CURRENT_EDITION" == "unknown" ]]; then
+    printf '%s' "${C_DIM}未安装${C_RESET}"
+  elif ! autostart_enabled; then
+    printf '%s' "${C_DIM}未开启${C_RESET}"
+  elif service_is_running; then
+    printf '%s' "${C_GREEN}运行中${C_RESET}"
+  elif autostart_unit_failed; then
+    printf '%s' "${C_RED}启动失败${C_RESET}"
+  else
+    printf '%s' "${C_YELLOW}未运行${C_RESET}"
+  fi
+}
+
+autostart_enable_systemd() {
+  if [[ $EUID -ne 0 ]]; then
+    error "开启开机自启需要 root，请用 sudo 运行"
+    return 1
+  fi
+  if ! command -v systemctl >/dev/null 2>&1; then
+    error "当前系统没有 systemd，无法设置开机自启"
+    return 1
+  fi
+  detect_edition >/dev/null
+  if [[ "$CURRENT_EDITION" == "unknown" ]]; then
+    error "咔咔珂还没装，请先安装"
+    return 1
+  fi
+  if systemctl is-enabled --quiet mk-kakake.service 2>/dev/null; then
+    warn "mk 的咔咔珂自启（mk-kakake.service）也在启用，可能重复拉起，建议在 mk 菜单关闭其中一个"
+  fi
+
+  local entry node_bin node_path log_dir port=""
+  entry="$(entry_script)"
+  [[ -f "$entry" ]] || { error "未找到启动脚本: $entry"; return 1; }
+  node_bin="$(node_bin_path)"
+  node_path="$(dirname "${node_bin:-/usr/bin/node}")"
+  log_dir="$KAKAKE_HOME/log"
+  mkdir -p "$log_dir" 2>/dev/null || true
+
+  progress_bar 30 "写入开机自启"
+  cat > "$UNIT_FILE" <<EOF
+[Unit]
+Description=Kakake - multi-platform bot plugin framework
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$(id -un)
+WorkingDirectory=${KAKAKE_HOME}
+Environment=HOME=${HOME:-/root}
+Environment=PATH=${node_path}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=KAKAKE_MANAGED_RELAUNCH=1
+StandardInput=null
+ExecStart=/bin/bash ${entry}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable "$AUTOSTART_UNIT" >/dev/null 2>&1 || { error "systemctl enable 失败"; return 1; }
+  systemctl reset-failed "$AUTOSTART_UNIT" >/dev/null 2>&1 || true
+  systemctl restart "$AUTOSTART_UNIT" >/dev/null 2>&1 || {
+    warn "自启已写入，但立即启动失败；日志: journalctl -u ${AUTOSTART_UNIT} -n 20 --no-pager"
+    return 1
+  }
+  progress_bar 100 "开机自启已开启"
+  if systemctl is-active --quiet "$AUTOSTART_UNIT" 2>/dev/null; then
+    port="$(grep -o '"port"[[:space:]]*:[[:space:]]*[0-9]*' "$KAKAKE_HOME/data/config.json" 2>/dev/null | head -1 | grep -o '[0-9]*' || true)"
+    ok "开机自启已开启，服务运行中"
+    info "控制台: http://127.0.0.1:${port:-8787}"
+  else
+    warn "开机自启已开启，服务正在拉起；日志: journalctl -u ${AUTOSTART_UNIT} -n 20 --no-pager"
+  fi
+}
+
+autostart_enable_termux() {
+  detect_edition >/dev/null
+  if [[ "$CURRENT_EDITION" == "unknown" ]]; then
+    error "咔咔珂还没装，请先安装"
+    return 1
+  fi
+  local entry node_bin node_path boot_script shell_path
+  entry="$(entry_script)"
+  [[ -f "$entry" ]] || { error "未找到启动脚本: $entry"; return 1; }
+  node_bin="$(node_bin_path)"
+  if ! node_supported "$node_bin"; then
+    error "未找到 Node 20+，无法设置开机自启"
+    return 1
+  fi
+  node_path="$(dirname "$node_bin")"
+  shell_path="${TERMUX_PREFIX:-${PREFIX:-/data/data/com.termux/files/usr}}/bin/sh"
+  boot_script="$(termux_boot_script_path)"
+  mkdir -p "$(dirname "$boot_script")" "$KAKAKE_HOME/log" 2>/dev/null || true
+
+  progress_bar 30 "写入 Termux 自启"
+  cat > "$boot_script" <<EOF
+#!${shell_path}
+# 由 kakake.sh v${SCRIPT_VERSION} 生成：咔咔珂开机自启（Termux:Boot）
+# 删除本文件即可关闭，或在 kakake 菜单「开机自启」里关闭
+termux-wake-lock 2>/dev/null || true
+export PATH="${node_path}:${shell_path%/*}:\$PATH"
+export HOME="${HOME:-/root}"
+export KAKAKE_MANAGED_RELAUNCH=1
+mkdir -p "${KAKAKE_HOME}/log"
+cd "${KAKAKE_HOME}" || exit 1
+if command -v setsid >/dev/null 2>&1; then
+  setsid nohup bash "${entry}" </dev/null >> "${KAKAKE_HOME}/log/boot.log" 2>&1 &
+else
+  nohup bash "${entry}" </dev/null >> "${KAKAKE_HOME}/log/boot.log" 2>&1 &
+fi
+EOF
+  chmod 700 "$boot_script" 2>/dev/null || true
+  progress_bar 100 "开机自启已开启"
+  ok "Termux 开机自启已写入: $boot_script"
+  ui_line
+  warn "还需要 Termux:Boot 应用已安装并手动打开过一次，且给 Termux / Termux:Boot 关闭电池优化，否则开机不会生效"
+  if ! service_is_running && ask_yes_no "现在启动一次咔咔珂吗？" "Y"; then
+    service_start
+  fi
+}
+
+autostart_disable() {
+  if (( IS_TERMUX == 1 )); then
+    rm -f "$(termux_boot_script_path)" 2>/dev/null || true
+    ok "Termux 开机自启已关闭"
+    return 0
+  fi
+  if [[ $EUID -ne 0 ]]; then
+    error "关闭开机自启需要 root，请用 sudo 运行"
+    return 1
+  fi
+  command -v systemctl >/dev/null 2>&1 || { error "当前系统没有 systemd"; return 1; }
+  systemctl stop "$AUTOSTART_UNIT" >/dev/null 2>&1 || true
+  systemctl disable "$AUTOSTART_UNIT" >/dev/null 2>&1 || true
+  rm -f "$UNIT_FILE"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  ok "开机自启已关闭，当前服务也已停止"
+}
+
+autostart_toggle() {
+  if autostart_enabled; then
+    autostart_disable
+  elif (( IS_TERMUX == 1 )); then
+    autostart_enable_termux
+  else
+    autostart_enable_systemd
+  fi
+}
+
 show_status() {
   detect_edition >/dev/null
   local version running port=""
@@ -1116,10 +1332,18 @@ do_install() {
 
   if [[ "$edition" == "source" ]]; then
     node_permission || return 1
-    if ask_yes_no "源码包若无签名，是否允许未签名安装？" "N"; then
+    if (( AUTO_YES == 1 )); then
       BG_UNSIGNED=1
     else
-      BG_UNSIGNED=0
+      local ans=""
+      printf '%s%s%s' "$C_YELLOW" \
+        "当前 Release 没有源码包签名，继续安装将无法验签。输入 y 继续，其他输入或回车取消：" "$C_RESET"
+      IFS= read -r ans || ans=""
+      if [[ "$ans" =~ ^[Yy]$ ]]; then
+        BG_UNSIGNED=1
+      else
+        BG_UNSIGNED=0
+      fi
     fi
   else
     BG_UNSIGNED=0
@@ -1284,8 +1508,12 @@ do_uninstall() {
     done
     ok "用户数据已备份到 $bak"
   fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable "$AUTOSTART_UNIT" >/dev/null 2>&1 || true
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
   [[ -f "$UNIT_FILE" ]] && rm -f "$UNIT_FILE" 2>/dev/null || true
-  command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload 2>/dev/null || true
+  rm -f "$(termux_boot_script_path)" 2>/dev/null || true
   rm -rf "$KAKAKE_HOME" 2>/dev/null || true
   ok "卸载完成"
 }
@@ -1435,6 +1663,30 @@ control_menu() {
   press_enter
 }
 
+autostart_menu() {
+  while :; do
+    local mode="systemd（$AUTOSTART_UNIT）"
+    (( IS_TERMUX == 1 )) && mode="Termux:Boot（$(termux_boot_script_path)）"
+    ui_title "开机自启"
+    ui_kv "管理对象" "咔咔珂（不影响 mk / NapCat）"
+    ui_kv "当前形态" "$(edition_label "$(detect_edition)")"
+    ui_kv "自启方式" "$mode"
+    ui_kv "自启状态" "$(autostart_status_text)"
+    ui_line
+    ui_item 1 "开启 / 关闭（再选一次即关闭）"
+    ui_item 0 "返回"
+    ui_line
+    local c=""
+    read_choice c "请选择"
+    case "$c" in
+      1) autostart_toggle ;;
+      0) return 0 ;;
+      *) warn "无效选择" ;;
+    esac
+    press_enter
+  done
+}
+
 main_menu() {
   while :; do
     ui_title "咔咔珂 kakake.sh"
@@ -1445,11 +1697,12 @@ main_menu() {
     ui_item 2 "更新咔咔珂"
     ui_item 3 "卸载咔咔珂"
     ui_item 4 "控制"
-    ui_item 5 "启动 / 停止 / 重启"
-    ui_item 6 "运行状态"
-    ui_item 7 "查看登录密钥"
-    ui_item 8 "切换下载镜像（当前: $SELECTED_MIRROR）"
-    ui_item 9 "更新 kakake.sh 自身"
+    ui_item 5 "开机自启"
+    ui_item 6 "启动 / 停止 / 重启"
+    ui_item 7 "运行状态"
+    ui_item 8 "查看登录密钥"
+    ui_item 9 "切换下载镜像（当前: $SELECTED_MIRROR）"
+    ui_item 10 "更新 kakake.sh 自身"
     ui_item 0 "退出"
     ui_line
     local c=""
@@ -1459,11 +1712,12 @@ main_menu() {
       2) do_update ;;
       3) do_uninstall ;;
       4) control_menu ;;
-      5) service_menu ;;
-      6) show_status ;;
-      7) show_auth_key ;;
-      8) choose_mirror ;;
-      9) do_self_update ;;
+      5) autostart_menu ;;
+      6) service_menu ;;
+      7) show_status ;;
+      8) show_auth_key ;;
+      9) choose_mirror ;;
+      10) do_self_update ;;
       0) info "再见"; return 0 ;;
       *) warn "无效选择" ;;
     esac
@@ -1487,6 +1741,7 @@ kakake.sh v${SCRIPT_VERSION} —— 咔咔珂专属安装与管理脚本
       --start | --stop | --restart
       --status                查看状态
       --key                   查看登录密钥
+      --autostart             管理咔咔珂开机自启
       --self-update           更新 kakake.sh 自身
 
 安装/更新附加参数:
@@ -1533,6 +1788,7 @@ while (( $# > 0 )); do
     --restart) ACTION="restart" ;;
     --status) ACTION="status" ;;
     --key) ACTION="key" ;;
+    --autostart) ACTION="autostart" ;;
     --self-update) ACTION="self-update" ;;
     --_background-install) ACTION="background-install" ;;
     --edition) CLI_EDITION="${2:-}"; shift ;;
@@ -1557,6 +1813,7 @@ case "$ACTION" in
   restart)    service_restart ;;
   status)     show_status ;;
   key)        show_auth_key ;;
+  autostart)  autostart_menu ;;
   self-update) do_self_update ;;
   background-install) do_background_install ;;
   "")         main_menu ;;
