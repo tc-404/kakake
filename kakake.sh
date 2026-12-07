@@ -14,7 +14,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.2.0"
+readonly SCRIPT_VERSION="1.2.1"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -128,6 +128,29 @@ ask_yes_no() {
   IFS= read -r ans || ans=""
   ans="${ans:-$default}"
   [[ "$ans" =~ ^[Yy]$ ]]
+}
+
+# 向导导航返回值：0=继续，1=取消任务，2=返回上一步，3=否
+readonly NAV_OK=0 NAV_CANCEL=1 NAV_BACK=2 NAV_NO=3
+
+# 带导航能力的 yes/no：0=上一步，m=返回主菜单，y/n=是/否
+step_yes_no() {
+  local prompt="$1" default="${2:-N}" ans=""
+  (( AUTO_YES == 1 )) && return "$NAV_OK"
+  printf '%s%s [%s]（0=上一步，q=主菜单，回车=%s）%s: ' \
+    "$C_BOLD" "$prompt" "$default" "$default" "$C_RESET"
+  IFS= read -r ans || ans=""
+  case "$ans" in
+    0)   return "$NAV_BACK" ;;
+    q|Q) return "$NAV_CANCEL" ;;
+    *)   ans="${ans:-$default}"
+         [[ "$ans" =~ ^[Yy]$ ]] && return "$NAV_OK" || return "$NAV_NO" ;;
+  esac
+}
+
+# 向导提示行：在菜单底部补上导航说明
+nav_hint() {
+  printf '  %s0=上一步  q=返回主菜单%s\n' "$C_DIM" "$C_RESET"
 }
 
 spinner_start() {
@@ -319,6 +342,7 @@ probe_mirror() {
 }
 
 choose_mirror() {
+  local wizard="${1:-0}"
   ui_title "选择下载镜像"
   local -a ids=(github gh_proxy catmak ghfast)
   local -a labels=(
@@ -371,9 +395,12 @@ choose_mirror() {
   fi
 
   SELECTED_MIRROR="$original_mirror"
+  (( wizard )) && nav_hint
   local c=""
   read_choice c "请选择 [1-5]"
   case "$c" in
+    0) (( wizard )) && return "$NAV_BACK" ;;
+    q|Q) (( wizard )) && return "$NAV_CANCEL" ;;
     1) SELECTED_MIRROR="${ids[0]}" ;;
     2) SELECTED_MIRROR="${ids[1]}" ;;
     3) SELECTED_MIRROR="${ids[2]}" ;;
@@ -382,20 +409,27 @@ choose_mirror() {
     *) SELECTED_MIRROR="${SELECTED_MIRROR:-${ids[0]}}" ;;
   esac
   ui_kv "当前镜像" "$SELECTED_MIRROR"
+  return "$NAV_OK"
 }
 
 choose_release_channel() {
+  local wizard="${1:-0}"
   ui_title "选择下载版本"
   ui_item 1 "最新正式版"
   ui_item 2 "最新 beta / rc 版（非正式发布）"
   ui_line
+  (( wizard )) && nav_hint
   local c=""
   read_choice c "请选择 [1-2]"
   case "$c" in
+    0) (( wizard )) && return "$NAV_BACK" ;;
+    q|Q) (( wizard )) && return "$NAV_CANCEL" ;;
     2) WANT_PRERELEASE=1 ;;
-    *) WANT_PRERELEASE=0 ;;
+    1) WANT_PRERELEASE=0 ;;
+    *) : ;;
   esac
   ui_kv "版本通道" "$([[ $WANT_PRERELEASE -eq 1 ]] && printf '预发布 beta/rc' || printf '正式版')"
+  return "$NAV_OK"
 }
 
 # ---------------------------------------------------------------------------
@@ -439,7 +473,7 @@ for r in data[:10]:
 }
 
 pick_tag() {
-  local __out="$1" mode="${2:-any}" chosen=""
+  local __out="$1" mode="${2:-any}" wizard="${3:-0}" chosen=""
   if [[ -n "$CLI_TAG" ]]; then
     printf -v "$__out" '%s' "$CLI_TAG"
     return 0
@@ -491,11 +525,15 @@ pick_tag() {
     fi
   done
   ui_item m "手动输入 tag"
-  ui_item 0 "取消"
+  ui_item 0 "上一步 / 取消"
   ui_line
+  (( wizard )) && nav_hint
   read_choice chosen "请选择"
   if [[ "$chosen" == "0" ]]; then
-    return 1
+    (( wizard )) && return "$NAV_BACK"
+    return "$NAV_CANCEL"
+  elif [[ "$chosen" == "q" || "$chosen" == "Q" ]]; then
+    return "$NAV_CANCEL"
   elif [[ "$chosen" == "m" || "$chosen" == "M" ]]; then
     read_choice chosen "请输入 tag"
   elif [[ "$chosen" =~ ^[0-9]+$ ]] && (( chosen >= 1 && chosen <= ${#REL_TAGS[@]} )); then
@@ -810,19 +848,38 @@ node_bin_path() {
 
 # 安装源码版前先探测（含 mk 私有 Node）；确定没有 20+ 时询问是否安装。
 node_permission() {
-  local node
+  local wizard="${1:-0}" node rc
   node="$(node_bin_path)"
   if node_supported "$node"; then
     ok "Node 已就绪: $("$node" -v 2>/dev/null)（$node）"
-    return 0
+    return "$NAV_OK"
   fi
   warn "未检测到 Node 20+（系统 PATH 与 mk 私有 Node 都查过了）"
-  if ask_yes_no "是否安装私有 Node ${NODE_VERSION}？" "Y"; then
-    info "已同意安装，稍后由后台安装任务完成"
-    return 0
+  step_yes_no "是否安装私有 Node ${NODE_VERSION}？" "Y"; rc=$?
+  case "$rc" in
+    "$NAV_OK") info "已同意安装，稍后由后台安装任务完成"; return "$NAV_OK" ;;
+    "$NAV_BACK") (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL" ;;
+    "$NAV_CANCEL") return "$NAV_CANCEL" ;;
+    *) error "用户拒绝安装 Node，退出安装任务"; return "$NAV_CANCEL" ;;
+  esac
+}
+
+unsigned_permission() {
+  local wizard="${1:-0}" ans=""
+  if (( AUTO_YES == 1 )); then
+    BG_UNSIGNED=1
+    return "$NAV_OK"
   fi
-  error "用户拒绝安装 Node，退出安装任务"
-  return 1
+  printf '%s%s%s' "$C_YELLOW" \
+    "当前 Release 没有源码包签名，继续安装将无法验签。输入 y 继续，其他输入或回车取消；" "$C_RESET"
+  printf '%s（0=上一步，q=主菜单）%s: ' "$C_DIM" "$C_RESET"
+  IFS= read -r ans || ans=""
+  case "$ans" in
+    0) (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL" ;;
+    q|Q) return "$NAV_CANCEL" ;;
+    y|Y) BG_UNSIGNED=1; return "$NAV_OK" ;;
+    *) return "$NAV_CANCEL" ;;
+  esac
 }
 
 node_supported() {
@@ -915,20 +972,37 @@ valid_host() {
 }
 
 configure_network() {
-  if ! ask_yes_no "是否修改控制台端口 / 监听地址？" "N"; then
-    BG_PORT=8787
-    BG_HOST="0.0.0.0"
-    info "使用默认：端口 8787，监听 0.0.0.0"
-    return 0
+  local wizard="${1:-0}" rc p h
+  if (( AUTO_YES == 1 )); then
+    BG_PORT="${BG_PORT:-8787}"
+    BG_HOST="${BG_HOST:-0.0.0.0}"
+    return "$NAV_OK"
   fi
-  local p h
-  read_choice p "控制台端口（留空或非法则 8787）"
+  step_yes_no "是否修改控制台端口 / 监听地址？" "N"; rc=$?
+  case "$rc" in
+    "$NAV_BACK") (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL" ;;
+    "$NAV_CANCEL") return "$NAV_CANCEL" ;;
+    "$NAV_NO")
+      BG_PORT=8787
+      BG_HOST="0.0.0.0"
+      info "使用默认：端口 8787，监听 0.0.0.0"
+      return "$NAV_OK"
+      ;;
+  esac
+  read_choice p "控制台端口（回车保持 ${BG_PORT}，非法则 8787）"
+  if [[ "$p" == "0" ]]; then (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL"; fi
+  [[ "$p" == "q" || "$p" == "Q" ]] && return "$NAV_CANCEL"
+  [[ -z "$p" ]] && p="$BG_PORT"
   valid_port "$p" || { warn "端口无效，使用 8787"; p=8787; }
-  read_choice h "监听地址（留空或非法则 0.0.0.0）"
+  read_choice h "监听地址（回车保持 ${BG_HOST}，非法则 0.0.0.0）"
+  if [[ "$h" == "0" ]]; then (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL"; fi
+  [[ "$h" == "q" || "$h" == "Q" ]] && return "$NAV_CANCEL"
+  [[ -z "$h" ]] && h="$BG_HOST"
   valid_host "$h" || { warn "监听地址无效，使用 0.0.0.0"; h="0.0.0.0"; }
   BG_PORT="$((10#$p))"
   BG_HOST="$h"
   ok "已设置：端口 $BG_PORT，监听 $BG_HOST"
+  return "$NAV_OK"
 }
 
 write_network_config() {
@@ -1307,72 +1381,130 @@ show_status() {
 # ---------------------------------------------------------------------------
 # 安装 / 更新 / 卸载 / 自更新
 # ---------------------------------------------------------------------------
-do_install() {
-  local edition="" tag="" log=""
-  if [[ -n "$CLI_EDITION" ]]; then
-    edition="$CLI_EDITION"
+WIZ_EDITION=""
+wizard_edition() {
+  ui_title "安装咔咔珂"
+  ui_item 1 "源码版（需 Node，支持后台在线更新）"
+  if is_portable_supported; then
+    ui_item 2 "便携版（内置 Node，Linux x64）"
   else
-    ui_title "安装咔咔珂"
-    ui_item 1 "源码版（需 Node，支持后台在线更新）"
-    if is_portable_supported; then
-      ui_item 2 "便携版（内置 Node，Linux x64）"
-    else
-      ui_item 2 "便携版（当前架构不支持）"
-    fi
-    ui_item 0 "取消"
-    ui_line
-    read_choice edition "请选择版本形态"
-    case "$edition" in
-      1) edition="source" ;;
-      2) if is_portable_supported; then edition="portable"; else error "当前架构不支持便携版"; return 1; fi ;;
-      *) info "已取消"; return 0 ;;
+    ui_item 2 "便携版（当前架构不支持）"
+  fi
+  ui_line
+  nav_hint
+  local c=""
+  read_choice c "请选择版本形态"
+  case "$c" in
+    1) WIZ_EDITION="source" ;;
+    2) if is_portable_supported; then WIZ_EDITION="portable"; else error "当前架构不支持便携版"; return "$NAV_CANCEL"; fi ;;
+    0) return "$NAV_BACK" ;;
+    q|Q) return "$NAV_CANCEL" ;;
+    *) WIZ_EDITION="${WIZ_EDITION:-source}" ;;
+  esac
+  return "$NAV_OK"
+}
+
+# 根据当前版本形态与 CLI 参数决定下一步，CLI 指定的步骤自动跳过
+wizard_next_step() {
+  local cur="$1" nxt="" skip=0
+  case "$cur" in
+    edition)  [[ "$WIZ_EDITION" == "source" ]] && nxt=node || nxt=mirror ;;
+    node)     nxt=unsigned ;;
+    unsigned) nxt=mirror ;;
+    mirror)   nxt=channel ;;
+    channel)  nxt=tag ;;
+    tag)      nxt=network ;;
+    network)  nxt=confirm ;;
+    *)        nxt=done ;;
+  esac
+  while [[ "$nxt" != "done" ]]; do
+    skip=0
+    case "$nxt" in
+      mirror)  [[ -n "$CLI_MIRROR" ]] && skip=1 ;;
+      channel) [[ -n "$CLI_TAG" ]] && skip=1 ;;
+      tag)     [[ -n "$CLI_TAG" ]] && skip=1 ;;
     esac
-  fi
-  [[ "$edition" == "source" || "$edition" == "portable" ]] || { error "未知版本形态: $edition"; return 1; }
+    (( skip )) || break
+    case "$nxt" in
+      mirror)  nxt=channel ;;
+      channel) nxt=tag ;;
+      tag)     nxt=network ;;
+    esac
+  done
+  printf '%s' "$nxt"
+}
 
-  if [[ "$edition" == "source" ]]; then
-    node_permission || return 1
-    if (( AUTO_YES == 1 )); then
-      BG_UNSIGNED=1
-    else
-      local ans=""
-      printf '%s%s%s' "$C_YELLOW" \
-        "当前 Release 没有源码包签名，继续安装将无法验签。输入 y 继续，其他输入或回车取消：" "$C_RESET"
-      IFS= read -r ans || ans=""
-      if [[ "$ans" =~ ^[Yy]$ ]]; then
-        BG_UNSIGNED=1
+do_install() {
+  local edition="" tag="" log="" channel="stable" rc=0 cur="edition" nxt="" idx=0
+  local -a HIST=()
+
+  WIZ_EDITION=""
+  [[ -n "$CLI_MIRROR" ]] && SELECTED_MIRROR="$CLI_MIRROR"
+  [[ -n "$CLI_TAG" ]] && tag="$CLI_TAG"
+
+  while [[ "$cur" != "done" ]]; do
+    rc="$NAV_OK"
+    case "$cur" in
+      edition)
+        if [[ -n "$CLI_EDITION" ]]; then
+          WIZ_EDITION="$CLI_EDITION"
+        else
+          wizard_edition || rc=$?
+        fi
+        ;;
+      node)     node_permission 1 || rc=$? ;;
+      unsigned) unsigned_permission 1 || rc=$? ;;
+      mirror)
+        if [[ -n "$CLI_MIRROR" ]]; then
+          SELECTED_MIRROR="$CLI_MIRROR"
+        else
+          choose_mirror 1 || rc=$?
+        fi
+        ;;
+      channel)
+        if [[ -z "$CLI_TAG" ]]; then choose_release_channel 1 || rc=$?; fi
+        [[ $WANT_PRERELEASE -eq 1 ]] && channel="prerelease" || channel="stable"
+        ;;
+      tag)
+        if [[ -n "$CLI_TAG" ]]; then
+          tag="$CLI_TAG"
+        else
+          pick_tag tag "$channel" 1 || rc=$?
+        fi
+        ;;
+      network)  configure_network 1 || rc=$? ;;
+      confirm)
+        if [[ -e "$KAKAKE_HOME" && -n "$(ls -A "$KAKAKE_HOME" 2>/dev/null)" ]]; then
+          step_yes_no "目录 $KAKAKE_HOME 非空，继续会覆盖应用文件（保留数据）？" "N" || rc=$?
+          if (( rc == NAV_NO )); then info "已取消安装"; return 0; fi
+        fi
+        ;;
+    esac
+
+    if (( rc == NAV_BACK )); then
+      if (( ${#HIST[@]} > 0 )); then
+        idx=$(( ${#HIST[@]} - 1 ))
+        cur="${HIST[$idx]}"
+        unset "HIST[$idx]"
+        HIST=("${HIST[@]}")
       else
-        BG_UNSIGNED=0
+        info "已取消安装"
+        return 0
       fi
+      continue
     fi
-  else
-    BG_UNSIGNED=0
-  fi
-
-  if [[ -n "$CLI_MIRROR" ]]; then
-    SELECTED_MIRROR="$CLI_MIRROR"
-  else
-    choose_mirror
-  fi
-
-  if [[ -n "$CLI_TAG" ]]; then
-    tag="$CLI_TAG"
-  else
-    choose_release_channel
-    local channel="stable"
-    (( WANT_PRERELEASE == 1 )) && channel="prerelease"
-    pick_tag tag "$channel" || return 0
-  fi
-  info "目标版本: $tag"
-
-  configure_network
-
-  if [[ -e "$KAKAKE_HOME" && -n "$(ls -A "$KAKAKE_HOME" 2>/dev/null)" ]]; then
-    if ! ask_yes_no "目录 $KAKAKE_HOME 非空，继续会覆盖应用文件（保留数据）？" "N"; then
-      info "已取消"
+    if (( rc == NAV_CANCEL )); then
+      info "已取消安装"
       return 0
     fi
-  fi
+    HIST+=("$cur")
+    cur="$(wizard_next_step "$cur")"
+  done
+
+  edition="$WIZ_EDITION"
+  [[ "$edition" == "source" || "$edition" == "portable" ]] || { error "未知版本形态: $edition"; return 1; }
+  [[ "$edition" == "source" ]] || BG_UNSIGNED=0
+  info "目标版本: $tag"
 
   mkdir -p "$KAKAKE_HOME" 2>/dev/null || true
   log="$KAKAKE_HOME/install.log"
@@ -1451,21 +1583,61 @@ do_update() {
     error "未检测到已安装的咔咔珂，请先 --install"
     return 1
   fi
-  local edition="$CURRENT_EDITION" tag=""
+  local edition="$CURRENT_EDITION" tag="" channel="stable" rc=0 cur="mirror" nxt="" idx=0
+  local -a HIST=()
 
-  if [[ -n "$CLI_MIRROR" ]]; then
-    SELECTED_MIRROR="$CLI_MIRROR"
-  else
-    choose_mirror
-  fi
-  if [[ -n "$CLI_TAG" ]]; then
-    tag="$CLI_TAG"
-  else
-    choose_release_channel
-    local channel="stable"
-    (( WANT_PRERELEASE == 1 )) && channel="prerelease"
-    pick_tag tag "$channel" || return 0
-  fi
+  [[ -n "$CLI_MIRROR" ]] && SELECTED_MIRROR="$CLI_MIRROR"
+  [[ -n "$CLI_TAG" ]] && tag="$CLI_TAG"
+
+  while [[ "$cur" != "done" ]]; do
+    rc="$NAV_OK"
+    case "$cur" in
+      mirror)
+        if [[ -n "$CLI_MIRROR" ]]; then
+          SELECTED_MIRROR="$CLI_MIRROR"
+        else
+          choose_mirror 1 || rc=$?
+        fi
+        ;;
+      channel)
+        if [[ -z "$CLI_TAG" ]]; then choose_release_channel 1 || rc=$?; fi
+        [[ $WANT_PRERELEASE -eq 1 ]] && channel="prerelease" || channel="stable"
+        ;;
+      tag)
+        if [[ -n "$CLI_TAG" ]]; then
+          tag="$CLI_TAG"
+        else
+          pick_tag tag "$channel" 1 || rc=$?
+        fi
+        ;;
+    esac
+
+    if (( rc == NAV_BACK )); then
+      if (( ${#HIST[@]} > 0 )); then
+        idx=$(( ${#HIST[@]} - 1 ))
+        cur="${HIST[$idx]}"
+        unset "HIST[$idx]"
+        HIST=("${HIST[@]}")
+      else
+        info "已取消更新"
+        return 0
+      fi
+      continue
+    fi
+    if (( rc == NAV_CANCEL )); then
+      info "已取消更新"
+      return 0
+    fi
+    HIST+=("$cur")
+    case "$cur" in
+      mirror)  nxt="channel" ;;
+      channel) nxt="tag" ;;
+      *)       nxt="done" ;;
+    esac
+    [[ "$nxt" == "channel" && -n "$CLI_TAG" ]] && nxt="tag"
+    [[ "$nxt" == "tag" && -n "$CLI_TAG" ]] && nxt="done"
+    cur="$nxt"
+  done
 
   if [[ "$(current_version)" == "${tag#v}" || "$(current_version)" == "$tag" ]]; then
     warn "当前已是 $tag，仍将继续重装"
