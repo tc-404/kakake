@@ -95,7 +95,7 @@ Web 控制台默认监听 `0.0.0.0:8787`。控制台端口与 OneBot 监听端�
 
 ## 开发
 
-后端为 Node.js + NestJS + TypeScript，前端为 Vite + React，实时通信用 `ws`。需要 Node ≥ 20，推荐 22 LTS。
+后端为 Node.js + NestJS + TypeScript，前端为 Vite + React，实时通信用 `ws`。需要 Node ≥ 20，推荐 24 LTS。安装脚本只在找不到 Node 20+ 时才询问安装私有 Node 24.23.0，放在 `/opt/kakake-node`（不塞进应用目录）；便携版内置 24.23.0。
 
 ```bash
 npm install

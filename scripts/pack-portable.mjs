@@ -6,7 +6,7 @@
  *
  * 用法: node scripts/pack-portable.mjs
  * 环境变量:
- *   KAKAKE_PORTABLE_NODE=v22.23.4  指定内置 Node 版本（需带 v 前缀）
+ *   KAKAKE_PORTABLE_NODE=v24.23.0  指定内置 Node 版本（需带 v 前缀）
  *   KAKAKE_NODE_MIRROR=https://npmmirror.com/mirrors/node  优先镜像（默认会回退国内镜像）
  *   KAKAKE_PACK_VERBOSE=1  直通子进程原始输出（不用转轮，便于排查构建/安装报错）
  *   KAKAKE_PACK_PLAIN=1 / NO_COLOR=1  关闭颜色与动画（纯文本，适合日志重定向 / CI）
@@ -79,8 +79,8 @@ function resolveNpmCli() {
   return null;
 }
 
-/** 内置运行时：Node 22 LTS。选 22 线是因为官方 2026-10 安全修复只发了 26.x/24.x/22.x，20.x 已 EOL 且无补丁 */
-const NODE_VER = String(process.env.KAKAKE_PORTABLE_NODE || 'v22.23.4').trim();
+/** 内置运行时：Node 24 LTS 最新稳定版。22 线不再内置，统一走 24.x */
+const NODE_VER = String(process.env.KAKAKE_PORTABLE_NODE || 'v24.23.0').trim();
 
 const WIN_NAME = `node-${NODE_VER}-win-x64`;
 const LINUX_NAME = `node-${NODE_VER}-linux-x64`;
@@ -1343,7 +1343,7 @@ function dirFileSizeMb(file) {
 
 async function runMain() {
   ensureNodeVersion();
-  if (!NODE_VER.startsWith('v')) fail('KAKAKE_PORTABLE_NODE 需形如 v22.23.4');
+  if (!NODE_VER.startsWith('v')) fail('KAKAKE_PORTABLE_NODE 需形如 v24.23.0');
 
   banner();
   mkdirp(DIST);

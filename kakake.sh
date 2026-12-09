@@ -22,7 +22,7 @@ readonly RAW_BASE="https://raw.githubusercontent.com/${GH_REPO}/main"
 readonly UPDATE_URL="${RAW_BASE}/kakake.sh"
 readonly SIGN_KEY_ID="kakake-2026"
 readonly SIGN_PUB_B64='MCowBQYDK2VwAyEAi8HqXWglxnFU9wRglCCd468qC9gFbNEK9juVix+4sK8='
-readonly NODE_VERSION="22.23.4"
+readonly NODE_VERSION="24.23.0"
 
 # 可由命令行覆盖
 CLI_EDITION=""
@@ -31,9 +31,13 @@ CLI_MIRROR=""
 CLI_YES=0
 CLI_ALLOW_UNSIGNED=0
 WANT_PRERELEASE=0
+WANT_REPO_HEAD=0
+REPO_BRANCH="${KAKAKE_REPO_BRANCH:-main}"
 BG_PORT=8787
 BG_HOST="0.0.0.0"
 BG_UNSIGNED=0
+NODE_HOME="${KAKAKE_NODE_HOME:-}"
+LEGACY_KAKAKE_HOME="${HOME:-/root}/kakake"
 
 SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]}")"
 IS_TERMUX=0
@@ -199,8 +203,17 @@ detect_env() {
     if [[ $EUID -eq 0 ]]; then
       KAKAKE_HOME="/opt/kakake"
     else
-      KAKAKE_HOME="${HOME:-/root}/kakake"
+      KAKAKE_HOME="${LEGACY_KAKAKE_HOME}"
       warn "未指定 KAKAKE_HOME，使用用户目录: $KAKAKE_HOME（系统服务安装建议 sudo）"
+    fi
+  fi
+
+  # 私有 Node 独立于应用目录，统一放 /opt/kakake-node（非 root 退回用户目录）
+  if [[ -z "$NODE_HOME" ]]; then
+    if [[ $EUID -eq 0 && -d /opt ]]; then
+      NODE_HOME="/opt/kakake-node"
+    else
+      NODE_HOME="${HOME:-/root}/.local/kakake-node"
     fi
   fi
 
@@ -413,22 +426,36 @@ choose_mirror() {
 }
 
 choose_release_channel() {
-  local wizard="${1:-0}"
+  local wizard="${1:-0}" repo_opt=0 c=""
+  [[ "${WIZ_EDITION:-}" == "source" ]] && repo_opt=1
   ui_title "选择下载版本"
   ui_item 1 "最新正式版"
   ui_item 2 "最新 beta / rc 版（非正式发布）"
+  if (( repo_opt )); then
+    ui_item 3 "最新仓库（${REPO_BRANCH} 分支最新代码，未发布、无签名）"
+  fi
   ui_line
   (( wizard )) && nav_hint
-  local c=""
-  read_choice c "请选择 [1-2]"
+  read_choice c "请选择 [1-2$([[ $repo_opt -eq 1 ]] && printf ',3')]"
   case "$c" in
     0) (( wizard )) && return "$NAV_BACK" ;;
     q|Q) (( wizard )) && return "$NAV_CANCEL" ;;
-    2) WANT_PRERELEASE=1 ;;
-    1) WANT_PRERELEASE=0 ;;
+    3)
+      if (( repo_opt )); then
+        WANT_REPO_HEAD=1; WANT_PRERELEASE=0
+      else
+        warn "便携版不支持仓库 HEAD，保持当前选择"
+      fi
+      ;;
+    2) WANT_REPO_HEAD=0; WANT_PRERELEASE=1 ;;
+    1) WANT_REPO_HEAD=0; WANT_PRERELEASE=0 ;;
     *) : ;;
   esac
-  ui_kv "版本通道" "$([[ $WANT_PRERELEASE -eq 1 ]] && printf '预发布 beta/rc' || printf '正式版')"
+  if (( WANT_REPO_HEAD )); then
+    ui_kv "版本通道" "最新仓库 ${REPO_BRANCH}（未发布代码）"
+  else
+    ui_kv "版本通道" "$([[ $WANT_PRERELEASE -eq 1 ]] && printf '预发布 beta/rc' || printf '正式版')"
+  fi
   return "$NAV_OK"
 }
 
@@ -649,6 +676,7 @@ NODE
 
 prepare_package() {
   local edition="$1" tag="$2" asset="" url="" sig_url="" ext="" fallback=0
+  local sig_file="$WORK_TMP/package.sig"
   PKG_UNSIGNED=0
 
   if [[ "$edition" == "source" ]]; then
@@ -661,9 +689,22 @@ prepare_package() {
 
   PKG_FILE="$WORK_TMP/package.$ext"
   PKG_FORMAT="$ext"
+
+  # 仓库 HEAD：直接取默认分支的源码归档，不走 Release，也没有签名。
+  if (( WANT_REPO_HEAD )); then
+    url="$(prefix_url "https://github.com/${GH_REPO}/archive/refs/heads/${REPO_BRANCH}.tar.gz")"
+    progress_bar 10 "准备下载"
+    http_download "$url" "$PKG_FILE" "下载仓库 ${REPO_BRANCH} 最新代码" || return 1
+    : > "$sig_file"
+    progress_bar 40 "仓库归档下载完成"
+    progress_bar 50 "仓库归档无签名"
+    verify_signature "$PKG_FILE" "$sig_file" || return 1
+    progress_bar 58 "无签名归档已确认"
+    return 0
+  fi
+
   url="$(prefixed_release_url "$tag" "$asset")"
   sig_url="${url}.sig"
-  local sig_file="$WORK_TMP/package.sig"
 
   progress_bar 10 "准备下载"
   if ! http_download "$url" "$PKG_FILE" "下载 ${tag} ${edition} 包"; then
@@ -775,6 +816,36 @@ restore_user_data() {
   return 0
 }
 
+# 跨目录安装时，把老版 MK 脚本（~/kakake）或旧专属脚本（/opt/kakake）
+# 的用户数据搬到新目录。目标目录已有的同名数据优先保留，绝不覆盖、不删除。
+migrate_existing_data() {
+  local target="$1" src d has
+  local -a candidates=("/opt/kakake" "${LEGACY_KAKAKE_HOME}")
+  for src in "${candidates[@]}"; do
+    [[ -d "$src" && "$src" != "$target" ]] || continue
+    has=0
+    for d in "${PROTECTED_DIRS[@]}"; do
+      [[ -e "$src/$d" ]] && { has=1; break; }
+    done
+    (( has )) || continue
+    info "检测到旧安装目录 $src，正在迁移用户数据到 $target"
+    mkdir -p "$target" 2>/dev/null || true
+    for d in "${PROTECTED_DIRS[@]}"; do
+      [[ -e "$src/$d" ]] || continue
+      if [[ -e "$target/$d" ]]; then
+        info "$d 已存在于目标目录，保留目标版本"
+        continue
+      fi
+      if cp -a "$src/$d" "$target/$d" 2>/dev/null; then
+        ok "已迁移 $d（旧目录原数据保留）"
+      else
+        warn "迁移 $d 失败，旧数据仍在 $src/$d"
+      fi
+    done
+  done
+  return 0
+}
+
 fix_perms() {
   [[ -f "$KAKAKE_HOME/start.sh" ]] && chmod +x "$KAKAKE_HOME/start.sh" 2>/dev/null || true
   [[ -f "$KAKAKE_HOME/启动.sh" ]] && chmod +x "$KAKAKE_HOME/启动.sh" 2>/dev/null || true
@@ -826,6 +897,7 @@ apply_package() {
 # ---------------------------------------------------------------------------
 node_bin_path() {
   local -a candidates=(
+    "$NODE_HOME/bin/node"
     "$KAKAKE_HOME/.kakake-node/bin/node"
     "/usr/local/lib/mk-tools/nodejs/bin/node"
     "/usr/lib/mk-tools/nodejs/bin/node"
@@ -846,12 +918,31 @@ node_bin_path() {
   printf ''
 }
 
-# 安装源码版前先探测（含 mk 私有 Node）；确定没有 20+ 时询问是否安装。
+# 老版本把私有 Node 塞在应用目录的 .kakake-node，新版本统一放 NODE_HOME。
+migrate_legacy_node() {
+  local legacy
+  [[ -x "$NODE_HOME/bin/node" ]] && return 0
+  for legacy in "$KAKAKE_HOME/.kakake-node" "${LEGACY_KAKAKE_HOME}/.kakake-node" "/opt/kakake/.kakake-node"; do
+    [[ -x "$legacy/bin/node" && "$legacy" != "$NODE_HOME" ]] || continue
+    mkdir -p "$(dirname "$NODE_HOME")" 2>/dev/null || true
+    if mv "$legacy" "$NODE_HOME" 2>/dev/null; then
+      ok "私有 Node 已从 $legacy 迁移到 $NODE_HOME"
+    else
+      warn "私有 Node 迁移失败，仍留在 $legacy"
+    fi
+    return 0
+  done
+  return 0
+}
+
+# 安装源码版前先探测（含 mk 私有 Node）：有 Node 20+ 只建议、不询问；
+# 只有完全找不到 Node 20+ 时才问是否装私有 24。
 node_permission() {
   local wizard="${1:-0}" node rc
   node="$(node_bin_path)"
   if node_supported "$node"; then
     ok "Node 已就绪: $("$node" -v 2>/dev/null)（$node）"
+    info "建议版本 Node ${NODE_VERSION}；当前运行时可用，不询问安装"
     return "$NAV_OK"
   fi
   warn "未检测到 Node 20+（系统 PATH 与 mk 私有 Node 都查过了）"
@@ -870,8 +961,10 @@ unsigned_permission() {
     BG_UNSIGNED=1
     return "$NAV_OK"
   fi
+  local reason="当前 Release 没有源码包签名，继续安装将无法验签。"
+  (( WANT_REPO_HEAD )) && reason="仓库 ${REPO_BRANCH} 分支归档没有签名，继续安装将无法验签。"
   printf '%s%s%s' "$C_YELLOW" \
-    "当前 Release 没有源码包签名，继续安装将无法验签。输入 y 继续，其他输入或回车取消；" "$C_RESET"
+    "${reason}输入 y 继续，其他输入或回车取消；" "$C_RESET"
   printf '%s（0=上一步，q=主菜单）%s: ' "$C_DIM" "$C_RESET"
   IFS= read -r ans || ans=""
   case "$ans" in
@@ -914,7 +1007,7 @@ ensure_node() {
   esac
 
   local tarball="node-v${NODE_VERSION}-linux-${node_arch}.tar.gz"
-  local dest="$KAKAKE_HOME/.kakake-node"
+  local dest="$NODE_HOME"
   local tmp="$WORK_TMP/$tarball"
   local base url ok_dl=0 b
 
@@ -1037,12 +1130,17 @@ PY
 
 install_script_and_command() {
   local target="$KAKAKE_HOME/kakake.sh" wrapper=""
+  mkdir -p "$KAKAKE_HOME" 2>/dev/null || true
   if [[ -f "$SELF_PATH" && "$SELF_PATH" != "$target" ]]; then
     install -m 755 "$SELF_PATH" "$target" 2>/dev/null || {
       cp -a "$SELF_PATH" "$target" 2>/dev/null || warn "复制脚本到 $target 失败"
     }
   fi
-  [[ -f "$target" ]] && chmod +x "$target" 2>/dev/null || true
+  if [[ ! -f "$target" ]]; then
+    error "找不到脚本 $target，未创建 kakake 命令"
+    return 1
+  fi
+  chmod +x "$target" 2>/dev/null || true
 
   if [[ $EUID -eq 0 && -d /usr/local/bin ]]; then
     wrapper="/usr/local/bin/kakake"
@@ -1050,11 +1148,16 @@ install_script_and_command() {
     mkdir -p "${HOME:-/root}/.local/bin" 2>/dev/null || true
     wrapper="${HOME:-/root}/.local/bin/kakake"
   fi
-  cat > "$wrapper" <<EOF
-#!/bin/sh
+  local kh_q nh_q
+  printf -v kh_q '%q' "$KAKAKE_HOME"
+  printf -v nh_q '%q' "$NODE_HOME"
+  cat > "$wrapper" <<EOF || { error "无法写入 $wrapper"; return 1; }
+#!/bin/bash
+export KAKAKE_HOME=${kh_q}
+export KAKAKE_NODE_HOME=${nh_q}
 exec /bin/bash "$target" "\$@"
 EOF
-  chmod +x "$wrapper" 2>/dev/null || true
+  chmod +x "$wrapper" 2>/dev/null || { error "无法设置 $wrapper 可执行权限"; return 1; }
   ok "命令已安装: kakake -> $target（$wrapper）"
 }
 
@@ -1381,6 +1484,36 @@ show_status() {
 # ---------------------------------------------------------------------------
 # 安装 / 更新 / 卸载 / 自更新
 # ---------------------------------------------------------------------------
+choose_home() {
+  local c="" legacy="${LEGACY_KAKAKE_HOME}"
+  if (( AUTO_YES == 1 )); then
+    [[ -n "$KAKAKE_HOME" ]] || KAKAKE_HOME="/opt/kakake"
+    ok "安装目录: $KAKAKE_HOME（--yes，使用默认/环境变量）"
+    return "$NAV_OK"
+  fi
+  ui_title "选择安装目录"
+  ui_kv "默认" "/opt/kakake（推荐，系统级）"
+  ui_item 1 "/opt/kakake（默认）"
+  ui_item 2 "$legacy（兼容老版 MK 脚本用户）"
+  ui_item 3 "自定义绝对路径"
+  ui_line
+  nav_hint
+  read_choice c "请选择 [1-3]"
+  case "$c" in
+    1) KAKAKE_HOME="/opt/kakake" ;;
+    2) KAKAKE_HOME="$legacy" ;;
+    3)
+      read_choice KAKAKE_HOME "请输入绝对路径"
+      [[ "$KAKAKE_HOME" == /* ]] || { warn "必须是绝对路径，已返回上一步"; return "$NAV_BACK"; }
+      ;;
+    0) return "$NAV_BACK" ;;
+    q|Q) return "$NAV_CANCEL" ;;
+    *) KAKAKE_HOME="/opt/kakake" ;;
+  esac
+  ok "安装目录: $KAKAKE_HOME"
+  return "$NAV_OK"
+}
+
 WIZ_EDITION=""
 wizard_edition() {
   ui_title "安装咔咔珂"
@@ -1408,11 +1541,12 @@ wizard_edition() {
 wizard_next_step() {
   local cur="$1" nxt="" skip=0
   case "$cur" in
+    home)     nxt=edition ;;
     edition)  [[ "$WIZ_EDITION" == "source" ]] && nxt=node || nxt=mirror ;;
-    node)     nxt=unsigned ;;
-    unsigned) nxt=mirror ;;
+    node)     nxt=mirror ;;
     mirror)   nxt=channel ;;
-    channel)  nxt=tag ;;
+    channel)  if [[ "$WIZ_EDITION" == "source" && $WANT_REPO_HEAD -eq 0 ]]; then nxt=unsigned; else nxt=tag; fi ;;
+    unsigned) nxt=tag ;;
     tag)      nxt=network ;;
     network)  nxt=confirm ;;
     *)        nxt=done ;;
@@ -1422,7 +1556,7 @@ wizard_next_step() {
     case "$nxt" in
       mirror)  [[ -n "$CLI_MIRROR" ]] && skip=1 ;;
       channel) [[ -n "$CLI_TAG" ]] && skip=1 ;;
-      tag)     [[ -n "$CLI_TAG" ]] && skip=1 ;;
+      tag)     [[ -n "$CLI_TAG" || $WANT_REPO_HEAD -eq 1 ]] && skip=1 ;;
     esac
     (( skip )) || break
     case "$nxt" in
@@ -1435,7 +1569,7 @@ wizard_next_step() {
 }
 
 do_install() {
-  local edition="" tag="" log="" channel="stable" rc=0 cur="edition" nxt="" idx=0
+  local edition="" tag="" log="" channel="stable" rc=0 cur="home" nxt="" idx=0
   local -a HIST=()
 
   WIZ_EDITION=""
@@ -1445,6 +1579,7 @@ do_install() {
   while [[ "$cur" != "done" ]]; do
     rc="$NAV_OK"
     case "$cur" in
+      home)     choose_home || rc=$? ;;
       edition)
         if [[ -n "$CLI_EDITION" ]]; then
           WIZ_EDITION="$CLI_EDITION"
@@ -1463,7 +1598,9 @@ do_install() {
         ;;
       channel)
         if [[ -z "$CLI_TAG" ]]; then choose_release_channel 1 || rc=$?; fi
-        [[ $WANT_PRERELEASE -eq 1 ]] && channel="prerelease" || channel="stable"
+        # 仓库 HEAD 天生无签名：在这里一次性征得同意，后面不再重复问 Release 签名
+        if (( rc == NAV_OK && WANT_REPO_HEAD )); then unsigned_permission 1 || rc=$?; fi
+        if (( WANT_REPO_HEAD )); then channel="repo-head"; elif [[ $WANT_PRERELEASE -eq 1 ]]; then channel="prerelease"; else channel="stable"; fi
         ;;
       tag)
         if [[ -n "$CLI_TAG" ]]; then
@@ -1476,7 +1613,7 @@ do_install() {
       confirm)
         if [[ -e "$KAKAKE_HOME" && -n "$(ls -A "$KAKAKE_HOME" 2>/dev/null)" ]]; then
           step_yes_no "目录 $KAKAKE_HOME 非空，继续会覆盖应用文件（保留数据）？" "N" || rc=$?
-          if (( rc == NAV_NO )); then info "已取消安装"; return 0; fi
+          if (( rc == NAV_NO )); then info "已取消安装，返回主菜单（脚本未退出）"; return 0; fi
         fi
         ;;
     esac
@@ -1503,14 +1640,22 @@ do_install() {
 
   edition="$WIZ_EDITION"
   [[ "$edition" == "source" || "$edition" == "portable" ]] || { error "未知版本形态: $edition"; return 1; }
-  [[ "$edition" == "source" ]] || BG_UNSIGNED=0
+  [[ "$edition" == "source" ]] || { BG_UNSIGNED=0; WANT_REPO_HEAD=0; }
+  if (( WANT_REPO_HEAD )); then
+    tag="repo-head"
+  fi
   info "目标版本: $tag"
 
   mkdir -p "$KAKAKE_HOME" 2>/dev/null || true
+  migrate_existing_data "$KAKAKE_HOME"
+  migrate_legacy_node
   log="$KAKAKE_HOME/install.log"
   : > "$log" 2>/dev/null || log="${TMPDIR:-/tmp}/kakake-install.$$.log"
   printf 'running\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
   write_network_config || warn "写入网络配置失败"
+  # 命令必须在后台任务启动前就位：否则脚本刚提示“输入 kakake 查看进度”，
+  # 用户敲命令时后台安装还没走到 install_script_and_command，必然 command not found。
+  install_script_and_command || warn "kakake 命令未就绪，可用 bash $SELF_PATH 呼出菜单"
 
   progress_bar 5 "后台安装已启动"
   local -a envs=(
@@ -1521,6 +1666,10 @@ do_install() {
     "KAKAKE_BG_PORT=$BG_PORT"
     "KAKAKE_BG_HOST=$BG_HOST"
     "KAKAKE_BG_UNSIGNED=$BG_UNSIGNED"
+    "KAKAKE_HOME=$KAKAKE_HOME"
+    "KAKAKE_NODE_HOME=$NODE_HOME"
+    "KAKAKE_BG_REPO_HEAD=$WANT_REPO_HEAD"
+    "KAKAKE_BG_BRANCH=$REPO_BRANCH"
   )
   if command -v setsid >/dev/null 2>&1; then
     setsid "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
@@ -1529,7 +1678,7 @@ do_install() {
   fi
   disown 2>/dev/null || true
   ok "安装任务已在后台启动，日志: $log"
-  ok "输入 kakake 呼出菜单，选「控制」查看进度"
+  ok "输入 kakake（或 bash $SELF_PATH）呼出菜单，选「控制」查看进度"
 }
 
 do_background_install() {
@@ -1540,6 +1689,8 @@ do_background_install() {
   BG_PORT="${KAKAKE_BG_PORT:-8787}"
   BG_HOST="${KAKAKE_BG_HOST:-0.0.0.0}"
   BG_UNSIGNED="${KAKAKE_BG_UNSIGNED:-0}"
+  WANT_REPO_HEAD="${KAKAKE_BG_REPO_HEAD:-0}"
+  REPO_BRANCH="${KAKAKE_BG_BRANCH:-main}"
   AUTO_YES=1
   ALLOW_UNSIGNED="$BG_UNSIGNED"
 
@@ -1562,6 +1713,7 @@ do_background_install() {
   }
 
   if [[ "$edition" == "source" ]]; then
+    migrate_legacy_node
     ensure_node || warn "Node 未就绪，请在「控制」菜单重试"
     run_bootstrap_dry || warn "依赖/构建检查未通过，详见 install.log"
   fi
@@ -1585,6 +1737,8 @@ do_update() {
   fi
   local edition="$CURRENT_EDITION" tag="" channel="stable" rc=0 cur="mirror" nxt="" idx=0
   local -a HIST=()
+  WIZ_EDITION="$edition"
+  WANT_REPO_HEAD=0
 
   [[ -n "$CLI_MIRROR" ]] && SELECTED_MIRROR="$CLI_MIRROR"
   [[ -n "$CLI_TAG" ]] && tag="$CLI_TAG"
@@ -1601,7 +1755,11 @@ do_update() {
         ;;
       channel)
         if [[ -z "$CLI_TAG" ]]; then choose_release_channel 1 || rc=$?; fi
-        [[ $WANT_PRERELEASE -eq 1 ]] && channel="prerelease" || channel="stable"
+        if (( rc == NAV_OK && WANT_REPO_HEAD )); then
+          unsigned_permission 1 || rc=$?
+          ALLOW_UNSIGNED="$BG_UNSIGNED"
+        fi
+        if (( WANT_REPO_HEAD )); then channel="repo-head"; elif [[ $WANT_PRERELEASE -eq 1 ]]; then channel="prerelease"; else channel="stable"; fi
         ;;
       tag)
         if [[ -n "$CLI_TAG" ]]; then
@@ -1635,10 +1793,11 @@ do_update() {
       *)       nxt="done" ;;
     esac
     [[ "$nxt" == "channel" && -n "$CLI_TAG" ]] && nxt="tag"
-    [[ "$nxt" == "tag" && -n "$CLI_TAG" ]] && nxt="done"
+    [[ "$nxt" == "tag" && ( -n "$CLI_TAG" || $WANT_REPO_HEAD -eq 1 ) ]] && nxt="done"
     cur="$nxt"
   done
 
+  (( WANT_REPO_HEAD )) && tag="repo-head"
   if [[ "$(current_version)" == "${tag#v}" || "$(current_version)" == "$tag" ]]; then
     warn "当前已是 $tag，仍将继续重装"
   fi
@@ -1925,6 +2084,7 @@ kakake.sh v${SCRIPT_VERSION} —— 咔咔珂专属安装与管理脚本
 
 环境变量:
   KAKAKE_HOME    安装目录（默认 root: /opt/kakake，普通用户: \$HOME/kakake）
+  KAKAKE_NODE_HOME 私有 Node 目录（默认 root: /opt/kakake-node）
   NO_COLOR=1     关闭彩色输出
 EOF
 }

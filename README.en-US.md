@@ -2,7 +2,7 @@
 
 [![version](https://img.shields.io/badge/version-0.7.1--beta.2-2dd4bf?style=flat-square)](../../releases)
 [![download](https://img.shields.io/badge/Download-Releases-0ea5e9?style=flat-square&logo=github&logoColor=white)](../../releases/latest)
-[![Node](https://img.shields.io/badge/Node-%E2%89%A5%2020%20%C2%B7%2022%20LTS%20recommended-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Node](https://img.shields.io/badge/Node-%E2%89%A5%2020%20%C2%B7%2024%20LTS-3c873a?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20x64%20portable%20%7C%20macOS%20source--only-64748b?style=flat-square)](#requirements)
 [![QQ group](https://img.shields.io/badge/QQ_Group-955682835-1e90ff?style=flat-square&logo=tencentqq&logoColor=white)](https://qm.qq.com/q/ja7l7wLSjC)
 
@@ -57,7 +57,7 @@ Kakake is a TypeScript **plugin platform framework**: deploy locally, operate vi
 
 ## Requirements
 
-- **Node.js** ≥ 20 (**22 LTS recommended**: Node 20 is EOL with no more security patches; the portable builds bundle Node 22)
+- **Node.js ≥ 20 (24 LTS recommended)**. The installer only asks to install a private Node 24.23.0 when no Node 20+ is found; it lives in `/opt/kakake-node`, not inside the app directory. Portable builds bundle 24.23.0.
 - Dependency management is unified on **npm** (bundled with Node, no extra install)
 - Windows / Linux / macOS all run the source version; **portable builds are provided for Windows / Linux x64 only** — on macOS, run from source
 - On Windows just double-click `start.bat`
@@ -74,7 +74,7 @@ Optional companions:
 
 ### Windows
 
-1. Install [Node.js 22 LTS](https://nodejs.org/) (20 is the minimum)
+1. Install [Node.js 24 LTS (recommended)](https://nodejs.org/) — 20+ is the minimum
 2. Double-click `start.bat` in the project root
 3. Open the console in a browser (default `http://127.0.0.1:8787`)
 4. Set / use the login key as prompted to enter the admin panel
@@ -94,7 +94,7 @@ On a dev machine (with Node installed), double-click **`打包.bat`** — it bui
 
 Both output folders are zipped automatically under the same name, ready to distribute.
 
-The portable build bundles the official Node 22 LTS runtime, so **end users don't need Node installed**. It is independent of the source version's `start.bat` / `start.sh` (which rely on system Node + bootstrap).
+The portable build bundles the official Node 24 LTS runtime (24.23.0), so **end users don't need Node installed**. It is independent of the source version's `start.bat` / `start.sh` (which rely on system Node + bootstrap).
 
 > ⚠️ **Important note on updates**
 >
