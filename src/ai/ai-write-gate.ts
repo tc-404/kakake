@@ -51,6 +51,11 @@ interface GateStore {
 
 let store: GateStore | null = null;
 
+/** 仅供测试：清空内存缓存，下一次访问从磁盘重读，避免测试恢复文件后内存态回写覆盖 */
+export function resetWriteGateCacheForTests(): void {
+  store = null;
+}
+
 function loadStore(): GateStore {
   if (store) return store;
   try {

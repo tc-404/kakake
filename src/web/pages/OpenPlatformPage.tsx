@@ -53,12 +53,15 @@ function DauChart({ daily }: { daily: Array<{ date: string; count: number }> }) 
   return (
     <div className="flex h-20 items-end gap-1.5">
       {daily.map((d) => (
-        <div key={d.date} className="flex min-w-0 flex-1 flex-col items-center gap-1">
-          <div
-            className="w-full max-w-8 rounded-t-[3px] bg-gradient-to-t from-teal-500/80 to-teal-400/60 transition-[height]"
-            style={{ height: `${Math.max(4, (d.count / max) * 100)}%` }}
-            title={`${d.date}：${d.count}`}
-          />
+        <div key={d.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+          {/* 柱子高度是百分比，父级必须有确定高度，否则浏览器按 auto 解析成 0 */}
+          <div className="flex w-full max-w-8 flex-1 items-end">
+            <div
+              className="w-full rounded-t-[3px] bg-gradient-to-t from-teal-500/80 to-teal-400/60 transition-[height]"
+              style={{ height: `${Math.max(4, (d.count / max) * 100)}%` }}
+              title={`${d.date}：${d.count}`}
+            />
+          </div>
           <span className="truncate text-[9px] text-slate-400">{d.date.slice(5)}</span>
         </div>
       ))}

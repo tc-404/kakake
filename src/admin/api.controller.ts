@@ -11,6 +11,7 @@ import { kakakeApp } from '../kakake-app.js';
 import { configService } from '../core/config.service.js';
 import { getLogs, subscribeLogs, clearLogs, formatLogsAsText, type LogEntry, type LogCategory } from '../core/log-store.js';
 import { parseLogFile } from '../core/log-file-reader.js';
+import { clearLogFiles } from '../core/log-file-writer.js';
 import { PATHS } from '../paths.js';
 import { eventBus } from '../event/event-bus.js';
 import { isDesktopTrustedRequest, isRequestAuthed } from './auth.middleware.js';
@@ -667,6 +668,8 @@ export class ApiController {
   @Post('logs/clear')
   clearLogsApi() {
     clearLogs();
+    // 内存环形缓冲之外的磁盘文件同样要清，否则界面上「清空」后 180MB 历史文件仍在
+    clearLogFiles();
     return { ok: true };
   }
 

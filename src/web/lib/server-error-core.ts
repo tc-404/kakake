@@ -186,7 +186,7 @@ const EXACT: Array<[string, string, string]> = [
   ['压缩 / 解压失败', '压缩 / 解压失败', 'Compression / decompression failed'],
   ['源码包不是有效的 gzip 归档', '源码包不是有效的 gzip 归档', 'The source package is not a valid gzip archive'],
   ['教程 manifest.json 解析失败', '教程 manifest.json 解析失败', 'Failed to parse the guide manifest.json'],
-  ['未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / YouTube / X（推特）/ Telegram）', '未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / YouTube / X（推特）/ Telegram）', 'Unrecognized platform (supported: Bilibili / Douyin / Xiaohongshu / Kuaishou / TikTok / YouTube / X / Telegram)'],
+  ['未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / X（推特）/ Telegram）', '未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / X（推特）/ Telegram）', 'Unrecognized platform (supported: Bilibili / Douyin / Xiaohongshu / Kuaishou / TikTok / X / Telegram)'],
   ['请输入链接或含链接的文本', '请输入链接或含链接的文本', 'Please enter a link or text containing a link'],
   // B站 412：出口 IP 被风控。原文里刻意不带「HTTP 412」字样，
   // 否则会被下面的「HTTP (\d{3})」规则改写成「服务端返回 HTTP 412」，丢掉后半句可操作建议。

@@ -354,7 +354,7 @@ export interface StoreComment {
   created_at_label: string;
 }
 
-export type MediaPlatform = 'blbl' | 'dy' | 'xhs' | 'ks' | 'tt' | 'yt' | 'x' | 'tg';
+export type MediaPlatform = 'blbl' | 'dy' | 'xhs' | 'ks' | 'tt' | 'x' | 'tg';
 export type MediaType = 'video' | 'image' | 'live' | 'animated' | 'unknown';
 
 export interface MediaStats {

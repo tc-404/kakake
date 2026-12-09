@@ -1,16 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { exec } from 'node:child_process';
 import { PATHS } from '../paths.js';
 import { configService } from '../core/config.service.js';
-import { checkPath, audit, MAX_READ_BYTES, isSensitiveRel } from './ai-security.js';
+import { checkPath, audit, MAX_READ_BYTES, isSensitiveRel, AI_WORK_DIR_REL } from './ai-security.js';
 import { truncSafe } from './ai-text.js';
 import { stageWrite } from './ai-write-gate.js';
+import { requestExecAuth, isAutoApproved, type ExecDecision } from './ai-exec-gate.js';
 import type { FileChange } from './ai-session.js';
 
 /**
- * AI 文件工具集：list_dir / read_file / write_file / edit_file / search_text
- * 一律先过安全层，操作与拒绝都写审计。刻意不提供删除与命令执行类工具。
+ * AI 工具集：
+ * - 文件类 list_dir / read_file / write_file / edit_file / search_text 先过安全层，操作与拒绝都写审计；
+ * - http_request 允许自由调接口；
+ * - run_command 执行命令/脚本，工作目录锁在 data/AI_data/，且必须经用户授权。
  */
+
+/** 命令执行目录：AI 专属工作区，绝不落到项目其它位置 */
+const EXEC_CWD = path.join(PATHS.root, ...AI_WORK_DIR_REL.split('/'));
+const EXEC_TIMEOUT_MS = 60_000;
+const EXEC_MAX_OUTPUT = 40_000;
+const HTTP_TIMEOUT_MS = 30_000;
+const HTTP_MAX_BODY = 200_000;
 
 /** diff 行：`+` 新增 / `-` 删除 / `=` 未变（含「……」折叠标记） */
 export interface DiffLine {
@@ -336,6 +347,151 @@ export function runTool(name: string, args: Record<string, unknown>, sessionId: 
   } catch (err) {
     return fail(name, argPath, sessionId, err instanceof Error ? err.message : String(err));
   }
+}
+
+/** 工具执行结果携带的授权事件（供 agent 转发到 SSE） */
+export interface AsyncToolResult extends ToolResult {
+  events?: Record<string, unknown>[];
+}
+
+/**
+ * http_request：自由发起 HTTP(S) 请求。
+ * 只允许 http/https，禁止 file:// 等协议；响应体截断到 HTTP_MAX_BODY。
+ */
+export async function httpRequestTool(args: Record<string, unknown>, sessionId: string): Promise<ToolResult> {
+  const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return fail('http_request', rawUrl, sessionId, 'url 不是合法地址');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return fail('http_request', rawUrl, sessionId, '只允许 http/https 协议');
+  }
+  const method = typeof args.method === 'string' ? args.method.toUpperCase() : 'GET';
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) {
+    return fail('http_request', rawUrl, sessionId, `不支持的方法 ${method}`);
+  }
+  const headers: Record<string, string> = {};
+  if (args.headers && typeof args.headers === 'object') {
+    for (const [k, v] of Object.entries(args.headers as Record<string, unknown>)) {
+      if (typeof v === 'string') headers[k.slice(0, 120)] = v.slice(0, 4000);
+    }
+  }
+  let body: string | undefined;
+  if (args.body !== undefined && args.body !== null) {
+    body = typeof args.body === 'string' ? args.body : JSON.stringify(args.body);
+    if (body.length > HTTP_MAX_BODY) return fail('http_request', rawUrl, sessionId, '请求体过大');
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), HTTP_TIMEOUT_MS);
+  try {
+    const res = await fetch(u, { method, headers, body, signal: ac.signal, redirect: 'follow' });
+    const text = await res.text();
+    const cut = text.length > HTTP_MAX_BODY;
+    const out = [
+      `HTTP ${res.status} ${res.statusText}`,
+      `URL: ${res.url}`,
+      `响应头: ${JSON.stringify(Object.fromEntries(res.headers.entries()))}`,
+      '',
+      cut ? truncSafe(text, HTTP_MAX_BODY) + `\n……（响应体 ${text.length} 字符，已截断）` : text,
+    ].join('\n');
+    return ok('http_request', rawUrl, sessionId, out);
+  } catch (e) {
+    return fail('http_request', rawUrl, sessionId, `请求失败：${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * run_command：执行命令/脚本。必须经用户授权（本次 / 本会话自动 / 拒绝）。
+ * 工作目录强制锁在 data/AI_data/，命令里出现的路径如果指向项目其它目录由用户自行负责，
+ * 但进程的 cwd 一定是 AI 工作区，脚本产物不会落到别处。
+ */
+export async function runCommandTool(
+  args: Record<string, unknown>,
+  sessionId: string,
+  broadcast: (ev: Record<string, unknown>) => void,
+): Promise<AsyncToolResult> {
+  const command = typeof args.command === 'string' ? args.command.trim() : '';
+  if (!command) return fail('run_command', '', sessionId, '缺少 command 参数');
+  // cwd 锁在 data/AI_data 只限制「默认落点」，命令里的 ../ 仍能读写 plugins/ 等目录，
+  // 一旦写文件就绕过写入确认闸门。这里在弹授权之前先拦掉路径穿越；
+  // 读插件代码请用 read_file（白名单已含 plugins/），写文件请用 write_file 走确认。
+  if (/(?:^|[\s"'`(])[^\s"'`()]*\.\.[\\/]/.test(command)) {
+    return fail(
+      'run_command',
+      command,
+      sessionId,
+      '命令包含 ../ 或 ..\\ 形式的路径穿越，可能写出 AI 工作区并绕过写入确认闸门。'
+        + '读项目内文件请用 read_file，写文件请用 write_file / edit_file，由用户在「待应用改动」面板确认。',
+    );
+  }
+  fs.mkdirSync(EXEC_CWD, { recursive: true });
+
+  let decision: ExecDecision;
+  if (isAutoApproved(sessionId)) {
+    decision = 'session';
+  } else {
+    decision = await requestExecAuth(sessionId, command, broadcast);
+  }
+  if (decision === 'deny') {
+    return { ...fail('run_command', command, sessionId, '用户拒绝了本次命令执行'), events: [{ type: 'exec_auth_resolved', decision: 'deny' }] };
+  }
+
+  const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
+  const out = await new Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean }>((resolve) => {
+    let done = false;
+    const finish = (r: { code: number; stdout: string; stderr: string; timedOut: boolean }) => {
+      if (done) return;
+      done = true;
+      resolve(r);
+    };
+    // 用 exec（内部走 shell -c）而不是 execFile(cmd.exe, ['/d', '/c', command])：
+    // 后者在 Windows 会再给 command 整体加一层引号，把 `python -c "..." ` 里的双引号吃掉，
+    // 明明授权通过、命令也跑了，却报 SyntaxError。交给 shell 自己解析才与模型写命令的直觉一致。
+    const child = exec(
+      command,
+      {
+        cwd: EXEC_CWD,
+        shell,
+        timeout: EXEC_TIMEOUT_MS,
+        maxBuffer: EXEC_MAX_OUTPUT * 2,
+        windowsHide: true,
+        env: { ...process.env, KAKAKE_AI_EXEC: '1' },
+      },
+      (err, stdout, stderr) => {
+        const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: NodeJS.Signals | null }) | null;
+        finish({
+          code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+          stdout: String(stdout || '').slice(0, EXEC_MAX_OUTPUT),
+          stderr: String(stderr || '').slice(0, EXEC_MAX_OUTPUT),
+          timedOut: Boolean(e && (e.code === 'ETIMEDOUT' || (e.killed && e.signal === 'SIGTERM'))),
+        });
+      },
+    );
+    void child;
+  });
+
+  const text = [
+    `工作目录: ${AI_WORK_DIR_REL}/`,
+    `授权方式: ${decision === 'session' ? '本会话自动同意' : '本次同意'}`,
+    `退出码: ${out.code}${out.timedOut ? '（超时）' : ''}`,
+    out.stdout ? `\n--- stdout ---\n${out.stdout}` : '',
+    out.stderr ? `\n--- stderr ---\n${out.stderr}` : '',
+  ].filter(Boolean).join('\n');
+  const events = decision === 'once' ? [{ type: 'exec_auth_resolved', decision: 'once' }] : undefined;
+  return out.code === 0
+    ? { ...ok('run_command', command, sessionId, text), events }
+    : { ...execFail(command, sessionId, text), events };
+}
+
+/** 命令已获授权但退出码非 0：这是执行失败，不是权限拒绝，文案必须区分开 */
+function execFail(command: string, sessionId: string, output: string): ToolResult {
+  audit({ action: 'run_command', relPath: command, ok: false, reason: output, sessionId });
+  return { ok: false, output };
 }
 
 function ok(name: string, rel: string, sessionId: string, output: string): ToolResult {

@@ -8,14 +8,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runTool } from '../src/ai/ai-tools.js';
-import { applyPendingWrites } from '../src/ai/ai-write-gate.js';
+import { runTool, runCommandTool } from '../src/ai/ai-tools.js';
+import { decideExecAuth, requestExecAuth } from '../src/ai/ai-exec-gate.js';
+import { applyPendingWrites, resetWriteGateCacheForTests } from '../src/ai/ai-write-gate.js';
 import { configService } from '../src/core/config.service.js';
 import { PATHS } from '../src/paths.js';
 
 // data/tmp 已列入安全黑名单（框架独占），夹具放 notes 工作目录——它必须保持可写
 const DIR = 'data/notes/ai-tools-test';
 const ABS = path.join(PATHS.root, DIR);
+const GATE_FILE = path.join(PATHS.data, 'ai', 'pending-writes.json');
+const savedGate = fs.existsSync(GATE_FILE) ? fs.readFileSync(GATE_FILE, 'utf-8') : null;
 fs.rmSync(ABS, { recursive: true, force: true });
 fs.mkdirSync(ABS, { recursive: true });
 
@@ -79,14 +82,14 @@ assert.equal(r.change?.kind, 'create');
 assert.equal(r.change?.staged, true, '9: 默认闸门开启，写入应先暂存');
 assert.ok(!fs.existsSync(path.join(ABS, 'w.txt')), '9: 暂存阶段不落盘');
 const applied = applyPendingWrites();
-assert.deepEqual(applied.applied, [`${DIR}/w.txt`], '9: 暂存记录应用成功');
+assert.ok(applied.applied.includes(`${DIR}/w.txt`), '9: 暂存记录应用成功');
 assert.equal(fs.readFileSync(path.join(ABS, 'w.txt'), 'utf-8'), 'hello', '9: 应用后内容才落盘');
 
 r = runTool('edit_file', { path: `${DIR}/w.txt`, oldText: 'hello', newText: 'world' }, 's');
 assert.equal(r.ok, true);
 assert.equal(r.change?.staged, true, '9: 编辑同样先暂存');
 assert.equal(fs.readFileSync(path.join(ABS, 'w.txt'), 'utf-8'), 'hello', '9: 应用前磁盘保持旧值');
-assert.equal(applyPendingWrites().applied.length, 1, '9: 编辑应用成功');
+assert.ok(applyPendingWrites().applied.includes(`${DIR}/w.txt`), '9: 编辑应用成功');
 assert.equal(fs.readFileSync(path.join(ABS, 'w.txt'), 'utf-8'), 'world', '9: 应用后替换生效');
 
 // —— 9b. 关闭闸门（aiWriteConfirm=false）恢复直写行为，工作流与旧版一致 ——
@@ -140,7 +143,51 @@ r = runTool('write_file', { path: 'data/skills/my-skill/SKILL.md', content: '# s
 assert.equal(r.ok, true, '11: 技能包目录必须仍可写（过安全层入暂存）');
 assert.equal(r.change?.staged, true, '11: 未被黑名单拦截，正常进入写入确认流程');
 
+// —— 12. run_command：命令里的嵌套引号必须完整传给解释器（Windows cmd 曾把引号吃掉）——
+const quoteCmd = 'node -e "console.log(\'QUOTE_OK\')"';
+const quoted = await runCommandTool({ command: quoteCmd }, 'quote-test', (ev) => {
+  if (ev.type === 'exec_auth_required' && typeof ev.authId === 'string') {
+    decideExecAuth(ev.authId, 'once', typeof ev.sessionId === 'string' ? ev.sessionId : undefined);
+  }
+});
+assert.equal(quoted.ok, true, '12: 嵌套引号必须完整传给 node，而不是被 Windows cmd 解析掉');
+assert.match(quoted.output, /QUOTE_OK/, '12: 解释器应收到完整源码并输出标记');
+
+// —— 13. 命令已授权但退出码非 0：报「执行失败」，不能再写成「操作被拒绝」——
+const nonzero = await runCommandTool({ command: 'node -e "process.exit(3)"' }, 'exit-code-test', (ev) => {
+  if (ev.type === 'exec_auth_required' && typeof ev.authId === 'string') {
+    decideExecAuth(ev.authId, 'once', typeof ev.sessionId === 'string' ? ev.sessionId : undefined);
+  }
+});
+assert.equal(nonzero.ok, false, '13: 命令退出码非 0 必须判失败');
+assert.match(nonzero.output, /退出码: 3/, '13: 输出应带真实退出码');
+assert.ok(!nonzero.output.includes('操作被拒绝'), '13: 授权已通过的命令执行失败不应误报为权限拒绝');
+
+// —— 13b. run_command 不得用 ../ 跳出 AI 工作区，绕过写入确认闸门 ——
+let escapedAuth = false;
+const escaped = await runCommandTool(
+  { command: 'node --check "..\\..\\plugins\\GF-plugin-tuwen\\index.js"' },
+  'escape-test',
+  (ev) => { if (ev.type === 'exec_auth_required') escapedAuth = true; },
+);
+assert.equal(escaped.ok, false, '13b: 路径穿越命令必须被拦截');
+assert.match(escaped.output, /路径穿越/, '13b: 失败原因应明确指出路径穿越');
+assert.equal(escapedAuth, false, '13b: 拦截发生在授权之前，不应弹出授权窗');
+
+// —— 14. 授权决定必须绑定会话：拿到 id 也不能跨会话替别人放行 ——
+let authId = '';
+const authWait = requestExecAuth('sess-a', 'echo bound', (ev) => {
+  if (ev.type === 'exec_auth_required' && typeof ev.authId === 'string') authId = ev.authId;
+});
+assert.ok(authId, '14: 授权请求应广播 authId');
+assert.equal(decideExecAuth(authId, 'once', 'sess-b'), false, '14: 跨会话决定必须被拒');
+assert.equal(decideExecAuth(authId, 'once', 'sess-a'), true, '14: 本会话决定应生效');
+assert.equal(await authWait, 'once', '14: 等待中的工具应收到 once');
+
 fs.rmSync(ABS, { recursive: true, force: true });
-// 清理闸门持久化：测试产生的暂存/应用记录不留在项目 data/ 里
-fs.rmSync(path.join(PATHS.data, 'ai', 'pending-writes.json'), { force: true });
+// 恢复闸门持久化：只撤掉本次测试产生的记录，绝不删掉用户已有的应用历史
+if (savedGate === null) fs.rmSync(GATE_FILE, { force: true });
+else fs.writeFileSync(GATE_FILE, savedGate, 'utf-8');
+// 文件恢复了还要清内存缓存：否则后续测试模块再 saveStore 会把测试态写回去
+resetWriteGateCacheForTests();
 console.log('文件工具 11 项场景全部通过（含黑名单扩展）');

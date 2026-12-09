@@ -12,8 +12,20 @@ import { PATHS } from '../paths.js';
 /** 可读写的白名单目录（相对项目根） */
 const WRITE_ROOTS = ['plugins', 'plugins_two', 'data', 'log'];
 
-/** 额外只读目录（AI 创作插件、查阅 kakake 使用教程的规范参考，整文件夹只读） */
-const READ_EXTRA_ROOTS = [path.join('使用教程')];
+/**
+ * 额外只读目录（AI 创作插件、查阅 kakake 使用教程与最新版资料的参考，整文件夹只读）。
+ * README / README.en-US 是单文件，也按前缀精确匹配放行；更新记录含版本变动事实，
+ * 让 AI 能核对「当前版本到底有哪些能力」，而不是拿旧教程硬答。
+ */
+const READ_EXTRA_ROOTS = [
+  path.join('使用教程'),
+  path.join('更新记录'),
+  'README.md',
+  'README.en-US.md',
+];
+
+/** AI 专属自由工作区：读写不受敏感目录/文件黑名单限制，脚本与临时产物都落这里 */
+export const AI_WORK_DIR_REL = 'data/AI_data';
 
 /** 敏感文件黑名单（相对项目根，读写均拒绝）：含登录密钥、连接 Token、框架关键配置 */
 const SENSITIVE_FILES = new Set([
@@ -45,6 +57,8 @@ const SENSITIVE_DIRS = ['data/ai', 'data/update-staging', 'data/tmp'];
 
 /** 供 search_text 等逐文件扫描的调用方复用：rel 必须是「/」分隔的项目根相对路径 */
 export function isSensitiveRel(rel: string): boolean {
+  // AI 自己的工作区不敏感，允许 search_text 等逐文件扫描
+  if (rel === AI_WORK_DIR_REL || rel.startsWith(`${AI_WORK_DIR_REL}/`)) return false;
   if (SENSITIVE_FILES.has(rel)) return true;
   return SENSITIVE_DIRS.some((d) => rel === d || rel.startsWith(`${d}/`));
 }
@@ -112,6 +126,13 @@ export function checkPath(input: string, mode: 'read' | 'write'): SecurityCheck 
     }
   }
 
+  // AI 专属工作区：data/AI_data 自建自管，读写与脚本执行都在这里，豁免下面的敏感黑名单。
+  // 注意它和框架独占的 data/ai（小写）是两个完全不同的目录，不能混为一谈。
+  const inAiWorkDir = normRel === AI_WORK_DIR_REL || normRel.startsWith(`${AI_WORK_DIR_REL}/`);
+  if (inAiWorkDir) {
+    return { ok: true, absPath: abs, relPath: normRel, readonly: false };
+  }
+
   // 敏感文件黑名单（读写都拒绝）
   if (SENSITIVE_FILES.has(normRel)) {
     return { ok: false, reason: '该文件包含密钥/Token 或框架关键配置，已被安全策略禁止访问' };
@@ -121,7 +142,13 @@ export function checkPath(input: string, mode: 'read' | 'write'): SecurityCheck 
     return { ok: false, reason: '该目录由框架管理（会话/密钥/更新暂存等），已被安全策略禁止访问' };
   }
 
-  return { ok: true, absPath: abs, relPath: normRel, readonly: mode === 'read' && READ_EXTRA_ROOTS.some((root) => normRel.startsWith(root.split(path.sep).join('/')) && normRel !== root.split(path.sep).join('/')) };
+  // 额外只读根：目录本身或其子项、以及与单文件名精确相等的路径，都标只读。
+  // 旧判定排除了 `normRel === root`（目录本身），对 README.md 这类单文件会误判成可写。
+  const readonly = mode === 'read' && READ_EXTRA_ROOTS.some((root) => {
+    const r = root.split(path.sep).join('/');
+    return normRel === r || normRel.startsWith(`${r}/`);
+  });
+  return { ok: true, absPath: abs, relPath: normRel, readonly };
 }
 
 /** 审计：所有文件操作（含拒绝）落 data/ai/audit/<date>.jsonl */

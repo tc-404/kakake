@@ -17,7 +17,8 @@ import {
   type AiProfile,
 } from './ai-provider.js';
 import { truncSafe, wellFormed } from './ai-text.js';
-import { runTool } from './ai-tools.js';
+import { runTool, httpRequestTool, runCommandTool } from './ai-tools.js';
+import { resetExecAuthTurn, clearExecAuthSession } from './ai-exec-gate.js';
 import { BASE_SYSTEM_PROMPT } from './prompts.js';
 import { skillsSystemPrompt } from './skill-manager.js';
 import {
@@ -198,8 +199,15 @@ export function stopSession(sessionId: string): boolean {
   const r = running.get(sessionId);
   if (!r) return false;
   r.abort.abort();
+  // 停止会话：唤醒该会话挂起的命令授权，避免 SSE 流卡在等待
+  clearExecAuthSession(sessionId);
   return true;
 }
+
+/** 命令执行环境必须写进工具描述，否则模型会默认自己是 Linux/bash，写出 heredoc 之类的命令 */
+const SHELL_HINT = process.platform === 'win32'
+  ? '当前系统 Windows：命令由 cmd.exe 解析，不支持 bash heredoc（<<）和 Linux 绝对路径约定；复杂脚本先用 write_file 写到 data/AI_data/，再执行 "python 脚本名" 或 "node 脚本名"。'
+  : '当前系统类 Unix：命令由 /bin/sh -c 解析；复杂脚本先用 write_file 写到 data/AI_data/，再执行脚本名。';
 
 const TOOL_DEFS: ToolDef[] = [
   {
@@ -261,7 +269,47 @@ const TOOL_DEFS: ToolDef[] = [
       required: ['query'],
     },
   },
+  {
+    name: 'http_request',
+    description: '发起 HTTP(S) 请求调用接口、拉取网页或数据。支持 GET/POST/PUT/PATCH/DELETE/HEAD，可自定义 headers 和 body（字符串或对象自动 JSON 序列化）。返回状态码、响应头与正文（过长会截断）。调接口不必再让用户手动贴结果。',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: '完整 http/https 地址' },
+        method: { type: 'string', description: '请求方法，默认 GET' },
+        headers: { type: 'object', description: '请求头键值对' },
+        body: { type: 'string', description: '请求体；传对象会自动 JSON 序列化' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'run_command',
+    description: '在本机执行命令或脚本（node / python / bash / cmd 等），工作目录固定为 data/AI_data/，脚本请写到该目录下再执行。严禁在命令里用 ../ 或 ..\\ 访问工作区外的文件，也不要写工作区外的项目文件——写文件必须走 write_file / edit_file 并等待用户在「待应用改动」面板确认，否则会绕过确认闸门；读项目内文件用 read_file。执行前会向用户弹授权：同意仅本次、自动同意为当前任务内免询问、拒绝则不执行。有超时与输出上限。' + SHELL_HINT,
+    parameters: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: '要执行的命令字符串' },
+      },
+      required: ['command'],
+    },
+  },
 ];
+
+/**
+ * 统一工具分发：文件类走同步 runTool，高危类（http_request / run_command）走异步。
+ * 返回的 events 由调用方转发到 SSE（授权请求/结果事件）。
+ */
+async function dispatchTool(
+  name: string,
+  args: Record<string, unknown>,
+  sessionId: string,
+  emit: EmitFn,
+): Promise<{ ok: boolean; output: string; change?: import('./ai-session.js').FileChange; events?: Record<string, unknown>[] }> {
+  if (name === 'http_request') return httpRequestTool(args, sessionId);
+  if (name === 'run_command') return runCommandTool(args, sessionId, (ev) => emit(ev as never));
+  return runTool(name, args, sessionId);
+}
 
 /** 原生函数调用模式下的工具约定由请求参数携带；文本协议模式的约定追加在系统提示后 */
 function textProtocolPrompt(): string {
@@ -566,6 +614,8 @@ export async function runTurn(
 
   const abort = new AbortController();
   running.set(sessionId, { abort });
+  // 新一轮任务：重置上一轮的「自动同意」授权，命令执行必须重新询问
+  resetExecAuthTurn(sessionId);
   updateSessionMeta(sessionId, { status: 'running' });
 
   try {
@@ -589,7 +639,7 @@ export async function runTurn(
     /** 只读模式（计划 / 问答）下撤掉写文件工具，双保险：既在系统提示里禁止，也从工具集里移除 */
     const activeTools = mode === 'default'
       ? TOOL_DEFS
-      : TOOL_DEFS.filter((t) => t.name !== 'write_file' && t.name !== 'edit_file');
+      : TOOL_DEFS.filter((t) => !['write_file', 'edit_file', 'run_command'].includes(t.name));
 
     /** 远端压缩：超出水位线的旧消息里，工具结果/长文本只保留开头。
      *  压缩结果一旦生成就不再变化（同一条消息每次压缩结果一致），前缀缓存不受影响。 */
@@ -882,7 +932,8 @@ export async function runTurn(
           if (abort.signal.aborted) throw new Error('已停止');
           hadTool = true;
           emit({ type: 'step_start', index: step, tool: { name: c.name, args: c.args } });
-          const result = runTool(c.name, c.args, sessionId);
+          const result = await dispatchTool(c.name, c.args, sessionId, emit);
+          for (const ev of result.events || []) emit(ev as never);
           emit({ type: 'step_end', index: step, tool: c.name, ok: result.ok, output: truncSafe(result.output, 4000) });
           if (result.change) { turnChanges.push(result.change); emit({ type: 'file_change', change: result.change }); }
           appendMessage(sessionId, {
@@ -904,7 +955,8 @@ export async function runTurn(
         if (abort.signal.aborted) throw new Error('已停止');
         hadTool = true;
         emit({ type: 'step_start', index: step, tool: { name: tc.name, args: tc.args } });
-        const result = runTool(tc.name, tc.args, sessionId);
+        const result = await dispatchTool(tc.name, tc.args, sessionId, emit);
+        for (const ev of result.events || []) emit(ev as never);
         emit({ type: 'step_end', index: step, tool: tc.name, ok: result.ok, output: truncSafe(result.output, 4000) });
         if (result.change) { turnChanges.push(result.change); emit({ type: 'file_change', change: result.change }); }
         appendMessage(sessionId, {

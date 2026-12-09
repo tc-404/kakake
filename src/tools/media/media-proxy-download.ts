@@ -53,9 +53,6 @@ const ALLOWED_HOST_SUFFIXES = [
   'tiktokcdn.com',
   'tiktokcdn-us.com',
   'ibyteimg.com',
-  'googlevideo.com',
-  'ytimg.com',
-  'youtube.com',
   'twimg.com',
   'twimg.co',
   // Telegram 的媒体 CDN（cdn1~cdn5.telesco.pe），视频与图片都在这
@@ -158,9 +155,6 @@ function refererFor(url: URL, platform?: string | null): string {
   }
   if (p === 'tt' || /tiktok|ibyteimg/i.test(url.hostname)) {
     return 'https://www.tiktok.com/';
-  }
-  if (p === 'yt' || /youtube|ytimg|googlevideo/i.test(url.hostname)) {
-    return 'https://www.youtube.com/';
   }
   if (p === 'x' || /twimg|x\.com/i.test(url.hostname)) {
     return 'https://x.com/';
@@ -272,11 +266,12 @@ async function fetchUpstreamMedia(opts: {
   };
   if (opts.range) headers.Range = String(opts.range);
 
-  // twimg（X 的媒体 CDN）与 telesco.pe（Telegram 的媒体 CDN）在国内都无法直连，
-  // 这两个域名必须先走代理，失败再退回直连。
+  // twimg（X）、telesco.pe（Telegram）、TikTok CDN 在国内都无法直连，
+  // 这些域名必须先走代理，失败再退回直连。
   const needsProxy = (
     /(^|\.)twimg\.com$/i.test(target.hostname)
     || /(^|\.)telesco\.pe$/i.test(target.hostname)
+    || /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokv\.com|tiktok\.com)$/i.test(target.hostname)
   ) && proxyConfigured();
   let upstream: Response;
   if (needsProxy) {

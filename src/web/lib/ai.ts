@@ -102,7 +102,7 @@ export interface AiProfile {
 }
 
 export interface AiStreamEvent {
-  type: 'user' | 'delta' | 'thinking' | 'step_start' | 'step_end' | 'file_change' | 'step_retry' | 'step_note' | 'usage' | 'done' | 'error' | '__end';
+  type: 'user' | 'delta' | 'thinking' | 'step_start' | 'step_end' | 'file_change' | 'step_retry' | 'step_note' | 'usage' | 'done' | 'error' | 'exec_auth_required' | '__end';
   text?: string;
   index?: number;
   /** step_retry：当前为第 attempt 次 / 最多 max 次自动重试 */
@@ -118,6 +118,9 @@ export interface AiStreamEvent {
   step?: number;
   turn?: TurnUsage;
   session?: TurnUsage;
+  /** exec_auth_required：命令执行授权请求 */
+  authId?: string;
+  command?: string;
 }
 
 /** 写入确认闸门：暂存中的改动（不含内容本体，diff 已在会话消息里展示过） */
@@ -165,6 +168,13 @@ export const aiApi = {
     req<{ session: AiSessionMeta }>(`/api/ai/sessions/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   deleteSession: (id: string) => req<{ ok: boolean }>(`/api/ai/sessions/${id}`, { method: 'DELETE' }),
   stopSession: (id: string) => req<{ ok: boolean }>(`/api/ai/sessions/${id}/stop`, { method: 'POST' }),
+
+  // —— 命令执行授权：本次 / 本轮任务自动 / 拒绝 ——
+  decideExecAuth: (id: string, decision: 'once' | 'session' | 'deny', sessionId?: string) =>
+    req<{ ok: boolean; message?: string }>(`/api/ai/exec-auth/${id}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, sessionId }),
+    }),
 
   // —— 写入确认闸门：暂存区查看 / 应用 / 放弃 / 回滚 ——
   listPendingWrites: () =>

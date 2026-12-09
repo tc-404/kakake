@@ -275,8 +275,11 @@ registerMessages({
   'ai.maxStepsSaved': { zh: '最大步数已保存', en: 'Max steps saved' },
   'ai.maxStepsSaveFailed': { zh: '最大步数保存失败', en: 'Failed to save max steps' },
 
-  // ───────── 写入确认闸门（待应用改动面板）─────────
-  'ai.pwTitle': { zh: '待应用改动', en: 'Pending changes' },
+  // ───────── 写入确认闸门（顶栏呼唤 + 悬浮台账）─────────
+  'ai.pwPanelTitle': { zh: '写入台账', en: 'Write ledger' },
+  'ai.pwOpen': { zh: '写入台账', en: 'Write ledger' },
+  'ai.pwClose': { zh: '关闭', en: 'Close' },
+  'ai.pwEmpty': { zh: '暂无待应用改动', en: 'No pending changes' },
   'ai.pwHint': {
     zh: 'AI 的写入已暂存，应用后才会真正写入磁盘',
     en: 'AI writes are staged; they only reach disk after you apply them',
@@ -289,9 +292,29 @@ registerMessages({
   'ai.pwApplied': { zh: '已应用', en: 'Applied' },
   'ai.pwReverted': { zh: '已回滚', en: 'Reverted' },
   'ai.pwHistory': { zh: '已应用记录', en: 'Applied history' },
+  'ai.pwCurrentSession': { zh: '本会话', en: 'This session' },
+  'ai.pwOtherSession': { zh: '其他会话', en: 'Other session' },
+  'ai.pwHistoryScope': {
+    zh: '改动台账按项目保留，切换会话不会清空；可回滚任意会话写入的文件',
+    en: 'The change ledger is project-wide and survives session switches; files written by any session can be rolled back here',
+  },
   'ai.pwRevert': { zh: '回滚', en: 'Revert' },
   'ai.pwEmptyFailed': { zh: '部分改动应用失败', en: 'Some changes failed to apply' },
   'ai.pwGateOff': { zh: '写入确认已关闭（直写模式）', en: 'Write confirmation is off (direct write)' },
   'ai.pwCreate': { zh: '新建', en: 'Create' },
   'ai.pwModify': { zh: '修改', en: 'Modify' },
+
+  // ───────── 命令执行授权 ─────────
+  'ai.execAuthTitle': { zh: '命令执行授权', en: 'Command execution approval' },
+  'ai.execAuthHint': {
+    zh: '智能助手请求执行以下命令。请选择授权范围；工作目录固定为 data/AI_data/。',
+    en: 'The assistant requests to run the following command. Choose an approval scope; working directory is locked to data/AI_data/.',
+  },
+  'ai.execAuthOnce': { zh: '同意（仅本次）', en: 'Allow (this time)' },
+  'ai.execAuthSession': { zh: '自动同意（本轮任务）', en: 'Auto-allow (this task)' },
+  'ai.execAuthDeny': { zh: '拒绝', en: 'Deny' },
+  'ai.execAuthWarn': {
+    zh: '命令将在本机执行，请确认内容可信后再授权。',
+    en: 'The command runs on this machine. Confirm it is safe before approving.',
+  },
 });

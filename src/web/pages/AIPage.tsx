@@ -1,6 +1,6 @@
 import { Fragment, UIEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  ArrowLeft, ArrowDown, ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, FileText, Loader2, Pencil, Plus,
+  ArrowLeft, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ClipboardList, Copy, FileText, Loader2, Puzzle, Pencil, Plus,
   RotateCcw, Settings2, CheckCircle2, XCircle, Trash2, X, RefreshCw, Folder, FolderOpen,
   Square, Image as ImageIcon,
 } from 'lucide-react';
@@ -23,7 +23,7 @@ import {
 import { Combobox } from '@/components/ui/combobox';
 import { MarkdownContent } from '@/components/markdown-content';
 import { PromptBar } from '@/components/prompt-bar';
-import { AiPendingWritesPanel } from '@/components/ai-pending-writes';
+import { AiPendingWritesPanel, useAiWritesLedger } from '@/components/ai-pending-writes';
 import { usePageHeader } from '@/components/header-actions';
 import { effectiveBackgroundPreset, getAppearanceSnapshot, subscribeAppearance } from '@/lib/appearance';
 import { getDeviceTier, subscribeDeviceTier } from '@/lib/device-tier';
@@ -40,6 +40,22 @@ import {
 } from '@/lib/ai-attach';
 import { useT } from '@/lib/i18n';
 import { errText, resText, svcText } from '@/lib/server-error';
+
+/**
+ * 智能助手头像：与「插件总览」里本地插件无图标时的兜底头像保持一致——圆形 Puzzle。
+ * 不随 busy 转圈：运行中与否由旁边的状态文案体现，头像本身恒定，避免一闪一闪的转圈圈。
+ */
+function AiAvatar({ size = 'sm' }: { size?: 'xs' | 'sm' | 'lg' }) {
+  const box = size === 'lg'
+    ? 'h-12 w-12 max-sm:h-10 max-sm:w-10'
+    : size === 'sm' ? 'h-9 w-9' : 'h-6 w-6';
+  const icon = size === 'lg' ? 'h-6 w-6' : size === 'sm' ? 'h-4 w-4' : 'h-3.5 w-3.5';
+  return (
+    <div className={cn('flex shrink-0 items-center justify-center rounded-full bg-foreground text-background', box)}>
+      <Puzzle className={icon} />
+    </div>
+  );
+}
 
 /** 会话内渲染块：来自持久化消息或实时流 */
 interface StepBlock {
@@ -1049,6 +1065,9 @@ export default function AIPage() {
   const [deleteTarget, setDeleteTarget] = useState<AiSessionMeta | null>(null);
   /** 新会话首次访问：弹出「准备干什么」选择（内置人设 / 自由模式），选完即关闭，不再出现 */
   const [modePicker, setModePicker] = useState<{ id: string } | null>(null);
+  /** 命令执行授权弹窗：SSE 收到 exec_auth_required 时入队，逐条让用户决定 */
+  const [execAuthQueue, setExecAuthQueue] = useState<Array<{ id: string; sessionId: string; command: string }>>([]);
+  const [execAuthBusy, setExecAuthBusy] = useState(false);
   // 过程时间线：文本 / 工具卡 / 思考 / 重试 按发生顺序排列，到点定格
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [errorText, setErrorText] = useState('');
@@ -1065,22 +1084,21 @@ export default function AIPage() {
   // 底部输入区（悬浮玻璃层）：实测高度，用于给消息滚动区让出等价底部留白，
   // 让消息能滚到输入区「背后」透过玻璃显示，而不是被切在输入区上缘。
   const composerRef = useRef<HTMLDivElement | null>(null);
-  // 计费条 / 排队条 等动态块单独包一层，量高后从 composerH 中扣掉
-  const composerExtraRef = useRef<HTMLDivElement | null>(null);
+  // 计费条 / 排队条 / 写入台账等动态块单独包一层，便于整体控制间距与滚动
   const [composerH, setComposerH] = useState(104);
   // 用户是否贴在底部：输出过程中上滑查看历史时，不被自动滚底强行拽回
   const atBottomRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
-  // 只量「稳定底座」：玻璃整体高度 − 动态块（计费条 / 排队条）高度。
-  // 否则刷新出实时用量时计费条一出现就把 composerH 顶高约 60px，底部预留位凭空多出一段，
-  // 正是「无任务时正常、刷新新数据后多出 60px」的根因。扣掉动态块后 composerH 恒定，
-  // 计费条照常显示（消息本就从玻璃背后透出），但不再撑大底部预留位。
+  // 量 composer 的实际总高度作为底部留白，动态块（写入台账 / 用量条 / 排队条）也算进去。
+  // 此前把动态块高度从 composerH 里扣掉，让消息从玻璃背后透出；但面板一出现，
+  // 消息就钻到面板后面，和输入区视觉上叠成一层，台账和用量条还会盖住最后一条消息。
+  // 现在留白按真实高度算，块出现/消失由 ResizeObserver 与 useLayoutEffect 实时同步，
+  // 不会再出现「刷新新数据后凭空多出 60px」——那次的根因是没有实时测量，不是扣块本身。
   const measureComposer = useCallback(() => {
     const el = composerRef.current;
     if (!el) return;
-    const extra = composerExtraRef.current;
-    const base = el.offsetHeight - (extra ? extra.offsetHeight : 0);
-    setComposerH(base > 0 ? base : el.offsetHeight);
+    const h = el.offsetHeight;
+    setComposerH(h > 0 ? h : 104);
   }, []);
   // 实时测量输入区高度，给滚动区底部留白 = 输入区高度 + 间距，
   // 这样最后一条消息可以完整停在输入区上方，且滚动时消息会从输入区玻璃「背后」穿过。
@@ -1148,6 +1166,11 @@ export default function AIPage() {
    * 用深度计数才能准确判断「真的离开了整个容器」。
    */
   const dragDepth = useRef(0);
+  /** 写入台账：角标与悬浮窗共用一份状态，面板关闭时轮询仍继续 */
+  const writesLedger = useAiWritesLedger();
+  const [writesOpen, setWritesOpen] = useState(false);
+  /** 角标只数「还能操作的」：待应用 + 未回滚的已应用记录 */
+  const writesBadge = writesLedger.pending.length + writesLedger.revertable.length;
 
   /**
    * 服务端是否仍在跑本轮。
@@ -1171,9 +1194,27 @@ export default function AIPage() {
     measureComposer();
   }, [liveUsage, measureComposer]);
 
-  // 两种视图都注入全局置顶栏：会话视图多一个返回键，配置按钮始终在全局顶栏右上角
-  usePageHeader(() => (
-    view === 'chat'
+  // 两种视图都注入全局置顶栏：会话视图多一个返回键；写入台账与配置按钮始终在右上角
+  usePageHeader(() => {
+    const writesButton = (
+      <Button
+        variant="ghost"
+        size="icon"
+        className="relative h-8 w-8"
+        title={t('ai.pwOpen')}
+        aria-label={t('ai.pwOpen')}
+        data-tour="ai-writes-ledger"
+        onClick={() => setWritesOpen(true)}
+      >
+        <ClipboardList className="h-4 w-4" />
+        {writesBadge > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-teal-500 px-0.5 text-[9px] font-semibold leading-none text-white">
+            {writesBadge > 99 ? '99+' : writesBadge}
+          </span>
+        )}
+      </Button>
+    );
+    return view === 'chat'
       ? {
           title: session?.title || t('ai.conversation'),
           leading: (
@@ -1191,6 +1232,7 @@ export default function AIPage() {
           actions: (
             <>
               {busy && <Loader2 className="mr-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-teal-500" />}
+              {writesButton}
               <Button variant="ghost" size="icon" className="h-8 w-8" title={t('ai.upstreamConfig')} aria-label={t('ai.upstreamConfig')} data-tour="ai-config" onClick={() => setConfigOpen(true)}>
                 <Settings2 className="h-4 w-4" />
               </Button>
@@ -1200,13 +1242,16 @@ export default function AIPage() {
       : {
           title: 'AI',
           actions: (
-            <Button variant="ghost" size="icon" className="h-8 w-8" title={t('ai.upstreamConfig')} aria-label={t('ai.upstreamConfig')} data-tour="ai-config" onClick={() => setConfigOpen(true)}>
-              <Settings2 className="h-4 w-4" />
-            </Button>
+            <>
+              {writesButton}
+              <Button variant="ghost" size="icon" className="h-8 w-8" title={t('ai.upstreamConfig')} aria-label={t('ai.upstreamConfig')} data-tour="ai-config" onClick={() => setConfigOpen(true)}>
+                <Settings2 className="h-4 w-4" />
+              </Button>
+            </>
           ),
-        }
+        };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [view, session?.title, busy]);
+  }, [view, session?.title, busy, writesBadge, t]);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -1298,12 +1343,19 @@ export default function AIPage() {
     }
   };
 
+  // 2 秒进度轮询会反复拉同一份会话；内容没变时跳过 setState，
+  // 否则整张消息列表（Markdown / StepCard / 文件网格）每 2 秒全量重算，长时间执行会越来越卡。
+  const sessionJsonRef = useRef('');
   const loadSession = useCallback(async (id: string): Promise<AiSessionFull | null> => {
     try {
       const r = await aiApi.getSession(id);
-      setSession(r.session);
-      // 会话累计用量以落库消息为准（刷新 / 切回都靠它恢复）
-      setBaseUsage(sumUsage(r.session.messages));
+      const json = JSON.stringify(r.session);
+      if (json !== sessionJsonRef.current) {
+        sessionJsonRef.current = json;
+        setSession(r.session);
+        // 会话累计用量以落库消息为准（刷新 / 切回都靠它恢复）
+        setBaseUsage(sumUsage(r.session.messages));
+      }
       // 顺带把服务端权威的运行标记同步进运行列表：刷新后靠它把界面恢复成「执行中」
       setServerRunningIds((prev) => {
         const has = prev.includes(id);
@@ -1389,6 +1441,10 @@ export default function AIPage() {
     setTimeline([]);
     setErrorText('');
     setTurnOutcome(null);
+    // 挂起的命令授权属于当前这一轮流：换会话 / 停止 / 新一轮开始都必须清掉，
+    // 否则旧会话的授权弹窗会跟着切换到新会话，用户点同意时请求早已超时。
+    setExecAuthQueue([]);
+    setExecAuthBusy(false);
     // 实时用量归零：此后统一显示落库的会话累计，避免两套数字打架
     setStreamUsage(null);
   };
@@ -1731,6 +1787,12 @@ export default function AIPage() {
       const handler = (ev: AiStreamEvent) => {
         const toolName = typeof ev.tool === 'string' ? ev.tool : ev.tool?.name || '';
         switch (ev.type) {
+          case 'exec_auth_required':
+            // 命令执行授权：入队弹窗，后端会等待用户回传决定后才继续工具调用
+            if (ev.authId && ev.command) {
+              setExecAuthQueue((q) => [...q, { id: ev.authId!, sessionId: ev.sessionId || '', command: ev.command! }]);
+            }
+            break;
           case 'delta':
             if (ev.text) pushText(ev.text);
             break;
@@ -2013,9 +2075,7 @@ export default function AIPage() {
           return (
             <div key={`ai-${idxs[0]}`} className="mb-3">
               <div className="mb-1 flex items-center gap-1.5 px-0.5">
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
-                  <Bot className="h-3.5 w-3.5" />
-                </div>
+                <AiAvatar size="xs" />
                 <span className="text-xs font-medium text-muted-foreground">{t('ai.assistant')}</span>
               </div>
               <div className="kk-bubble rounded-2xl px-3 py-2.5">
@@ -2098,6 +2158,14 @@ export default function AIPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* 写入台账：由顶栏按钮呼唤，悬浮在全局界面之上；关闭后不占任何布局高度 */}
+      <AiPendingWritesPanel
+        currentSessionId={activeId}
+        open={writesOpen}
+        onClose={() => setWritesOpen(false)}
+        ledger={writesLedger}
+      />
     </>
   );
 
@@ -2126,9 +2194,7 @@ export default function AIPage() {
                 onKeyDown={(e) => { if (e.key === 'Enter') openSession(s.id); }}
                 className="group flex cursor-pointer items-center gap-2.5 rounded-xl border border-[rgb(var(--kk-comp-rgb)/0.38)] px-2.5 py-2.5 hover:border-[rgb(var(--kk-comp-rgb)/0.7)] hover:bg-white/60"
               >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
-                  <Bot className="h-4 w-4" />
-                </div>
+                <AiAvatar size="sm" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-sm text-slate-800">{s.title}</span>
@@ -2150,10 +2216,8 @@ export default function AIPage() {
           })}
           {!sessions.length && (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-              <div className="flex h-12 w-12 max-sm:h-10 max-sm:w-10 items-center justify-center rounded-2xl bg-foreground text-background">
-                <Bot className="h-6 w-6" />
-              </div>
-              <div className="text-xs text-slate-400">{t('ai.noConversations')}</div>
+            <AiAvatar size="lg" />
+            <div className="text-xs text-slate-400">{t('ai.noConversations')}</div>
             </div>
           )}
         </div>
@@ -2184,9 +2248,7 @@ export default function AIPage() {
       <div ref={scrollRef} onScroll={onChatScroll} style={{ paddingBottom: composerH + 52 }} className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 md:px-4">
         {!session || !session.messages.length ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-foreground text-background">
-              <Bot className="h-6 w-6" />
-            </div>
+            <AiAvatar size="lg" />
             <div className="max-w-xs text-xs leading-5 text-slate-400">
               {t('ai.howCanIHelp')}
             </div>
@@ -2197,27 +2259,32 @@ export default function AIPage() {
 
         {/* 过程时间线：文本、工具卡、思考/重试节点按发生顺序排列；到点就定格在原位置。
             仅在本轮「正在输出」(running) 时渲染实时时间线，避免与落库后的持久化消息在同一帧重复出现 */}
-        {((running && timeline.length > 0) || errorText || (serverRunning && !running) || busy) && (
+        {((running && timeline.length > 0) || errorText || (serverRunning && !running)) && (
           <div className="mb-3">
-              <div className="mb-1 flex items-center gap-1.5 px-0.5">
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
-                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
-                </div>
-                <span className="text-xs font-medium text-muted-foreground">{t('ai.assistant')}</span>
-              </div>
+            {/* 头像+助手名只在真有本轮实时输出/错误时出现。
+                刷新后本地 timeline 为空、只剩服务端在跑的信号，此时若也画头像，
+                就会和上方 renderMessages 里同一轮的落库卡片各出一个头像，看着像消息被拆成两段。
+                「服务端执行中」是状态提示，不是一条新的助手回复，因此不带头像。 */}
             {((running && timeline.length > 0) || errorText) && (
-              <div className="kk-bubble rounded-2xl px-3 py-2.5">
-                {running && timeline.map((it) => {
-                  if (it.kind === 'text') return <MarkdownContent key={it.id} markdown={it.text} className="text-sm" />;
-                  if (it.kind === 'step') return <StepCard key={it.id} step={it.step} />;
-                  return <PhaseChip key={it.id} node={it} />;
-                })}
-                {errorText && (
-                  <div className="mt-1.5 break-all rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">
-                    {errorText}
-                  </div>
-                )}
-              </div>
+              <>
+                <div className="mb-1 flex items-center gap-1.5 px-0.5">
+                  <AiAvatar size="xs" />
+                  <span className="text-xs font-medium text-muted-foreground">{t('ai.assistant')}</span>
+                  {running && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-teal-500" />}
+                </div>
+                <div className="kk-bubble rounded-2xl px-3 py-2.5">
+                  {running && timeline.map((it) => {
+                    if (it.kind === 'text') return <MarkdownContent key={it.id} markdown={it.text} className="text-sm" />;
+                    if (it.kind === 'step') return <StepCard key={it.id} step={it.step} />;
+                    return <PhaseChip key={it.id} node={it} />;
+                  })}
+                  {errorText && (
+                    <div className="mt-1.5 break-all rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">
+                      {errorText}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
             {/* 实时耗时 + 会话累计 token：跟着最近内容走，不再有钉在底部的状态条。
                 上游每步回传 usage（OpenAI stream_options.include_usage / Anthropic message_delta），
@@ -2259,12 +2326,10 @@ export default function AIPage() {
           这里改为绝对定位浮在消息滚动区之上：消息可滚动到输入区「背后」透过玻璃显示，
           玻璃的模糊/透明度/阴影由 kk-composer-glass 统一管理，内容文字的清晰度由其参数决定。 */}
       <div ref={composerRef} data-tour="ai-composer" className="kk-composer-glass absolute inset-x-0 bottom-0 z-10 p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:p-3">
-        {/* 底部计费条：放进输入区容器内，与输入框同宽同内缩；自身透明，玻璃由外层 kk-composer-glass 统一提供。
-            计费条与排队条是「动态块」，单独包一层 ref 量高后从 composerH 中扣掉，
-            其出现 / 消失不再改变底部预留位（这正是刷新新数据时凭空多出 60px 的根因）。 */}
-        <div ref={composerExtraRef} className="flex flex-col gap-1.5 pb-1.5">
-        {/* 写入确认闸门：AI 的文件写入先落暂存区，这里应用/放弃/回滚（高度随内容自适应，与排队条同层计量） */}
-        <AiPendingWritesPanel />
+        {/* 底部计费条 / 排队条：放进输入区容器内，与输入框同宽同内缩。
+            这些是「动态块」，出现或消失会改变 composer 高度，由 ResizeObserver 实时量进底部留白，
+            不再让消息钻到它们背后形成重叠。写入台账已移到顶栏呼唤的悬浮窗，不再占用输入区高度。 */}
+        <div className="flex flex-col gap-1.5 pb-1.5">
         {(liveUsage.input + liveUsage.output > 0) && (
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-2xl px-3 py-1.5 text-[11px] text-muted-foreground">
             <span>{t('ai.in')} {fmtTk(liveUsage.input)}</span>
@@ -2536,6 +2601,54 @@ export default function AIPage() {
         }}
       />
 
+      {/* 命令执行授权：一次一条，用户选本次 / 本轮自动 / 拒绝，后端等待回传后才继续 */}
+      <Dialog open={execAuthQueue.length > 0} onOpenChange={() => { /* 必须显式选择，不允许点遮罩关闭 */ }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{t('ai.execAuthTitle')}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">{t('ai.execAuthHint')}</p>
+          {execAuthQueue[0] && (
+            <pre className="kk-scroll max-h-48 overflow-auto rounded-lg bg-foreground/5 p-3 text-xs whitespace-pre-wrap break-all">
+              {execAuthQueue[0].command}
+            </pre>
+          )}
+          <p className="text-xs text-rose-500">{t('ai.execAuthWarn')}</p>
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button variant="outline" disabled={execAuthBusy} onClick={() => {
+              const cur = execAuthQueue[0];
+              if (!cur) return;
+              setExecAuthBusy(true);
+              void aiApi.decideExecAuth(cur.id, 'deny', cur.sessionId)
+                .catch(() => undefined)
+                .finally(() => { setExecAuthBusy(false); setExecAuthQueue((q) => q.slice(1)); });
+            }}>
+              {t('ai.execAuthDeny')}
+            </Button>
+            <Button variant="outline" disabled={execAuthBusy} onClick={() => {
+              const cur = execAuthQueue[0];
+              if (!cur) return;
+              setExecAuthBusy(true);
+              void aiApi.decideExecAuth(cur.id, 'once', cur.sessionId)
+                .catch(() => undefined)
+                .finally(() => { setExecAuthBusy(false); setExecAuthQueue((q) => q.slice(1)); });
+            }}>
+              {t('ai.execAuthOnce')}
+            </Button>
+            <Button disabled={execAuthBusy} onClick={() => {
+              const cur = execAuthQueue[0];
+              if (!cur) return;
+              setExecAuthBusy(true);
+              void aiApi.decideExecAuth(cur.id, 'session', cur.sessionId)
+                .catch(() => undefined)
+                .finally(() => { setExecAuthBusy(false); setExecAuthQueue((q) => q.slice(1)); });
+            }}>
+              {t('ai.execAuthSession')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <ProfileDialog open={configOpen} onOpenChange={onConfigOpenChange} />
       {sessionDialogs}
       {/* 「准备干什么」：新会话首条消息发出后，在会话界面弹出，选内置人设 / 自由模式（关=内置人设，避免卡死） */}
@@ -2557,6 +2670,14 @@ export default function AIPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* 写入台账：由顶栏按钮呼唤，悬浮在全局界面之上；关闭后不占任何布局高度 */}
+      <AiPendingWritesPanel
+        currentSessionId={activeId}
+        open={writesOpen}
+        onClose={() => setWritesOpen(false)}
+        ledger={writesLedger}
+      />
     </div>
   );
 }

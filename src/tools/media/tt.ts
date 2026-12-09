@@ -473,6 +473,27 @@ function formatFromItem(item: Record<string, unknown>, cookie: string): TtApiRes
 }
 
 /**
+ * 网页版拿到的 v16-webapp-prime 直链带 tk=tt_chain_token，
+ * 匿名请求拿不到这个 Cookie，CDN 必然 403。
+ * tikwm 免费接口用它的服务端换一条可下载直链；失败就保留原链接，不影响解析结果。
+ */
+async function fetchTikwmPlayUrl(url: string): Promise<string> {
+  try {
+    const api = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`;
+    const res = await fetchTikTok(api, {
+      method: 'GET',
+      headers: { 'User-Agent': UA_DESKTOP, Accept: 'application/json' },
+    }, FETCH_TIMEOUT_MS);
+    if (!res.ok) return '';
+    const j = await res.json() as { code?: number; data?: { hdplay?: string; play?: string } };
+    if (j?.code !== 0) return '';
+    return String(j?.data?.hdplay || j?.data?.play || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
  * 解析 TikTok 链接（含 www.tiktok.com/t/ 短链）
  */
 export async function parse(urlInput: string): Promise<TtApiResult> {
@@ -577,7 +598,13 @@ export async function parse(urlInput: string): Promise<TtApiResult> {
       return output(404, `解析失败：页面里没有内嵌作品数据（${detail}，通常是被风控或页面结构已变更）`);
     }
 
-    return formatFromItem(item, cookie);
+    const result = formatFromItem(item, cookie);
+    // 视频直链换成 tikwm 的可下载地址；图集本来就能下，不动
+    if (!deadline.expired() && result.code === 200 && result.data?.type === 'video' && result.data.url) {
+      const play = await fetchTikwmPlayUrl(url);
+      if (play) result.data.url = play;
+    }
+    return result;
   } catch (e) {
     return output(500, e instanceof Error ? e.message : '解析失败');
   }

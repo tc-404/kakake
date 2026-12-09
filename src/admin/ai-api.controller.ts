@@ -34,6 +34,7 @@ import {
   discardPendingWrites,
   revertAppliedWrite,
 } from '../ai/ai-write-gate.js';
+import { decideExecAuth, listPendingExecAuth, clearExecAuthSession, type ExecDecision } from '../ai/ai-exec-gate.js';
 import { configService } from '../core/config.service.js';
 import { rootLogger } from '../core/logger.js';
 
@@ -215,6 +216,10 @@ export class AiApiController {
     const heartbeat = setInterval(() => {
       try { res.write(': ping\n\n'); } catch { /* ignore */ }
     }, 15000);
+    // 页面刷新 / 关闭会让 SSE 连接断开，但 runTurn 仍在服务端继续。若此刻正卡在
+    // run_command 的授权等待，弹窗已随页面消失、没人能回传决定，只能干等 5 分钟超时。
+    // 连接断开即按拒绝清理该会话的待授权，让工具立刻往下走，不再僵死。
+    res.on('close', () => clearExecAuthSession(id));
 
     try {
       await runTurn(id, text, write, files, images, mode, activeSkills);
@@ -347,6 +352,30 @@ export class AiApiController {
     const r = this.resolveProfile(body, 'models');
     if (!r.ok) throw new HttpException(r.message, 400);
     return fetchModels(r.profile);
+  }
+
+  // ---------- 命令执行授权闸门 ----------
+
+  /** 当前挂起的命令授权请求（刷新页面后前端可据此恢复弹窗） */
+  @Get('exec-auth/pending')
+  listExecAuthApi() {
+    return { ok: true, pending: listPendingExecAuth() };
+  }
+
+  /**
+   * 回传用户对一次命令执行的决定。
+   * decision: once=仅本次 / session=本轮任务内自动同意 / deny=拒绝
+   */
+  @Post('exec-auth/:id/decide')
+  decideExecAuthApi(@Param('id') id: string, @Body() body: { decision?: string; sessionId?: string } = {}) {
+    const d = String(body.decision || '') as ExecDecision;
+    if (!['once', 'session', 'deny'].includes(d)) throw new HttpException('decision 必须是 once / session / deny', 400);
+    // 带上会话号做二次绑定：即使授权 id 泄露，别的会话也无法替它做决定
+    const sessionId = typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : undefined;
+    const ok = decideExecAuth(id, d, sessionId);
+    if (!ok) return { ok: false, message: '授权请求不存在或已超时' };
+    rootLogger.info(`[AI授权] 命令执行 ${d}：${id}`);
+    return { ok: true };
   }
 
   // ---------- 写入确认闸门（暂存区） ----------

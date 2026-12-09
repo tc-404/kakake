@@ -254,7 +254,7 @@ registerMessages({
   'tour.toolImageEditBody1': { zh: '**图片工具箱**：改分辨率、裁剪、加圆角、压缩体积、转换格式（**PNG / JPEG / WebP**）。', en: '**Image toolbox**: resize, crop, round corners, shrink size, convert format (**PNG / JPEG / WebP**).' },
   'tour.toolImageEditBody2': { zh: '支持**批量**处理，也能指定「目标体积」让它自动逼近——做头像、压图发给别人时省得来回试参数。', en: 'It handles **batches**, and you can set a **target size** it will tune toward — no more trial and error when making avatars or shrinking images to send.' },
   'tour.toolMediaTitle': { zh: '工具 ② 视频解析', en: 'Tool ② media parsing' },
-  'tour.toolMediaBody1': { zh: '**视频解析**：粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / YouTube / X / Telegram 链接。', en: '**Media parsing**: paste Bilibili / Douyin / Xiaohongshu / Kuaishou / TikTok / YouTube / X / Telegram links.' },
+  'tour.toolMediaBody1': { zh: '**视频解析**：粘贴 B站 / 抖音 / 小红书 / 快手 / TikTok / X / Telegram 链接。', en: '**Media parsing**: paste Bilibili / Douyin / Xiaohongshu / Kuaishou / TikTok / X / Telegram links.' },
   'tour.toolMediaBody2': { zh: '解析出标题、封面与直链，方便做下载或转发类插件时取素材。整段分享文案粘进去也认，会自动从里面挖出链接。', en: 'It parses title, cover, and direct link — handy for grabbing material when writing download/forward plugins. Pasting the whole share text also works; it digs the link out.' },
   'tour.toolEncodeTitle': { zh: '工具 ① 常用编码转换', en: 'Tool ① common encoding conversion' },
   'tour.toolEncodeBody1': { zh: '**常用编码转换**：Base64 / Hex / URL / Unicode / 进制 / gzip 等互转。', en: '**Common encoding conversion**: Base64 / Hex / URL / Unicode / base / gzip etc. inter-conversion.' },

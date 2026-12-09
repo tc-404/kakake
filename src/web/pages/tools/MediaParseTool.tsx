@@ -38,7 +38,6 @@ const PLATFORM_LABEL: Record<string, string> = {
   xhs: 'tools.platformXhs',
   ks: 'tools.platformKs',
   tt: 'tools.platformTt',
-  yt: 'tools.platformYt',
   x: 'tools.platformX',
   tg: 'tools.platformTg',
 };
@@ -523,13 +522,9 @@ export default function MediaParseTool() {
             ) : null}
           </div>
 
-          {result.message || result.platform === 'yt' ? (
+          {result.message ? (
             <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-800">
               {result.message}
-              {result.message && result.platform === 'yt' ? ' ' : ''}
-              {result.platform === 'yt'
-                ? t('tools.ytNote')
-                : ''}
             </p>
           ) : null}
 
@@ -635,11 +630,9 @@ export default function MediaParseTool() {
               />
               {videoPlayError ? (
                 <p className="text-xs text-amber-700">
-                  {result.platform === 'yt'
-                    ? t('tools.ytPlayError')
-                    : result.platform === 'tg'
-                      ? t('tools.tgPlayError')
-                      : t('tools.genericPlayError')}
+                  {result.platform === 'tg'
+                    ? t('tools.tgPlayError')
+                    : t('tools.genericPlayError')}
                 </p>
               ) : null}
               <p className="break-all text-xs text-slate-400">{result.videoUrl}</p>

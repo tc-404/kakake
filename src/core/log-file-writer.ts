@@ -148,7 +148,11 @@ export function writeLogToFile(entry: LogEntry): void {
     const levelTag = `${tag}:${String(entry.level || 'info').toUpperCase()}`;
     const prefix = entry.prefix ? `${entry.prefix} ` : '';
     const line = entry.message ? `${prefix}${entry.message}` : prefix.trim();
-    const detail = entry.detail?.trim();
+    // 兜底上限：即使某个调用点绕过 serializeDetail 直接塞大对象，单行也不会再把日志撑到几百 MB
+    const rawDetail = entry.detail?.trim();
+    const detail = rawDetail && rawDetail.length > 4096
+      ? `${rawDetail.slice(0, 4096)}…[已截断 ${rawDetail.length - 4096} 字符]`
+      : rawDetail;
     w.write(detail ? `[${time}] [${levelTag}] ${line} | ${detail}\n` : `[${time}] [${levelTag}] ${line}\n`);
   } catch {
     return;
@@ -167,4 +171,35 @@ export function initLogFiles(): void {
 
 export function closeLogStream(): void {
   for (const key of [...slots.keys()]) dropSlot(key);
+}
+
+/**
+ * 清空磁盘上的日志文件（设置页「清空日志」用）。
+ * 只处理 .log 文件，按账号分目录存放的日志也一并清掉；
+ * 先关掉写句柄再删，删不掉就退化为截断，最后重新打开当天槽位。
+ */
+export function clearLogFiles(): void {
+  closeLogStream();
+  const clearDir = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        clearDir(full);
+      } else if (entry.isFile() && entry.name.endsWith('.log')) {
+        try {
+          fs.unlinkSync(full);
+        } catch {
+          try { fs.truncateSync(full, 0); } catch { /* 文件正被外部占用，跳过 */ }
+        }
+      }
+    }
+  };
+  clearDir(PATHS.log);
+  initLogFiles();
 }

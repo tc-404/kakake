@@ -10,10 +10,9 @@ import { parse as parseXhs } from './xhs.js';
 import { parse as parseKs } from './ks.js';
 import { parse as parseTg } from './tg.js';
 import { parse as parseTt } from './tt.js';
-import { parse as parseYt } from './yt.js';
 import { parse as parseX } from './x.js';
 
-export type MediaPlatform = 'blbl' | 'dy' | 'xhs' | 'ks' | 'tt' | 'yt' | 'x' | 'tg';
+export type MediaPlatform = 'blbl' | 'dy' | 'xhs' | 'ks' | 'tt' | 'x' | 'tg';
 export type MediaType = 'video' | 'image' | 'live' | 'animated' | 'unknown';
 
 /** 背景音乐（快手图集等自带配乐的作品才有） */
@@ -124,12 +123,6 @@ export function detectPlatform(text: string): MediaPlatform | null {
     || /https?:\/\/(?:vm|vt|t)\.tiktok\.com\/[\w-]+/i.test(s)
   ) {
     return 'tt';
-  }
-  if (
-    /https?:\/\/youtu\.be\/[\w-]+/i.test(s)
-    || /https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\//i.test(s)
-  ) {
-    return 'yt';
   }
   // Telegram 公开帖：t.me/<频道>/<帖号>（telegram.me / telegram.dog 是旧别名）。
   // 通常粘贴时没有协议头，所以这里不要求 https://；t.me/s/<频道>/<帖号> 也算。
@@ -269,7 +262,7 @@ async function parseMediaInner(text: string): Promise<NormalizedMediaResult> {
   if (!platform) {
     return emptyResult({
       ok: false,
-      message: '未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / YouTube / X（推特）/ Telegram）',
+      message: '未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / X（推特）/ Telegram）',
     });
   }
 
@@ -416,35 +409,6 @@ async function parseMediaInner(text: string): Promise<NormalizedMediaResult> {
         // 服务端拿到的是 TikTok CDN 的 Cookie，浏览器不需要原文：
         // 换成一次性引用，下载时由服务端自己换回来（见 createCookieRef）
         ...(d.cookie ? { cookie: createCookieRef(String(d.cookie)) } : {}),
-      };
-    }
-
-    if (platform === 'yt') {
-      const r = await parseYt(input);
-      if (r.code !== 200 || !r.data) {
-        return emptyResult({
-          ok: false,
-          platform,
-          message: r.msg || '解析失败',
-        });
-      }
-      const d = r.data;
-      return {
-        ok: true,
-        platform,
-        type: 'video',
-        title: asStr(d.title),
-        author: asStr(d.author),
-        duration: d.duration ?? null,
-        description: '',
-        tags: [],
-        stats: {},
-        cover: asStr(d.cover),
-        videoUrl: asStr(d.url) || null,
-        images: [],
-        liveItems: [],
-        // 只有分离流时的提醒（无音轨）由前端展示
-        ...(d.message ? { message: asStr(d.message) } : {}),
       };
     }
 

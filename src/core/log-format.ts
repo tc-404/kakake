@@ -36,12 +36,44 @@ export function truncateText(text: string, max = TEXT_LIMIT): string {
   return `${s.slice(0, max)}…`;
 }
 
+/**
+ * 日志详情里的长文本摘要：上传接口的 file_data 是整段 base64 文件，
+ * 直接 JSON.stringify 会把几十 MB 的媒体载荷写进日志（实测单条 91MB）。
+ * 这里在序列化前把长字符串换成长度标记，既保留「传了什么文件」，又不留原文。
+ */
+function sanitizeDetailValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') {
+    return value.length > 512 ? `[已省略 ${value.length} 字符]` : value;
+  }
+  if (depth > 4) return '[…]';
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((v) => sanitizeDetailValue(v, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(value)) {
+      out[key] = typeof v === 'string' && v.length > 512
+        ? `[已省略 ${v.length} 字符]`
+        : sanitizeDetailValue(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function serializeDetail(data: unknown, max = UI_DETAIL_LIMIT): string | undefined {
   if (data === undefined || data === null) return undefined;
   try {
-    const s = typeof data === 'string' ? data : JSON.stringify(data);
+    const s = typeof data === 'string'
+      ? (() => {
+          if (data.length <= max) return data;
+          const omitted = data.length - max;
+          const suffix = `…[已省略 ${omitted} 字符]`;
+          return `${data.slice(0, Math.max(0, max - suffix.length))}${suffix}`;
+        })()
+      : JSON.stringify(sanitizeDetailValue(data));
     if (s.length <= max) return s;
-    return `${s.slice(0, max)}…`;
+    return `${s.slice(0, max)}…[已截断 ${s.length - max} 字符]`;
   } catch {
     return String(data);
   }

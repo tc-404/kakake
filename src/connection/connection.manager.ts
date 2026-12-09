@@ -59,6 +59,7 @@ import {
   formatOb11ActionResult,
   formatQqOfficialAction,
   formatQqOfficialActionResult,
+  serializeDetail,
   type QqOfficialLogContext,
 } from '../core/log-format.js';
 // event-bus 是零依赖叶子模块，静态导入不构成循环依赖（plugin.manager 也静态导入它）；
@@ -245,14 +246,14 @@ export class ConnectionManager {
     },
     logRequest: (prefix, client, action, params) => {
       const ctx = qqOfficialLogContext(client, params);
-      logQqOfficialAction(prefix, formatQqOfficialAction(action, params, ctx), JSON.stringify(params ?? {}));
+      logQqOfficialAction(prefix, formatQqOfficialAction(action, params, ctx), serializeDetail(params ?? {}));
     },
     logSuccess: (prefix, client, action, result, params) => {
       const ctx = qqOfficialLogContext(client, params);
       logQqOfficialAction(
         prefix,
         formatQqOfficialActionResult(action, result, undefined, ctx),
-        JSON.stringify(result),
+        serializeDetail(result),
         'debug',
       );
     },
@@ -274,8 +275,8 @@ export class ConnectionManager {
       }
       return undefined;
     },
-    logRequest: (prefix, _client, action, params) => logWxAction(prefix, action, JSON.stringify(params ?? {})),
-    logSuccess: (prefix, _client, action, result) => logWxAction(prefix, `${action} ✓`, JSON.stringify(result), 'debug'),
+    logRequest: (prefix, _client, action, params) => logWxAction(prefix, action, serializeDetail(params ?? {})),
+    logSuccess: (prefix, _client, action, result) => logWxAction(prefix, `${action} ✓`, serializeDetail(result), 'debug'),
     logFailure: (prefix, _client, action, msg) => logWxAction(prefix, `${action} ✗ ${msg}`, undefined, 'error'),
   };
 
@@ -291,8 +292,8 @@ export class ConnectionManager {
       }
       return undefined;
     },
-    logRequest: (prefix, _client, action, params) => logKookAction(prefix, action, JSON.stringify(params ?? {})),
-    logSuccess: (prefix, _client, action, result) => logKookAction(prefix, `${action} ✓`, JSON.stringify(result), 'debug'),
+    logRequest: (prefix, _client, action, params) => logKookAction(prefix, action, serializeDetail(params ?? {})),
+    logSuccess: (prefix, _client, action, result) => logKookAction(prefix, `${action} ✓`, serializeDetail(result), 'debug'),
     logFailure: (prefix, _client, action, msg) => logKookAction(prefix, `${action} ✗ ${msg}`, undefined, 'error'),
   };
 
@@ -308,8 +309,8 @@ export class ConnectionManager {
       }
       return undefined;
     },
-    logRequest: (prefix, _client, action, params) => logTelegramAction(prefix, action, JSON.stringify(params ?? {})),
-    logSuccess: (prefix, _client, action, result) => logTelegramAction(prefix, `${action} ✓`, JSON.stringify(result), 'debug'),
+    logRequest: (prefix, _client, action, params) => logTelegramAction(prefix, action, serializeDetail(params ?? {})),
+    logSuccess: (prefix, _client, action, result) => logTelegramAction(prefix, `${action} ✓`, serializeDetail(result), 'debug'),
     logFailure: (prefix, _client, action, msg) => logTelegramAction(prefix, `${action} ✗ ${msg}`, undefined, 'error'),
   };
 

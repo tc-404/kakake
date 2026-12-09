@@ -16,6 +16,7 @@ import {
   formatOb11ActionResult,
   formatQqOfficialAction,
   formatQqOfficialActionResult,
+  serializeDetail,
 } from '../../core/log-format.js';
 import { PROXY_ENTRIES, findEntry } from '../registry/index.js';
 import { eventBus } from '../../event/event-bus.js';
@@ -260,7 +261,7 @@ function withActionLog(inner: ProxyTransport, scope: string): ProxyTransport {
         logQqOfficialAction(
           prefix,
           formatQqOfficialAction(call.path ?? native, call.params, { method: call.verb }),
-          JSON.stringify(call.params ?? {}),
+          serializeDetail(call.params ?? {}),
         );
       } else {
         const brief = formatOb11Action(call.action ?? '', call.params);
@@ -285,7 +286,7 @@ function withActionLog(inner: ProxyTransport, scope: string): ProxyTransport {
           raw.payload,
           failed ? String(obj.message ?? `HTTP ${raw.httpStatus}`) : undefined,
         );
-        logQqOfficialAction(prefix, line, JSON.stringify(raw.payload ?? null), failed ? 'error' : 'debug');
+        logQqOfficialAction(prefix, line, serializeDetail(raw.payload ?? null), failed ? 'error' : 'debug');
       } else {
         const env = (raw.payload && typeof raw.payload === 'object' ? raw.payload : {}) as Record<string, unknown>;
         const failed = env.status === 'failed';
