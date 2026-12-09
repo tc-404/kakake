@@ -33,11 +33,12 @@ CLI_ALLOW_UNSIGNED=0
 WANT_PRERELEASE=0
 WANT_REPO_HEAD=0
 REPO_BRANCH="${KAKAKE_REPO_BRANCH:-main}"
+FORCE_NODE_INSTALL=0
 BG_PORT=8787
 BG_HOST="0.0.0.0"
 BG_UNSIGNED=0
 NODE_HOME="${KAKAKE_NODE_HOME:-}"
-LEGACY_KAKAKE_HOME="${HOME:-/root}/kakake"
+LEGACY_KAKAKE_HOME=""
 
 SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/$(basename "${BASH_SOURCE[0]}")"
 IS_TERMUX=0
@@ -117,11 +118,13 @@ press_enter() {
   read -r _ || true
 }
 
+STDIN_EOF=0
+
 read_choice() {
   local __var="$1" prompt="${2:-请选择}"
   printf '%s%s%s ' "$C_BOLD" "$prompt" "$C_RESET"
   local reply=""
-  IFS= read -r reply || reply=""
+  IFS= read -r reply || { reply=""; [[ -t 0 ]] || STDIN_EOF=1; }
   printf -v "$__var" '%s' "$reply"
 }
 
@@ -145,13 +148,50 @@ read_choice_strict() {
   done
 }
 
+# 风险确认：绝不因 --yes / 后台 AUTO_YES 自动放行；非交互 EOF 走默认值。
+confirm_risk() {
+  local prompt="$1" default="${2:-N}" ans=""
+  if [[ ! -t 0 ]]; then
+    IFS= read -r ans || ans=""
+    ans="${ans:-$default}"
+    case "$ans" in
+      y|Y|yes|YES|Yes) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  while :; do
+    printf '%s [%s]: ' "$prompt" "$default"
+    IFS= read -r ans || ans=""
+    ans="${ans:-$default}"
+    case "$ans" in
+      y|Y|yes|YES|Yes) return 0 ;;
+      n|N|no|NO|No) return 1 ;;
+      *) warn "无效输入，请输入 y 或 n" ;;
+    esac
+  done
+}
+
 ask_yes_no() {
   local prompt="$1" default="${2:-N}" ans=""
   (( AUTO_YES == 1 )) && return 0
-  printf '%s [%s]: ' "$prompt" "$default"
-  IFS= read -r ans || ans=""
-  ans="${ans:-$default}"
-  [[ "$ans" =~ ^[Yy]$ ]]
+  if [[ ! -t 0 ]]; then
+    IFS= read -r ans || ans=""
+    ans="${ans:-$default}"
+    case "$ans" in
+      y|Y|yes|YES|Yes) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  while :; do
+    printf '%s [%s]: ' "$prompt" "$default"
+    IFS= read -r ans || ans=""
+    ans="${ans:-$default}"
+    case "$ans" in
+      y|Y|yes|YES|Yes) return 0 ;;
+      n|N|no|NO|No) return 1 ;;
+      *) warn "无效输入，请输入 y 或 n" ;;
+    esac
+  done
 }
 
 # 向导导航返回值：0=继续，1=取消任务，2=返回上一步，3=否
@@ -161,15 +201,21 @@ readonly NAV_OK=0 NAV_CANCEL=1 NAV_BACK=2 NAV_NO=3
 step_yes_no() {
   local prompt="$1" default="${2:-N}" ans=""
   (( AUTO_YES == 1 )) && return "$NAV_OK"
-  printf '%s%s [%s]（0=上一步，q=主菜单，回车=%s）%s: ' \
-    "$C_BOLD" "$prompt" "$default" "$default" "$C_RESET"
-  IFS= read -r ans || ans=""
-  case "$ans" in
-    0)   return "$NAV_BACK" ;;
-    q|Q) return "$NAV_CANCEL" ;;
-    *)   ans="${ans:-$default}"
-         [[ "$ans" =~ ^[Yy]$ ]] && return "$NAV_OK" || return "$NAV_NO" ;;
-  esac
+  while :; do
+    printf '%s%s [%s]（0=上一步，q=主菜单，回车=%s）%s: ' \
+      "$C_BOLD" "$prompt" "$default" "$default" "$C_RESET"
+    IFS= read -r ans || ans=""
+    case "$ans" in
+      0)   return "$NAV_BACK" ;;
+      q|Q) return "$NAV_CANCEL" ;;
+    esac
+    [[ -n "$ans" ]] || ans="$default"
+    case "$ans" in
+      y|Y|yes|YES|Yes) return "$NAV_OK" ;;
+      n|N|no|NO|No) return "$NAV_NO" ;;
+      *) warn "无效输入，请输入 y 或 n" ;;
+    esac
+  done
 }
 
 # 向导提示行：在菜单底部补上导航说明
@@ -213,6 +259,12 @@ detect_termux() {
 
 detect_env() {
   detect_termux && IS_TERMUX=1
+  # 老版 MK 脚本：root 固定装在 /root/kakake，普通用户在自己家目录
+  if [[ $EUID -eq 0 ]]; then
+    LEGACY_KAKAKE_HOME="/root/kakake"
+  else
+    LEGACY_KAKAKE_HOME="${HOME:-/root}/kakake"
+  fi
   case "$(uname -m)" in
     x86_64|amd64) ARCH_TOKEN="x64" ;;
     aarch64|arm64) ARCH_TOKEN="arm64" ;;
@@ -693,7 +745,7 @@ NODE
   fi
 
   warn "本机没有 openssl / node，无法离线验签"
-  if ask_yes_no "仍然继续安装吗？" "N"; then
+  if confirm_risk "仍然继续安装吗？" "N"; then
     PKG_UNSIGNED=1
     return 0
   fi
@@ -846,7 +898,7 @@ restore_user_data() {
 # 的用户数据搬到新目录。目标目录已有的同名数据优先保留，绝不覆盖、不删除。
 migrate_existing_data() {
   local target="$1" src d has
-  local -a candidates=("/opt/kakake" "${LEGACY_KAKAKE_HOME}")
+  local -a candidates=("/opt/kakake" "${LEGACY_KAKAKE_HOME}" "/root/kakake")
   for src in "${candidates[@]}"; do
     [[ -d "$src" && "$src" != "$target" ]] || continue
     has=0
@@ -996,7 +1048,7 @@ unsigned_permission() {
   case "$ans" in
     0) (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL" ;;
     q|Q) return "$NAV_CANCEL" ;;
-    y|Y) BG_UNSIGNED=1; return "$NAV_OK" ;;
+    y|Y|yes|YES|Yes) BG_UNSIGNED=1; return "$NAV_OK" ;;
     *) return "$NAV_CANCEL" ;;
   esac
 }
@@ -1011,7 +1063,7 @@ node_supported() {
 ensure_node() {
   local node node_arch=""
   node="$(node_bin_path)"
-  if node_supported "$node"; then
+  if (( ! FORCE_NODE_INSTALL )) && node_supported "$node"; then
     ok "Node 已就绪: $("$node" -v 2>/dev/null)"
     return 0
   fi
@@ -1678,6 +1730,7 @@ do_install() {
   log="$KAKAKE_HOME/install.log"
   : > "$log" 2>/dev/null || log="${TMPDIR:-/tmp}/kakake-install.$$.log"
   printf 'running\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+  rm -f "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true
   write_network_config || warn "写入网络配置失败"
   # 命令必须在后台任务启动前就位：否则脚本刚提示“输入 kakake 查看进度”，
   # 用户敲命令时后台安装还没走到 install_script_and_command，必然 command not found。
@@ -1698,7 +1751,7 @@ do_install() {
     "KAKAKE_BG_BRANCH=$REPO_BRANCH"
   )
   if command -v setsid >/dev/null 2>&1; then
-    setsid "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
+    setsid nohup "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
   else
     "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
   fi
@@ -1722,6 +1775,8 @@ do_background_install() {
 
   local edition="$CLI_EDITION" tag="$CLI_TAG" payload=""
   printf 'running\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+  printf '%s\n' "$$" > "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true
+  trap 'rm -f "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true; rm -rf "$WORK_TMP" 2>/dev/null || true' EXIT
   progress_bar 8 "后台安装开始"
 
   if ! prepare_package "$edition" "$tag"; then
@@ -1920,6 +1975,7 @@ show_auth_key() {
 
 service_menu() {
   while :; do
+    (( STDIN_EOF )) && return 0
     ui_title "服务管理"
     ui_item 1 "启动"
     ui_item 2 "停止"
@@ -1991,6 +2047,15 @@ control_menu() {
   if service_is_running; then running="${C_GREEN}运行中${C_RESET}"; else running="${C_YELLOW}未运行${C_RESET}"; fi
   if port_listening "$port"; then pstat="${C_GREEN}正常${C_RESET}"; else pstat="${C_YELLOW}未监听${C_RESET}"; fi
   install_state="$(cat "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || printf '未知')"
+  if [[ "$install_state" == "running" ]]; then
+    local pid=""
+    pid="$(cat "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      install_state="运行中（PID $pid）"
+    else
+      install_state="已中断（进程不存在，状态未更新）"
+    fi
+  fi
 
   ui_title "控制"
   ui_kv "安装目录" "$KAKAKE_HOME"
@@ -2022,6 +2087,7 @@ control_menu() {
 
 autostart_menu() {
   while :; do
+    (( STDIN_EOF )) && return 0
     local mode="systemd（$AUTOSTART_UNIT）"
     (( IS_TERMUX == 1 )) && mode="Termux:Boot（$(termux_boot_script_path)）"
     ui_title "开机自启"
@@ -2044,8 +2110,58 @@ autostart_menu() {
   done
 }
 
+node_menu() {
+  local c="" node="" sys="" sysver="" rc=0
+  while :; do
+    (( STDIN_EOF )) && return 0
+    node="$NODE_HOME/bin/node"
+    sys="$(command -v node 2>/dev/null || true)"
+    sysver="未找到"
+    [[ -n "$sys" ]] && sysver="$("$sys" -v 2>/dev/null || printf '未知')"
+
+    ui_title "私有 Node 管理"
+    ui_kv "私有目录" "$NODE_HOME"
+    if [[ -x "$node" ]]; then
+      ui_kv "私有版本" "$("$node" -v 2>/dev/null || printf '未知')"
+    else
+      ui_kv "私有版本" "未安装"
+    fi
+    ui_kv "系统 Node" "${sysver}（${sys:-无}）"
+    ui_kv "建议版本" "v${NODE_VERSION}"
+    ui_line
+    ui_item 1 "安装 / 升级私有 Node v${NODE_VERSION}"
+    ui_item 2 "删除私有 Node"
+    ui_item 0 "返回"
+    ui_line
+    read_choice_strict c "请选择 [0-2]" "1 2"
+    case "$c" in
+      1)
+        FORCE_NODE_INSTALL=1
+        ensure_node
+        rc=$?
+        FORCE_NODE_INSTALL=0
+        (( rc == 0 )) && ok "私有 Node 已就绪: $NODE_HOME/bin/node"
+        ;;
+      2)
+        [[ -d "$NODE_HOME" ]] || { info "私有 Node 未安装"; press_enter; continue; }
+        step_yes_no "确认删除 $NODE_HOME？删除后若系统没有 Node 20+，源码版将无法启动" "N"; rc=$?
+        if (( rc == NAV_OK )); then
+          if rm -rf "$NODE_HOME" 2>/dev/null; then
+            ok "已删除 $NODE_HOME"
+          else
+            error "删除失败，请检查权限"
+          fi
+        fi
+        ;;
+      0) return 0 ;;
+    esac
+    press_enter
+  done
+}
+
 main_menu() {
   while :; do
+    (( STDIN_EOF )) && return 0
     ui_title "咔咔珂 kakake.sh"
     ui_kv "安装目录" "$KAKAKE_HOME"
     ui_kv "当前形态" "$(edition_label "$(detect_edition)")"
@@ -2060,6 +2176,7 @@ main_menu() {
     ui_item 8 "查看登录密钥"
     ui_item 9 "切换下载镜像（当前: $SELECTED_MIRROR）"
     ui_item 10 "更新 kakake.sh 自身"
+    ui_item 11 "私有 Node 管理"
     ui_item 0 "退出"
     ui_line
     local c=""
@@ -2075,6 +2192,7 @@ main_menu() {
       8) show_auth_key ;;
       9) choose_mirror ;;
       10) do_self_update ;;
+      11) node_menu ;;
       0) info "再见"; return 0 ;;
       *) warn "无效选择" ;;
     esac
@@ -2163,7 +2281,9 @@ AUTO_YES="$CLI_YES"
 ALLOW_UNSIGNED="$CLI_ALLOW_UNSIGNED"
 
 case "$ACTION" in
-  install)    do_install ;;
+  # 交互终端下装完后台任务后留在菜单，方便直接选「控制」看进度；
+  # 管道/CI 非交互时保持原来的执行完即退出。
+  install)    do_install; [[ -t 0 && -t 1 ]] && main_menu ;;
   update)     do_update ;;
   uninstall)  do_uninstall ;;
   start)      service_start ;;
