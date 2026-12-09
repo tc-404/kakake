@@ -14,7 +14,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.2.3"
+readonly SCRIPT_VERSION="1.2.5"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -853,8 +853,10 @@ extract_package() {
   local pkg="$1" format="$2" out="$WORK_TMP/extract"
   rm -rf "$out" 2>/dev/null || true
   mkdir -p "$out"
-  progress_bar 66 "解压中"
-  spinner_start "正在解压..."
+  # 注意：本函数的 stdout 只输出 payload 路径（调用方用命令替换捕获）。
+  # 所有进度/动画必须走 stderr，否则会把提示文字混进路径，导致“应用文件已更新”但目录空。
+  progress_bar 66 "解压中" >&2
+  spinner_start "正在解压..." >&2
   local rc=0
   if [[ "$format" == "tar.gz" ]]; then
     tar -xzf "$pkg" -C "$out" 2>/dev/null || rc=1
@@ -867,9 +869,9 @@ extract_package() {
       rc=1
     fi
   fi
-  spinner_stop
+  spinner_stop >&2
   (( rc == 0 )) || { error "解压失败"; return 1; }
-  progress_bar 74 "解压完成"
+  progress_bar 74 "解压完成" >&2
   find_payload_root "$out"
 }
 
@@ -961,6 +963,10 @@ fix_perms() {
 apply_package() {
   local edition="$1" payload="$2"
   local stop_was_running=0
+  if [[ ! -d "$payload" || ! -f "$payload/package.json" ]]; then
+    error "解压内容无效：$payload 不是应用根目录"
+    return 1
+  fi
   if service_is_running; then
     stop_was_running=1
     service_stop >/dev/null 2>&1 || true
@@ -1800,7 +1806,7 @@ do_install() {
   # 用户敲命令时后台安装还没走到 install_script_and_command，必然 command not found。
   install_script_and_command || warn "kakake 命令未就绪，可用 bash $SELF_PATH 呼出菜单"
 
-  progress_bar 5 "后台安装已启动"
+  # 进度条只由 watch_install_progress 统一绘制，这里不再先画一帧，避免两条进度条叠加。
   local -a envs=(
     env
     "KAKAKE_BG_EDITION=$edition"
