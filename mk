@@ -6,12 +6,14 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.20.6：NotRainMeow 修正备用版本号前缀、Docker 默认装官方发布 tag、latest 不再阻断更新
+# 2.20.5：主菜单编号按分类连续重排：野鸡框架 [1][2][3]，应用 [4][5]；mk 4 仍直达咔咔珂
 # 2.20.4：主菜单新增「野鸡框架」分类，收纳 NapCat / snowLuma / NotRainMeow，编号不变
 # 2.20.3：所有下载/更新源统一改用 GitHub（tc-404/kakake），不再依赖 mkbot 中文域名
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.20.4"
+readonly MK_VERSION="2.20.6"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -15598,6 +15600,7 @@ nrm_latest_tag() {
         "https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/latest" 2>/dev/null || true)"
     tag="$(printf '%s' "$raw" | grep -o 'NotRainMeow-v[0-9][0-9.]*-lite\.zip' | head -1 || true)"
     [[ -n "$tag" ]] || return 1
+    tag="${tag#NotRainMeow-}"
     printf '%s' "${tag%-lite.zip}"
 }
 
@@ -15724,7 +15727,7 @@ nrm_docker_create_container() {
 }
 
 nrm_install_docker() {
-    local tag="${1:-latest}" pass=""
+    local tag="${1:-}" pass=""
     if ! docker_is_installed; then
         error "没找到 docker，请先到主菜单 [6] Docker操作安装 喵"
         return 1
@@ -15733,7 +15736,14 @@ nrm_install_docker() {
         error "Docker 守护进程没起来，先启动 Docker 喵"
         return 1
     fi
-    [[ "$tag" == "latest" || "$tag" == v* ]] || tag="v${tag}"
+    if [[ -z "$tag" ]]; then
+        tag="$(nrm_latest_tag || true)"
+        [[ -n "$tag" ]] || { error "拿不到最新版本号，检查网络或稍后再试 喵"; return 1; }
+    fi
+    # 官方镜像的版本 tag 不带 v（如 0.15.0）；latest 同时被默认分支流水线维护，
+    # 不能当版本依据。统一去掉 v 前缀，拉取发布 tag 并记录真实版本。
+    tag="${tag#v}"
+    [[ -n "$tag" ]] || { error "版本号为空 喵"; return 1; }
     info "镜像仓库要登录：docker login git.snownative.dpdns.org"
     if ! docker pull "${NRM_DOCKER_IMAGE}:${tag}"; then
         error "镜像拉取失败，多半是没登录或网络不通 喵"
@@ -15754,7 +15764,7 @@ nrm_install_docker() {
         return 1
     fi
     if [[ "$tag" != "latest" ]]; then
-        printf '%s' "${tag#v}" > "$NRM_VER_FILE"
+        printf '%s' "$tag" > "$NRM_VER_FILE"
     fi
     nrm_set_mode docker
     nrm_open_ports
@@ -15918,7 +15928,11 @@ nrm_do_update() {
     [[ "$tag" == v* ]] || tag="v${tag}"
     ver="${tag#v}"
     cur="$(nrm_get_display_version)"
-    if snowluma_ver_ge "$cur" "$ver"; then
+    # 旧版 Docker 用 latest 装时没有真实版本号，且 latest 也被默认分支流水线维护，
+    # 不能当作“已是最新”的依据；重装到官方发布 tag 才能继续更新。
+    if [[ "$mode" == "docker" && ( "$cur" == "latest" || "$cur" == "未安装" || -z "$cur" ) ]]; then
+        :
+    elif snowluma_ver_ge "$cur" "$ver"; then
         info "已经是最新 v${ver} 喵"
         return 0
     fi
@@ -16009,13 +16023,13 @@ menu_main() {
             title "MK 工具 - 主菜单 v${MK_VERSION}"
             if mk_is_termux; then
             # 手机上把仅限服务器的项标灰，点进去会给出原因而不是直接报错
-            echo "  ── 应用 ──────────────────────"
-            echo "  [ 1] 宝塔操作         (仅服务器)"
-            echo "  [ 4] 咔咔珂操作"
             echo "  ── 野鸡框架 ──────────────────"
-            echo "  [ 2] NapCat操作       (仅服务器)"
-            echo "  [ 3] snowLuma操作     (仅服务器)"
-            echo "  [ 5] NotRainMeow操作  (仅服务器)"
+            echo "  [ 1] NapCat操作       (仅服务器)"
+            echo "  [ 2] snowLuma操作     (仅服务器)"
+            echo "  [ 3] NotRainMeow操作  (仅服务器)"
+            echo "  ── 应用 ──────────────────────"
+            echo "  [ 4] 咔咔珂操作"
+            echo "  [ 5] 宝塔操作         (仅服务器)"
             echo "  ── 环境与依赖 ───────────────"
             echo "  [ 6] Docker操作       (仅服务器)"
             echo "  [ 7] 字体包操作       (手机仅检测)"
@@ -16033,13 +16047,13 @@ menu_main() {
             echo
             echo "  运行环境: $(mk_platform_label)"
         else
-            echo "  ── 应用 ──────────────────────"
-            echo "  [ 1] 宝塔操作"
-            echo "  [ 4] 咔咔珂操作"
             echo "  ── 野鸡框架 ──────────────────"
-            echo "  [ 2] NapCat操作"
-            echo "  [ 3] snowLuma操作"
-            echo "  [ 5] NotRainMeow操作"
+            echo "  [ 1] NapCat操作"
+            echo "  [ 2] snowLuma操作"
+            echo "  [ 3] NotRainMeow操作"
+            echo "  ── 应用 ──────────────────────"
+            echo "  [ 4] 咔咔珂操作"
+            echo "  [ 5] 宝塔操作"
             echo "  ── 环境与依赖 ───────────────"
             echo "  [ 6] Docker操作"
             echo "  [ 7] 字体包操作"
@@ -16060,12 +16074,17 @@ menu_main() {
             read_choice choice
         fi
         case "$choice" in
-            1) mk_require_server "宝塔面板需要 root 与系统级服务，安卓上无法安装" || continue
-               menu_baota ;;
-            2) mk_require_server "NapCat 依赖 root + Xvfb 图形环境，安卓上无法安装" || continue
+            1) mk_require_server "NapCat 依赖 root + Xvfb 图形环境，安卓上无法安装" || continue
                menu_napcat ;;
-            3) mk_require_server "snowLuma 依赖 VNC/X11 桌面环境，安卓上无法安装" || continue
+            2) mk_require_server "snowLuma 依赖 VNC/X11 桌面环境，安卓上无法安装" || continue
                menu_snowluma || true
+               if mk_nav_bubble_up; then
+                   MK_GO_HOME=0
+                   continue
+               fi
+               ;;
+            3) mk_require_server "NotRainMeow 依赖 Linux QQNT 与原生注入，安卓上无法安装" || continue
+               menu_notrainmeow || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
@@ -16077,13 +16096,8 @@ menu_main() {
                    continue
                fi
                ;;
-            5) mk_require_server "NotRainMeow 依赖 Linux QQNT 与原生注入，安卓上无法安装" || continue
-               menu_notrainmeow || true
-               if mk_nav_bubble_up; then
-                   MK_GO_HOME=0
-                   continue
-               fi
-               ;;
+            5) mk_require_server "宝塔面板需要 root 与系统级服务，安卓上无法安装" || continue
+               menu_baota ;;
             6) mk_require_server "Docker 依赖内核特性与 root，安卓 Termux 上无法安装" || continue
                menu_docker || true
                if mk_nav_bubble_up; then

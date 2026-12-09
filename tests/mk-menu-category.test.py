@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Regression test for mk main-menu category grouping.
+"""Regression test for mk main-menu category grouping and direct routing.
 
 Runs the real menu_main() function with stubbed helpers and asserts that the
-three "野鸡框架" entries live in their own section while keeping their numbers.
+three "野鸡框架" entries occupy [1]-[3], 应用 occupies [4]-[5], and mk <n>
+routes to the expected submenu on both Linux and Termux.
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MK = ROOT / "mk"
-TARGETS = ("NapCat操作", "snowLuma操作", "NotRainMeow操作")
 
 
 def _extract_menu_main() -> str:
@@ -25,7 +25,7 @@ def _extract_menu_main() -> str:
     return "\n".join(lines[start : end + 1])
 
 
-def _render_menu(termux: bool) -> str:
+def _render_menu(termux: bool, direct: str = "") -> str:
     stub = f"""#!/bin/bash
 set -uo pipefail
 BOLD='' CYAN='' NC='' YELLOW=''
@@ -39,8 +39,13 @@ warn() {{ echo "WARN:$*"; }}
 error() {{ echo "ERROR:$*"; }}
 mk_require_server() {{ return 0; }}
 mk_nav_bubble_up() {{ return 1; }}
+menu_baota() {{ echo "SUB:baota"; }}
+menu_napcat() {{ echo "SUB:napcat"; }}
+menu_snowluma() {{ echo "SUB:snowluma"; }}
+menu_notrainmeow() {{ echo "SUB:notrainmeow"; }}
+menu_kakake() {{ echo "SUB:kakake"; }}
 MK_VERSION="TEST"
-MK_DIRECT_CHOICE=""
+MK_DIRECT_CHOICE="{direct}"
 MK_GO_HOME=0
 {_extract_menu_main()}
 menu_main
@@ -85,19 +90,37 @@ def _assert_grouping(termux: bool) -> None:
     app_lines = sections["应用"]
     wild_lines = sections["野鸡框架"]
 
-    for target in TARGETS:
-        assert not any(target in line for line in app_lines), (
-            f"{target} still under 应用: {app_lines}"
-        )
-        matches = [line for line in wild_lines if target in line]
+    expected_wild = {
+        "[ 1]": "NapCat操作",
+        "[ 2]": "snowLuma操作",
+        "[ 3]": "NotRainMeow操作",
+    }
+    expected_app = {"[ 4]": "咔咔珂操作", "[ 5]": "宝塔操作"}
+
+    for number, target in expected_wild.items():
+        matches = [line for line in wild_lines if number in line and target in line]
         assert len(matches) == 1, (
-            f"{target} should appear once under 野鸡框架, got {matches}"
+            f"{number} {target} should appear once under 野鸡框架: {wild_lines}"
+        )
+    for number, target in expected_app.items():
+        matches = [line for line in app_lines if number in line and target in line]
+        assert len(matches) == 1, (
+            f"{number} {target} should appear once under 应用: {app_lines}"
         )
 
-    expected_numbers = {"[ 2]", "[ 3]", "[ 5]"}
-    for number in expected_numbers:
-        assert any(number in line for line in wild_lines), (
-            f"{number} missing from 野鸡框架 section: {wild_lines}"
+
+def _assert_direct_routing(termux: bool) -> None:
+    expected = {
+        "1": "SUB:napcat",
+        "2": "SUB:snowluma",
+        "3": "SUB:notrainmeow",
+        "4": "SUB:kakake",
+        "5": "SUB:baota",
+    }
+    for choice, route in expected.items():
+        output = _render_menu(termux, direct=choice)
+        assert route in output, (
+            f"mk {choice} should route to {route}; output:\n{output}"
         )
 
 
@@ -106,9 +129,10 @@ def main() -> None:
         label = "Termux" if termux else "Linux"
         try:
             _assert_grouping(termux)
+            _assert_direct_routing(termux)
         except AssertionError as exc:
             raise AssertionError(f"[{label}] {exc}") from exc
-    print("mk menu grouping OK (Linux + Termux)")
+    print("mk menu grouping + direct routing OK (Linux + Termux)")
 
 
 if __name__ == "__main__":
