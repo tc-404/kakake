@@ -14,7 +14,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.2.1"
+readonly SCRIPT_VERSION="1.2.2"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -1646,6 +1646,42 @@ wizard_next_step() {
   printf '%s' "$nxt"
 }
 
+# 前台跟随后台任务刷新进度条，直到完成/失败/进程消失。
+# 后台仍是独立进程；中断跟随（Ctrl+C）不会杀掉真正的安装任务。
+watch_install_progress() {
+  local log="$1" state="" pct=5 pid="" tries=0
+  local pidfile="$KAKAKE_HOME/.kakake-install.pid"
+  [[ -t 1 ]] || return 0
+  while (( tries < 6 )) && [[ ! -s "$pidfile" ]]; do
+    sleep 0.5
+    tries=$(( tries + 1 ))
+  done
+  while :; do
+    state="$(cat "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || printf '未知')"
+    pct="$(grep -o '[0-9][0-9]*%' "$log" 2>/dev/null | tail -1 | tr -d '%')"
+    [[ -n "$pct" ]] || pct=5
+    progress_bar "$pct" "后台安装"
+    case "$state" in
+      done)
+        progress_bar 100 "后台安装完成"
+        return 0
+        ;;
+      failed)
+        printf '\n'
+        error "后台安装失败，详见 $log"
+        return 1
+        ;;
+    esac
+    pid="$(cat "$pidfile" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+      printf '\n'
+      error "后台安装进程已中断（PID $pid 不存在），详见 $log"
+      return 1
+    fi
+    sleep 1
+  done
+}
+
 do_install() {
   local edition="" tag="" log="" channel="stable" rc=0 cur="home" nxt="" idx=0
   local -a HIST=()
@@ -1757,7 +1793,29 @@ do_install() {
   fi
   disown 2>/dev/null || true
   ok "安装任务已在后台启动，日志: $log"
+  watch_install_progress "$log" || warn "进度跟随结束，请用「控制」菜单复核结果"
   ok "输入 kakake（或 bash $SELF_PATH）呼出菜单，选「控制」查看进度"
+}
+
+# 安装收尾自检：防止“状态 done 但目录是空的”这种假成功。
+verify_install_result() {
+  local edition="$1" f="" missing=0 cnt=""
+  local -a required=("$KAKAKE_HOME/kakake.sh" "$KAKAKE_HOME/data/config.json" "$KAKAKE_HOME/start.sh")
+  if [[ "$edition" == "source" ]]; then
+    required+=("$KAKAKE_HOME/package.json" "$KAKAKE_HOME/scripts/bootstrap.mjs")
+  else
+    required+=("$KAKAKE_HOME/packages/server/main.mjs")
+  fi
+  for f in "${required[@]}"; do
+    if [[ ! -e "$f" ]]; then
+      error "安装校验失败：缺少 $f"
+      missing=1
+    fi
+  done
+  (( missing )) && return 1
+  cnt="$(find "$KAKAKE_HOME" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
+  ok "安装校验通过：顶层条目 ${cnt:-0}，关键文件齐全"
+  return 0
 }
 
 do_background_install() {
@@ -1804,6 +1862,11 @@ do_background_install() {
 
   if ! service_is_running; then
     service_start || warn "后台启动失败，请在「控制」菜单点启动"
+  fi
+  if ! verify_install_result "$edition"; then
+    printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+    error "安装目录内容不完整，状态标记为失败；详见 $KAKAKE_HOME/install.log"
+    return 1
   fi
   printf 'done\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
   progress_bar 100 "后台安装完成"
