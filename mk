@@ -6,8 +6,10 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
+# 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.20.0"
+readonly MK_VERSION="2.20.2"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -261,7 +263,7 @@ mk_mirror_probe_hint() {
     if (( n > 0 )); then
         extra="共 ${n} 个节点，"
     fi
-    echo -e "  ${CYAN}${extra}正在并发测速（全部同时发起，先列全表，谁先回来就先显示谁；每项最多 ${MK_PROBE_TIMEOUT} 秒）… 绿 ≤ ${MK_PROBE_FAST_MS}ms · 黄 ≤ ${MK_PROBE_MID_MS}ms · 红 = 偏慢或不通${NC}"
+    echo -e "  ${CYAN}${extra}正在并发测速（全部同时发起，谁先回来就把延迟写在它那一行；每项最多 ${MK_PROBE_TIMEOUT} 秒）… 绿 ≤ ${MK_PROBE_FAST_MS}ms · 黄 ≤ ${MK_PROBE_MID_MS}ms · 红 = 偏慢或不通${NC}"
 }
 
 mk_mirror_probe_done_hint() {
@@ -281,11 +283,28 @@ mk_mirror_probe_warn_if_all_failed() {
 
 # ==================== 并行镜像源测速 ====================
 # 旧版是逐个 curl（N 个节点最坏要等 N × 超时），现在一次性把全部节点并发发出去，
-# 谁先返回就先打印谁的延迟；结果同步回填到 MK_PROBE_LAT（索引 = 节点序号）。
+# 谁先返回就把延迟写回上面列表里它自己那一行；结果同步回填到 MK_PROBE_LAT（索引 = 节点序号）。
 # 用法: mk_probe_parallel <标签数组名> <探测函数> <参数1> <参数2> ...
 #   探测函数接收一个参数，成功输出毫秒整数、失败输出空串；参数个数必须与标签数一致。
 # 用 .done 标记文件做屏障，保证父进程不会读到只写了一半的结果。
+#
+# 光标基准：调用方打印完 N 行列表后，光标停在列表末尾的下一行。
+# 回写第 i 行 = 上移 (N-i) 行 → 清行重绘 → 再下移 (N-i-1) 行归位，保证下一次基准不变。
+# 非终端（日志/管道）没有光标可移，退回逐行打印，避免写脏控制符。
 declare -a MK_PROBE_LAT=()
+mk_probe_repaint_row() {
+    local labels_name="$1" i="$2" n="$3" ms="$4"
+    local -n _rlabels="$labels_name"
+    local idx=$((i + 2)) up=$((n - i)) down=$((n - i - 1))
+    if [[ -t 1 ]]; then
+        printf '\033[%sA\r\033[2K' "$up"
+        printf '  [%s] %s  %s\n' "$idx" "${_rlabels[i]:-}" "$(mk_mirror_latency_text "$ms")"
+        if (( down > 0 )); then printf '\033[%sB' "$down"; fi
+    else
+        printf '  → [%s] %s  %s\n' "$idx" "${_rlabels[i]:-}" "$(mk_mirror_latency_text "$ms")"
+    fi
+    return 0
+}
 mk_probe_parallel() {
     local labels_name="$1" probe_fn="$2"
     shift 2
@@ -324,8 +343,7 @@ mk_probe_parallel() {
                 done_cnt=$((done_cnt + 1))
                 ms="$(cat "${tmpdir}/${i}.ms" 2>/dev/null || true)"
                 MK_PROBE_LAT[i]="$ms"
-                idx=$((i + 2))
-                printf '  → [%s] %s  %s\n' "$idx" "${_mk_probe_labels[i]:-}" "$(mk_mirror_latency_text "$ms")"
+                mk_probe_repaint_row "$labels_name" "$i" "$n" "$ms"
             fi
         done
         if (( done_cnt < n )); then
@@ -338,8 +356,7 @@ mk_probe_parallel() {
     for ((i=0; i<n; i++)); do
         if (( seen[i] == 0 )); then
             MK_PROBE_LAT[i]=""
-            idx=$((i + 2))
-            printf '  → [%s] %s  %s\n' "$idx" "${_mk_probe_labels[i]:-}" "$(mk_mirror_latency_text "")"
+            mk_probe_repaint_row "$labels_name" "$i" "$n" ""
         fi
     done
     # 只回收自己启动的作业，绝不 wait 全部（脚本里还有别的后台任务）
@@ -1190,6 +1207,8 @@ show_nav_hint() {
 }
 
 MK_GO_HOME=0
+# 命令行数字参数（mk 4）直达的菜单序号，由 menu_main 首轮消费后清空
+MK_DIRECT_CHOICE=""
 
 mk_nav_home() {
     MK_GO_HOME=1
@@ -1954,7 +1973,6 @@ menu_napcat_select_docker_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             mk_probe_parallel "napcat_docker_mirror_labels" "mk_docker_latency_ms" "${napcat_docker_mirror_prefixes[@]}"
             lat=("${MK_PROBE_LAT[@]}")
             probed=1
@@ -2021,7 +2039,6 @@ menu_napcat_select_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             local -a probe_args=()
             for ((i=0; i<${#napcat_mirror_labels[@]}; i++)); do
                 probe_args[i]="$(mk_mirror_join_url "${napcat_mirror_urls[$i]}" "$MK_PROBE_TARGET")"
@@ -2532,7 +2549,7 @@ napcat_do_install_docker() {
             docker_install || true
         fi
         if ! command -v docker >/dev/null 2>&1; then
-            error "还是没有 docker，请先装好 Docker（主菜单 [12]）再选 Docker 模式"
+            error "还是没有 docker，请先装好 Docker（主菜单 [6]）再选 Docker 模式"
             return 1
         fi
     fi
@@ -4164,7 +4181,6 @@ menu_snowluma_select_docker_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             mk_probe_parallel "snowluma_docker_mirror_labels" "mk_docker_latency_ms" "${snowluma_docker_mirror_prefixes[@]}"
             lat=("${MK_PROBE_LAT[@]}")
             probed=1
@@ -4442,7 +4458,6 @@ menu_snowluma_select_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             local -a probe_args=()
             for ((i=0; i<${#snowluma_mirror_labels[@]}; i++)); do
                 probe_args[i]="$(mk_mirror_join_url "${snowluma_mirror_urls[$i]}" "$MK_PROBE_TARGET")"
@@ -5453,7 +5468,7 @@ snowluma_install_docker() {
             docker_install || true
         fi
         if ! command -v docker >/dev/null 2>&1; then
-            error "还是没有 docker，请先装好 Docker（主菜单 [12]）再选 Docker 模式"
+            error "还是没有 docker，请先装好 Docker（主菜单 [6]）再选 Docker 模式"
             return 1
         fi
     fi
@@ -9279,7 +9294,6 @@ menu_kakake_select_gh_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             local -a probe_args=()
             for ((i=0; i<${#kakake_gh_mirror_labels[@]}; i++)); do
                 probe_args[i]="$(mk_mirror_join_url "${kakake_gh_mirror_urls[$i]}" "$MK_PROBE_API_TARGET")"
@@ -9704,7 +9718,6 @@ menu_node_select_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             local -a probe_args=()
             for ((i=0; i<${#node_mirror_labels[@]}; i++)); do
                 probe_args[i]="$(mk_mirror_join_url "${node_mirror_urls[$i]}" "$MK_PROBE_NODE_TARGET")"
@@ -11935,7 +11948,6 @@ menu_qq_dl_select_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             local -a probe_args=()
             for ((i=0; i<${#qq_dl_mirror_labels[@]}; i++)); do
                 probe_args[i]="$(mk_mirror_join_url "${qq_dl_mirror_urls[$i]}" "$MK_PROBE_TARGET")"
@@ -12669,7 +12681,6 @@ menu_font_select_mirror() {
             fi
         done
         if (( do_probe == 1 )) && (( probed == 0 )); then
-            echo -e "  ${CYAN}测速结果（完成一个显示一个）：${NC}"
             local -a probe_args=()
             for ((i=0; i<${#font_mirror_labels[@]}; i++)); do
                 probe_args[i]="$(mk_mirror_join_url "${font_mirror_urls[$i]}" "$MK_PROBE_TARGET")"
@@ -15711,7 +15722,7 @@ nrm_docker_create_container() {
 nrm_install_docker() {
     local tag="${1:-latest}" pass=""
     if ! docker_is_installed; then
-        error "没找到 docker，请先到主菜单 [11] Docker操作安装 喵"
+        error "没找到 docker，请先到主菜单 [6] Docker操作安装 喵"
         return 1
     fi
     if ! docker_daemon_ok; then
@@ -15982,48 +15993,66 @@ menu_notrainmeow() {
 }
 
 menu_main() {
+    # mk <序号> 直达：首轮跳过菜单显示，直接进对应子菜单；从子菜单返回后照常回到主菜单
+    local direct="${MK_DIRECT_CHOICE:-}"
+    MK_DIRECT_CHOICE=""
+    local choice=""
     while true; do
-        title "MK 工具 - 主菜单 v${MK_VERSION}"
-        if mk_is_termux; then
+        if [[ -n "$direct" ]]; then
+            choice="$direct"
+            direct=""
+        else
+            title "MK 工具 - 主菜单 v${MK_VERSION}"
+            if mk_is_termux; then
             # 手机上把仅限服务器的项标灰，点进去会给出原因而不是直接报错
-            echo "  [1] 宝塔操作        (仅服务器)"
-            echo "  [2] NapCat操作      (仅服务器)"
-            echo "  [3] snowLuma操作    (仅服务器)"
-            echo "  [4] 咔咔珂操作"
-            echo "  [5] 端口验证"
-            echo "  [6] 构建 MK 源码"
-            echo "  [7] 卸载 mk 工具"
-            echo "  [8] 开机自启        (Termux:Boot)"
-            echo "  [9] 字体包操作      (手机仅检测)"
-            echo "  [10] 检查脚本更新"
-            echo "  [11] Docker操作     (仅服务器)"
-            echo "  [12] 性能体检"
-            echo "  [13] QQ文件下载     (仅服务器)"
-            echo "  [14] NotRainMeow操作 (仅服务器)"
-            echo "  [0] 退出"
+            echo "  ── 应用 ──────────────────────"
+            echo "  [ 1] 宝塔操作         (仅服务器)"
+            echo "  [ 2] NapCat操作       (仅服务器)"
+            echo "  [ 3] snowLuma操作     (仅服务器)"
+            echo "  [ 4] 咔咔珂操作"
+            echo "  [ 5] NotRainMeow操作  (仅服务器)"
+            echo "  ── 环境与依赖 ───────────────"
+            echo "  [ 6] Docker操作       (仅服务器)"
+            echo "  [ 7] 字体包操作       (手机仅检测)"
+            echo "  [ 8] QQ文件下载       (仅服务器)"
+            echo "  ── 检测 ──────────────────────"
+            echo "  [ 9] 端口验证"
+            echo "  [10] 性能体检"
+            echo "  ── 维护 ──────────────────────"
+            echo "  [11] 开机自启         (Termux:Boot)"
+            echo "  [12] 检查脚本更新"
+            echo "  [13] 构建 MK 源码"
+            echo "  [14] 卸载 mk 工具"
+            echo "  ──────────────────────────────"
+            echo "  [ 0] 退出"
             echo
             echo "  运行环境: $(mk_platform_label)"
         else
-            echo "  [1] 宝塔操作"
-            echo "  [2] NapCat操作"
-            echo "  [3] snowLuma操作"
-            echo "  [4] 咔咔珂操作"
-            echo "  [5] 端口验证"
-            echo "  [6] 构建 MK 源码"
-            echo "  [7] 卸载 mk 工具"
-            echo "  [8] 开机自启"
-            echo "  [9] 字体包操作"
-            echo "  [10] 检查脚本更新"
-            echo "  [11] Docker操作"
-            echo "  [12] 性能体检"
-            echo "  [13] QQ文件下载"
-            echo "  [14] NotRainMeow操作"
-            echo "  [0] 退出"
+            echo "  ── 应用 ──────────────────────"
+            echo "  [ 1] 宝塔操作"
+            echo "  [ 2] NapCat操作"
+            echo "  [ 3] snowLuma操作"
+            echo "  [ 4] 咔咔珂操作"
+            echo "  [ 5] NotRainMeow操作"
+            echo "  ── 环境与依赖 ───────────────"
+            echo "  [ 6] Docker操作"
+            echo "  [ 7] 字体包操作"
+            echo "  [ 8] QQ文件下载"
+            echo "  ── 检测 ──────────────────────"
+            echo "  [ 9] 端口验证"
+            echo "  [10] 性能体检"
+            echo "  ── 维护 ──────────────────────"
+            echo "  [11] 开机自启"
+            echo "  [12] 检查脚本更新"
+            echo "  [13] 构建 MK 源码"
+            echo "  [14] 卸载 mk 工具"
+            echo "  ──────────────────────────────"
+            echo "  [ 0] 退出"
         fi
         echo
 
-        local choice=""
-        read_choice choice
+            read_choice choice
+        fi
         case "$choice" in
             1) mk_require_server "宝塔面板需要 root 与系统级服务，安卓上无法安装" || continue
                menu_baota ;;
@@ -16042,26 +16071,21 @@ menu_main() {
                    continue
                fi
                ;;
-            5) menu_port_verify || true
+            5) mk_require_server "NotRainMeow 依赖 Linux QQNT 与原生注入，安卓上无法安装" || continue
+               menu_notrainmeow || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            6) menu_mkbot_build || true
+            6) mk_require_server "Docker 依赖内核特性与 root，安卓 Termux 上无法安装" || continue
+               menu_docker || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            7) menu_uninstall ;;
-            8) menu_autostart || true
-               if mk_nav_bubble_up; then
-                   MK_GO_HOME=0
-                   continue
-               fi
-               ;;
-            9) if mk_is_termux; then
+            7) if mk_is_termux; then
                    menu_fonts_termux || true
                else
                    menu_fonts || true
@@ -16071,34 +16095,39 @@ menu_main() {
                    continue
                fi
                ;;
-            10) menu_self_update || true ;;
-            11) mk_require_server "Docker 依赖内核特性与 root，安卓 Termux 上无法安装" || continue
-               menu_docker || true
+            8) mk_require_server "QQ 的安装包只有 x86_64/arm64 Linux 能用，而且要存到 /root 下，手机上没有" || continue
+               menu_qq_download || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            12) menu_perf_check || true
+            9) menu_port_verify || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            13) mk_require_server "QQ 的安装包只有 x86_64/arm64 Linux 能用，而且要存到 /root 下，手机上没有" || continue
-                menu_qq_download || true
-                if mk_nav_bubble_up; then
-                    MK_GO_HOME=0
-                    continue
-                fi
-                ;;
-            14) mk_require_server "NotRainMeow 依赖 Linux QQNT 与原生注入，安卓上无法安装" || continue
-               menu_notrainmeow || true
+            10) menu_perf_check || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
+            11) menu_autostart || true
+               if mk_nav_bubble_up; then
+                   MK_GO_HOME=0
+                   continue
+               fi
+               ;;
+            12) menu_self_update || true ;;
+            13) menu_mkbot_build || true
+               if mk_nav_bubble_up; then
+                   MK_GO_HOME=0
+                   continue
+               fi
+               ;;
+            14) menu_uninstall ;;
             0) info "再见 喵"; exit 0 ;;
             *) warn "无法识别该选项，请重新输入 喵" ;;
         esac
@@ -16127,6 +16156,7 @@ main() {
         --help|-h)
             echo "用法:"
             echo "  mk / MK / Mk / mK  打开交互菜单（字母大小写均可）"
+            echo "  mk <1-14>          直达对应序号的子菜单（如 mk 4 打开咔咔珂操作）"
             if mk_is_termux; then
                 echo "  bash mk           首次安装/更新（Termux 免 sudo）"
             else
@@ -16148,6 +16178,23 @@ main() {
                 auto_install_if_needed
             fi
             menu_main
+            ;;
+        [0-9]|[0-9][0-9])
+            # 数字直达：mk 4 直接打开 4 号子菜单，跳过主菜单首屏；
+            # 子菜单里选返回/返回首页仍会回到主菜单（由 menu_main 循环处理）。
+            if (( $1 == 0 )); then
+                info "再见 喵"
+                exit 0
+            elif (( $1 >= 1 && $1 <= 14 )); then
+                MK_DIRECT_CHOICE="$1"
+                if [[ "$SELF_PATH" != "${INSTALL_DIR}/${SCRIPT_FILE}" ]]; then
+                    auto_install_if_needed
+                fi
+                menu_main
+            else
+                error "序号超出范围: $1（可用 1-14）"
+                exit 1
+            fi
             ;;
         *)
             error "未知参数: $1"
