@@ -14,7 +14,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.2.5"
+readonly SCRIPT_VERSION="1.2.8"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -1296,6 +1296,15 @@ run_bootstrap_dry() {
 # ---------------------------------------------------------------------------
 readonly UNIT_FILE="/etc/systemd/system/kakake.service"
 
+# kill -0 对僵尸进程也会返回成功，必须排除 Z 状态，否则“启动成功但马上退出”会被误判为运行中。
+pid_is_alive() {
+  local pid="$1" stat=""
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  stat="$(ps -p "$pid" -o stat= 2>/dev/null || true)"
+  [[ -z "$stat" || "$stat" != Z* ]]
+}
+
 service_is_running() {
   if command -v systemctl >/dev/null 2>&1 && [[ -f "$UNIT_FILE" ]]; then
     systemctl is-active --quiet kakake.service 2>/dev/null && return 0
@@ -1305,7 +1314,7 @@ service_is_running() {
   [[ -f "$pid_file" ]] || return 1
   local pid
   pid="$(cat "$pid_file" 2>/dev/null || true)"
-  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+  pid_is_alive "$pid"
 }
 
 service_install_unit() {
@@ -1317,8 +1326,10 @@ service_install_unit() {
     warn "非 root 跳过 systemd 单元创建"
     return 0
   fi
-  local entry
+  local entry node_bin node_path
   entry="$(entry_script)"
+  node_bin="$(node_bin_path)"
+  node_path="$(dirname "${node_bin:-/usr/bin/node}")"
   cat > "$UNIT_FILE" <<EOF
 [Unit]
 Description=Kakake - multi-platform bot plugin framework
@@ -1327,7 +1338,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=$(id -un)
 WorkingDirectory=${KAKAKE_HOME}
+Environment=HOME=${HOME:-/root}
+Environment=PATH=${node_path}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=KAKAKE_MANAGED_RELAUNCH=1
 StandardInput=null
 ExecStart=/bin/bash ${entry}
@@ -1344,13 +1358,23 @@ EOF
 
 service_start() {
   detect_edition >/dev/null
-  local entry pid_file
+  local entry pid_file pid i
   entry="$(entry_script)"
   [[ -f "$entry" ]] || { error "未找到启动脚本: $entry"; return 1; }
   if command -v systemctl >/dev/null 2>&1 && [[ -f "$UNIT_FILE" ]]; then
     systemctl start kakake.service 2>/dev/null || { error "systemctl 启动失败"; return 1; }
-    ok "服务已启动"
-    return 0
+    # systemctl start 成功不等于服务真的活着，必须回查 is-active。
+    for (( i = 0; i < 8; i++ )); do
+      systemctl is-active --quiet kakake.service 2>/dev/null && {
+        ok "服务已启动"
+        return 0
+      }
+      sleep 1
+    done
+    error "服务启动后未保持运行，最近日志："
+    journalctl -u kakake.service -n 20 --no-pager 2>/dev/null | sed 's/^/  /' >&2 || true
+    systemctl status kakake.service --no-pager -l 2>/dev/null | head -20 >&2 || true
+    return 1
   fi
   mkdir -p "$KAKAKE_HOME/log" 2>/dev/null || true
   pid_file="$KAKAKE_HOME/log/kakake.pid"
@@ -1360,9 +1384,19 @@ service_start() {
   else
     nohup bash "$entry" </dev/null >> "$KAKAKE_HOME/log/termux.out" 2>&1 &
   fi
-  printf '%s\n' "$!" > "$pid_file"
+  pid="$!"
+  printf '%s\n' "$pid" > "$pid_file"
   disown 2>/dev/null || true
-  ok "已后台启动（PID $(cat "$pid_file")，脱离终端会话）"
+  for (( i = 0; i < 5; i++ )); do
+    pid_is_alive "$pid" && {
+      ok "已后台启动（PID $pid）"
+      return 0
+    }
+    sleep 1
+  done
+  error "后台进程启动后立即退出，最近日志："
+  tail -20 "$KAKAKE_HOME/log/termux.out" 2>/dev/null | sed 's/^/  /' >&2 || true
+  return 1
 }
 
 service_stop() {
@@ -1374,7 +1408,7 @@ service_stop() {
   local pid_file="$KAKAKE_HOME/log/kakake.pid" pid=""
   [[ -f "$pid_file" ]] || { info "未记录运行进程"; return 0; }
   pid="$(cat "$pid_file" 2>/dev/null || true)"
-  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+  if pid_is_alive "$pid"; then
     kill "$pid" 2>/dev/null || true
     rm -f "$pid_file"
     ok "已停止 PID $pid"
@@ -1680,34 +1714,71 @@ wizard_next_step() {
   printf '%s' "$nxt"
 }
 
+write_install_phase() {
+  printf '%s\n' "$1" > "$KAKAKE_HOME/.kakake-install-phase" 2>/dev/null || true
+}
+
 # 前台跟随后台任务刷新进度条，直到完成/失败/进程消失。
 # 后台仍是独立进程；中断跟随（Ctrl+C）不会杀掉真正的安装任务。
 watch_install_progress() {
-  local log="$1" state="" pct=5 pid="" tries=0
-  local pidfile="$KAKAKE_HOME/.kakake-install.pid"
+  local log="$1" state="" pct=5 pid="" tries=0 phase="" ipct=5 spct=0 elapsed=0
+  local pidfile="$KAKAKE_HOME/.kakake-install.pid" phasefile="$KAKAKE_HOME/.kakake-install-phase"
+  local t0="$(date +%s)"
   [[ -t 1 ]] || return 0
+
+  __kakake_draw_bar() {
+    local pct="$1" w=22 filled i out=""
+    filled=$(( pct * w / 100 ))
+    for (( i = 0; i < w; i++ )); do
+      if (( i < filled )); then out+='█'; else out+='░'; fi
+    done
+    printf '%s' "$out"
+  }
+  __kakake_render() {
+    local final="$1"
+    elapsed=$(( $(date +%s) - t0 ))
+    printf '\r\033[K安装 [%s] %3d%%  %2ds\n' "$(__kakake_draw_bar "$ipct")" "$ipct" "$elapsed"
+    if [[ "$final" == "1" ]]; then
+      printf '\r\033[K启动 [%s] %3d%%  %2ds\n' "$(__kakake_draw_bar "$spct")" "$spct" "$elapsed"
+    else
+      printf '\r\033[K启动 [%s] %3d%%  %2ds\033[A' "$(__kakake_draw_bar "$spct")" "$spct" "$elapsed"
+    fi
+  }
+
   while (( tries < 6 )) && [[ ! -s "$pidfile" ]]; do
     sleep 0.5
     tries=$(( tries + 1 ))
   done
   while :; do
     state="$(cat "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || printf '未知')"
-    pct="$(grep -o '[0-9][0-9]*%' "$log" 2>/dev/null | tail -1 | tr -d '%')"
-    [[ -n "$pct" ]] || pct=5
-    progress_bar "$pct" "后台安装"
+    phase="$(cat "$phasefile" 2>/dev/null || true)"
+    if [[ "$phase" == start:* ]]; then
+      ipct=100
+      spct="${phase#start:}"
+      [[ "$spct" =~ ^[0-9]+$ ]] || spct=0
+    else
+      pct="$(grep -o '[0-9][0-9]*%' "$log" 2>/dev/null | tail -1 | tr -d '%')"
+      [[ "$pct" =~ ^[0-9]+$ ]] || pct=5
+      (( pct > 95 )) && pct=95
+      ipct="$pct"
+      spct=0
+    fi
     case "$state" in
       done)
-        progress_bar 100 "后台安装完成"
+        ipct=100; spct=100
+        __kakake_render 1
         return 0
         ;;
       failed)
+        __kakake_render 0
         printf '\n'
         error "后台安装失败，详见 $log"
         return 1
         ;;
     esac
+    __kakake_render 0
     pid="$(cat "$pidfile" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+    if [[ -n "$pid" ]] && ! pid_is_alive "$pid"; then
       printf '\n'
       error "后台安装进程已中断（PID $pid 不存在），详见 $log"
       return 1
@@ -1868,7 +1939,8 @@ do_background_install() {
   local edition="$CLI_EDITION" tag="$CLI_TAG" payload=""
   printf 'running\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
   printf '%s\n' "$$" > "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true
-  trap 'rm -f "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true; rm -rf "$WORK_TMP" 2>/dev/null || true' EXIT
+  trap 'rm -f "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true; rm -f "$KAKAKE_HOME/.kakake-install-phase" 2>/dev/null || true; rm -rf "$WORK_TMP" 2>/dev/null || true' EXIT
+  write_install_phase "install:8"
   progress_bar 8 "后台安装开始"
 
   if ! prepare_package "$edition" "$tag"; then
@@ -1880,29 +1952,35 @@ do_background_install() {
     printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
     return 1
   }
+  write_install_phase "install:74"
   apply_package "$edition" "$payload" || {
     printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
     return 1
   }
+  write_install_phase "install:86"
 
   if [[ "$edition" == "source" ]]; then
     migrate_legacy_node
     ensure_node || warn "Node 未就绪，请在「控制」菜单重试"
     run_bootstrap_dry || warn "依赖/构建检查未通过，详见 install.log"
   fi
+  write_install_phase "install:95"
   service_install_unit
   write_network_config || warn "写入网络配置失败"
   install_script_and_command || warn "kakake 命令安装失败，可直接用 bash $SELF_PATH"
 
+  write_install_phase "start:0"
   if ! service_is_running; then
     service_start || warn "后台启动失败，请在「控制」菜单点启动"
   fi
+  write_install_phase "start:100"
   if ! verify_install_result "$edition"; then
     printf 'failed\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
     error "安装目录内容不完整，状态标记为失败；详见 $KAKAKE_HOME/install.log"
     return 1
   fi
   printf 'done\n' > "$KAKAKE_HOME/.kakake-install-status" 2>/dev/null || true
+  write_install_phase "done"
   progress_bar 100 "后台安装完成"
   ok "安装完成：http://${BG_HOST}:${BG_PORT}（日志 $KAKAKE_HOME/install.log）"
 }
@@ -2162,7 +2240,7 @@ control_menu() {
   if [[ "$install_state" == "running" ]]; then
     local pid=""
     pid="$(cat "$KAKAKE_HOME/.kakake-install.pid" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    if pid_is_alive "$pid"; then
       install_state="运行中（PID $pid）"
     else
       install_state="已中断（进程不存在，状态未更新）"

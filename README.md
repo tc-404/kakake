@@ -53,7 +53,21 @@ sudo ./kakake.sh --update # 更新应用
 ./kakake.sh --self-update # 更新脚本自身
 ```
 
-「开机自启」只管理咔咔珂自己的 `kakake.service`（Linux）或 Termux:Boot 脚本，源码版和便携版都适用，不会影响 mk 或 NapCat 的自启。关闭自启时会同时停止当前服务。
+### 用 mk 脚本管理（推荐）
+
+机器上装了 mk 脚本的话，咔咔珂的安装、启动、停止、重启和开机自启都建议在 mk 菜单里操作。mk 统一管理 NapCat 和咔咔珂，省得两套自启抢着拉进程。
+
+mk 脚本就在本仓库根目录（`mk` 文件，和 `kakake.sh` 同一个仓库）。还没装的话，从 GitHub 源仓库下载运行：
+
+```bash
+curl -fsSL -o mk.sh https://raw.githubusercontent.com/tc-404/kakake/main/mk && sudo bash mk.sh
+```
+
+进菜单后选咔咔珂相关条目，按提示安装和启动即可。
+
+`kakake` 菜单里的「服务管理 / 开机自启」是给**没装** mk 的环境用的独立方案。两套自启不要同时开，否则会重复拉起进程。
+
+`kakake` 的「开机自启」只管理咔咔珂自己的 `kakake.service`（Linux）或 Termux:Boot 脚本，源码版和便携版都适用，不影响 mk 或 NapCat 的自启；关闭自启时会同时停止当前服务。
 
 ## 配置与数据
 
