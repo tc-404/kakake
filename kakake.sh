@@ -2015,12 +2015,25 @@ do_self_update() {
     info "已取消"
     return 0
   fi
-  cp -a "$SELF_PATH" "${SELF_PATH}.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
+  # 可能同时存在「用户直接运行的脚本」和「kakake 命令实际执行的受管副本」，两处都要更新，
+  # 否则会出现提示已更新、再跑 kakake 还是旧版本的情况。
+  local managed="$KAKAKE_HOME/kakake.sh" stamp
+  stamp="$(date +%Y%m%d%H%M%S)"
+  cp -a "$SELF_PATH" "${SELF_PATH}.bak.${stamp}" 2>/dev/null || true
   install -m 755 "$tmp" "$SELF_PATH" 2>/dev/null || {
-    error "覆盖失败，请检查权限（建议 sudo bash kakake.sh --self-update）"
+    error "覆盖 $SELF_PATH 失败，请检查权限（建议 sudo bash kakake.sh --self-update）"
     return 1;
   }
-  ok "kakake.sh 已更新到 v${new_ver:-未知}，请重新运行"
+  if [[ "$managed" != "$SELF_PATH" ]]; then
+    mkdir -p "$KAKAKE_HOME" 2>/dev/null || true
+    [[ -f "$managed" ]] && cp -a "$managed" "${managed}.bak.${stamp}" 2>/dev/null || true
+    install -m 755 "$tmp" "$managed" 2>/dev/null || {
+      warn "受管副本 $managed 覆盖失败，kakake 命令可能仍显示旧版本"
+    }
+  fi
+  ok "kakake.sh 已更新到 v${new_ver:-未知}，正在用新脚本重启"
+  # SCRIPT_VERSION 是 readonly，当前进程不会变；直接 exec 新脚本，界面立刻显示新版本。
+  exec /bin/bash "$managed" "$@"
 }
 
 show_auth_key() {
