@@ -50,6 +50,22 @@ def run_bash(script: str) -> str:
     return proc.stdout
 
 
+def test_api_primary_path_extracts_tag() -> None:
+    """API 主路径必须从 tag_name JSON 字段提取出 v0.15.0。"""
+    script = f"""
+set -uo pipefail
+NRM_RELEASE_API="https://example.invalid/api"
+NRM_RELEASE_BASE="https://example.invalid/dl"
+curl() {{
+    printf '%s' '{{"tag_name":"v0.15.0","name":"NotRainMeow 0.15.0"}}'
+}}
+{extract_function("nrm_latest_tag")}
+nrm_latest_tag
+"""
+    got = run_bash(script).strip()
+    assert got == "v0.15.0", f"API 主路径应得到 v0.15.0，实际得到 {got!r}"
+
+
 def test_fallback_tag_strips_asset_prefix() -> None:
     """备用路径解析资产名必须得到 v0.15.0，而不是 NotRainMeow-v0.15.0。"""
     script = f"""
@@ -160,6 +176,7 @@ nrm_do_update
 
 def main() -> None:
     cases = (
+        test_api_primary_path_extracts_tag,
         test_fallback_tag_strips_asset_prefix,
         test_docker_install_defaults_to_release_tag,
         test_docker_update_not_blocked_by_latest_marker,

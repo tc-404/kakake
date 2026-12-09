@@ -6,6 +6,9 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.20.9：read_choice 用子 shell 探测 TTY 可打开性，消除非交互会话的 /dev/tty 报错噪音
+# 2.20.8：修复 nrm_latest_tag 用 bash 引号展开提取 tag_name 恒为空的缺陷，改用 sed 提取
+# 2.20.7：read_choice 改用实际打开 /dev/tty 判断，修复 SSH 非交互会话读不到管道输入并刷屏；EOF 返回退出码
 # 2.20.6：NotRainMeow 修正备用版本号前缀、Docker 默认装官方发布 tag、latest 不再阻断更新
 # 2.20.5：主菜单编号按分类连续重排：野鸡框架 [1][2][3]，应用 [4][5]；mk 4 仍直达咔咔珂
 # 2.20.4：主菜单新增「野鸡框架」分类，收纳 NapCat / snowLuma / NotRainMeow，编号不变
@@ -13,7 +16,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.20.6"
+readonly MK_VERSION="2.20.9"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -535,12 +538,32 @@ read_choice() {
     local -n _out_var="$1"
     local prompt="${2:-请选择}"
     local raw=""
-    if [[ -r /dev/tty ]]; then
-        read -r -p "${prompt}: " raw </dev/tty
+    local tty_fd=""
+    # [[ -r /dev/tty ]] 只测权限位，在无控制终端的 SSH exec 会话里会误判为真，
+    # 实际打开失败会导致读不到 stdin 并死循环。用子 shell 真实打开来探测，
+    # 并把打开失败的错误重定向掉，避免在非交互会话刷 /dev/tty 报错。
+    if (exec 9</dev/tty) 2>/dev/null; then
+        tty_fd=9
+    fi
+    local rc=0
+    if [[ -n "$tty_fd" ]]; then
+        # 探测成功，当前 shell 里真实打开是安全的
+        if exec 9</dev/tty 2>/dev/null; then
+            read -r -p "${prompt}: " raw <&9 || rc=$?
+            exec 9<&- 2>/dev/null || true
+        else
+            read -r -p "${prompt}: " raw || rc=$?
+        fi
     else
-        read -r -p "${prompt}: " raw
+        read -r -p "${prompt}: " raw || rc=$?
+    fi
+    if (( rc != 0 )); then
+        # stdin 已到 EOF（自动化管道 / SSH 非交互），返回退出码让菜单停下，避免刷屏
+        _out_var="0"
+        return 1
     fi
     _out_var="$(normalize_choice "$raw")"
+    return 0
 }
 
 syntax_check() {
@@ -15588,10 +15611,9 @@ nrm_latest_tag() {
     command -v curl >/dev/null 2>&1 || return 1
     raw="$(curl -fsSL --connect-timeout 10 --max-time 30 "$NRM_RELEASE_API" 2>/dev/null || true)"
     if [[ -n "$raw" ]]; then
-        tag="$(printf '%s' "$raw" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 || true)"
+        tag="$(printf '%s' "$raw" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || true)"
         if [[ -n "$tag" ]]; then
-            tag="${tag##*\"}"
-            printf '%s' "${tag%\"}"
+            printf '%s' "$tag"
             return 0
         fi
     fi
