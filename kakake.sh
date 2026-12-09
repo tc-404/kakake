@@ -125,6 +125,26 @@ read_choice() {
   printf -v "$__var" '%s' "$reply"
 }
 
+# 菜单选择专用：只接受给定选项（0/q 永远放行），其余输入重新问。
+# 非交互 stdin 不做循环，避免管道/EOF 时死循环。
+read_choice_strict() {
+  local __var="$1" prompt="$2" allowed="$3" c=""
+  if [[ ! -t 0 ]]; then
+    read_choice "$__var" "$prompt"
+    return 0
+  fi
+  while :; do
+    read_choice c "$prompt"
+    case "$c" in
+      0|q|Q) printf -v "$__var" '%s' "$c"; return 0 ;;
+    esac
+    case " $allowed " in
+      *" $c "*) printf -v "$__var" '%s' "$c"; return 0 ;;
+    esac
+    warn "无效选择: $c，请重新输入"
+  done
+}
+
 ask_yes_no() {
   local prompt="$1" default="${2:-N}" ans=""
   (( AUTO_YES == 1 )) && return 0
@@ -410,7 +430,7 @@ choose_mirror() {
   SELECTED_MIRROR="$original_mirror"
   (( wizard )) && nav_hint
   local c=""
-  read_choice c "请选择 [1-5]"
+  read_choice_strict c "请选择 [1-5]" "1 2 3 4 5"
   case "$c" in
     0) (( wizard )) && return "$NAV_BACK" ;;
     q|Q) (( wizard )) && return "$NAV_CANCEL" ;;
@@ -436,7 +456,11 @@ choose_release_channel() {
   fi
   ui_line
   (( wizard )) && nav_hint
-  read_choice c "请选择 [1-2$([[ $repo_opt -eq 1 ]] && printf ',3')]"
+  if (( repo_opt )); then
+    read_choice_strict c "请选择 [1-3]" "1 2 3"
+  else
+    read_choice_strict c "请选择 [1-2]" "1 2"
+  fi
   case "$c" in
     0) (( wizard )) && return "$NAV_BACK" ;;
     q|Q) (( wizard )) && return "$NAV_CANCEL" ;;
@@ -555,7 +579,9 @@ pick_tag() {
   ui_item 0 "上一步 / 取消"
   ui_line
   (( wizard )) && nav_hint
-  read_choice chosen "请选择"
+  local allowed="m M" i
+  for i in "${!REL_TAGS[@]}"; do allowed="$allowed $((i + 1))"; done
+  read_choice_strict chosen "请选择 [1-${#REL_TAGS[@]},m]" "$allowed"
   if [[ "$chosen" == "0" ]]; then
     (( wizard )) && return "$NAV_BACK"
     return "$NAV_CANCEL"
@@ -1498,7 +1524,7 @@ choose_home() {
   ui_item 3 "自定义绝对路径"
   ui_line
   nav_hint
-  read_choice c "请选择 [1-3]"
+  read_choice_strict c "请选择 [1-3]" "1 2 3"
   case "$c" in
     1) KAKAKE_HOME="/opt/kakake" ;;
     2) KAKAKE_HOME="$legacy" ;;
@@ -1526,7 +1552,7 @@ wizard_edition() {
   ui_line
   nav_hint
   local c=""
-  read_choice c "请选择版本形态"
+  read_choice_strict c "请选择 [1-2]" "1 2"
   case "$c" in
     1) WIZ_EDITION="source" ;;
     2) if is_portable_supported; then WIZ_EDITION="portable"; else error "当前架构不支持便携版"; return "$NAV_CANCEL"; fi ;;
