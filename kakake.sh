@@ -14,7 +14,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_VERSION="1.2.2"
+readonly SCRIPT_VERSION="1.2.3"
 readonly GH_REPO="tc-404/kakake"
 readonly GH_API="https://api.github.com/repos/${GH_REPO}"
 readonly GH_RELEASE="https://github.com/${GH_REPO}/releases"
@@ -112,11 +112,8 @@ ok()    { printf '%s[ OK ]%s %s\n'    "$C_GREEN"  "$C_RESET" "$*"; }
 warn()  { printf '%s[WARN]%s %s\n'    "$C_YELLOW" "$C_RESET" "$*"; }
 error() { printf '%s[ERROR]%s %s\n'   "$C_RED"    "$C_RESET" "$*" >&2; }
 
-press_enter() {
-  [[ -t 0 && -t 1 ]] || return 0
-  printf '\n%s按回车继续...%s' "$C_DIM" "$C_RESET"
-  read -r _ || true
-}
+# 不再强制“按回车继续”：菜单操作完直接回到上层，少按一次无意义的回车。
+press_enter() { :; }
 
 STDIN_EOF=0
 
@@ -197,13 +194,13 @@ ask_yes_no() {
 # 向导导航返回值：0=继续，1=取消任务，2=返回上一步，3=否
 readonly NAV_OK=0 NAV_CANCEL=1 NAV_BACK=2 NAV_NO=3
 
-# 带导航能力的 yes/no：0=上一步，m=返回主菜单，y/n=是/否
+# 简版 yes/no：只显示 [Y/n] 或 [y/N]。仍支持 0=上一步、q=主菜单，但不再每次啰嗦提示。
 step_yes_no() {
-  local prompt="$1" default="${2:-N}" ans=""
+  local prompt="$1" default="${2:-N}" ans="" mark=""
   (( AUTO_YES == 1 )) && return "$NAV_OK"
+  if [[ "$default" =~ ^[Yy] ]]; then mark="Y/n"; else mark="y/N"; fi
   while :; do
-    printf '%s%s [%s]（0=上一步，q=主菜单，回车=%s）%s: ' \
-      "$C_BOLD" "$prompt" "$default" "$default" "$C_RESET"
+    printf '%s%s [%s]: ' "$C_BOLD" "$prompt" "$mark" "$C_RESET"
     IFS= read -r ans || ans=""
     case "$ans" in
       0)   return "$NAV_BACK" ;;
@@ -218,10 +215,8 @@ step_yes_no() {
   done
 }
 
-# 向导提示行：在菜单底部补上导航说明
-nav_hint() {
-  printf '  %s0=上一步  q=返回主菜单%s\n' "$C_DIM" "$C_RESET"
-}
+# 不在每一步重复贴导航快捷键：菜单顶部说明一次即可，这里保持静默。
+nav_hint() { :; }
 
 spinner_start() {
   local label="$1"
@@ -428,6 +423,11 @@ probe_mirror() {
 
 choose_mirror() {
   local wizard="${1:-0}"
+  if (( AUTO_YES == 1 )); then
+    [[ -n "$SELECTED_MIRROR" ]] || SELECTED_MIRROR="github"
+    ok "镜像: $SELECTED_MIRROR（--yes，跳过选择）"
+    return "$NAV_OK"
+  fi
   ui_title "选择下载镜像"
   local -a ids=(github gh_proxy catmak ghfast)
   local -a labels=(
@@ -500,6 +500,12 @@ choose_mirror() {
 choose_release_channel() {
   local wizard="${1:-0}" repo_opt=0 c=""
   [[ "${WIZ_EDITION:-}" == "source" ]] && repo_opt=1
+  if (( AUTO_YES == 1 )); then
+    WANT_REPO_HEAD=0
+    WANT_PRERELEASE=0
+    ok "版本通道: 最新正式版（--yes，跳过选择）"
+    return "$NAV_OK"
+  fi
   ui_title "选择下载版本"
   ui_item 1 "最新正式版"
   ui_item 2 "最新 beta / rc 版（非正式发布）"
@@ -579,6 +585,24 @@ pick_tag() {
   local __out="$1" mode="${2:-any}" wizard="${3:-0}" chosen=""
   if [[ -n "$CLI_TAG" ]]; then
     printf -v "$__out" '%s' "$CLI_TAG"
+    return 0
+  fi
+  if (( AUTO_YES == 1 )); then
+    fetch_releases || return 1
+    case "$mode" in
+      prerelease) printf -v "$__out" '%s' "${REL_TAGS[0]}" ;;
+      stable)
+        local k
+        for k in "${!REL_TAGS[@]}"; do
+          if [[ "${REL_PRE[$k]}" == "0" && "${REL_TAGS[$k]}" != *-* ]]; then
+            printf -v "$__out" '%s' "${REL_TAGS[$k]}"
+            break
+          fi
+        done
+        [[ -n "${!__out}" ]] || printf -v "$__out" '%s' "${REL_TAGS[0]}"
+        ;;
+      *) printf -v "$__out" '%s' "${REL_TAGS[0]}" ;;
+    esac
     return 0
   fi
   if ! fetch_releases; then
@@ -1039,11 +1063,9 @@ unsigned_permission() {
     BG_UNSIGNED=1
     return "$NAV_OK"
   fi
-  local reason="当前 Release 没有源码包签名，继续安装将无法验签。"
-  (( WANT_REPO_HEAD )) && reason="仓库 ${REPO_BRANCH} 分支归档没有签名，继续安装将无法验签。"
-  printf '%s%s%s' "$C_YELLOW" \
-    "${reason}输入 y 继续，其他输入或回车取消；" "$C_RESET"
-  printf '%s（0=上一步，q=主菜单）%s: ' "$C_DIM" "$C_RESET"
+  local reason="当前 Release 没有源码包签名，继续吗？"
+  (( WANT_REPO_HEAD )) && reason="仓库 ${REPO_BRANCH} 分支归档没有签名，继续吗？"
+  printf '%s%s [y/N]: ' "$C_YELLOW" "$reason" "$C_RESET"
   IFS= read -r ans || ans=""
   case "$ans" in
     0) (( wizard )) && return "$NAV_BACK"; return "$NAV_CANCEL" ;;
@@ -1236,7 +1258,7 @@ export KAKAKE_NODE_HOME=${nh_q}
 exec /bin/bash "$target" "\$@"
 EOF
   chmod +x "$wrapper" 2>/dev/null || { error "无法设置 $wrapper 可执行权限"; return 1; }
-  ok "命令已安装: kakake -> $target（$wrapper）"
+  ok "kakake 命令已就绪"
 }
 
 run_bootstrap_dry() {
@@ -1563,7 +1585,7 @@ show_status() {
 # 安装 / 更新 / 卸载 / 自更新
 # ---------------------------------------------------------------------------
 choose_home() {
-  local c="" legacy="${LEGACY_KAKAKE_HOME}"
+  local c="" legacy="${LEGACY_KAKAKE_HOME}" custom=""
   if (( AUTO_YES == 1 )); then
     [[ -n "$KAKAKE_HOME" ]] || KAKAKE_HOME="/opt/kakake"
     ok "安装目录: $KAKAKE_HOME（--yes，使用默认/环境变量）"
@@ -1581,8 +1603,9 @@ choose_home() {
     1) KAKAKE_HOME="/opt/kakake" ;;
     2) KAKAKE_HOME="$legacy" ;;
     3)
-      read_choice KAKAKE_HOME "请输入绝对路径"
-      [[ "$KAKAKE_HOME" == /* ]] || { warn "必须是绝对路径，已返回上一步"; return "$NAV_BACK"; }
+      read_choice custom "请输入绝对路径"
+      [[ "$custom" == /* ]] || { warn "必须是绝对路径，已返回上一步"; return "$NAV_BACK"; }
+      KAKAKE_HOME="$custom"
       ;;
     0) return "$NAV_BACK" ;;
     q|Q) return "$NAV_CANCEL" ;;
@@ -1594,6 +1617,11 @@ choose_home() {
 
 WIZ_EDITION=""
 wizard_edition() {
+  if (( AUTO_YES == 1 )); then
+    WIZ_EDITION="${CLI_EDITION:-source}"
+    ok "版本形态: $(edition_label "$WIZ_EDITION")（--yes，跳过选择）"
+    return "$NAV_OK"
+  fi
   ui_title "安装咔咔珂"
   ui_item 1 "源码版（需 Node，支持后台在线更新）"
   if is_portable_supported; then
@@ -1726,8 +1754,8 @@ do_install() {
       network)  configure_network 1 || rc=$? ;;
       confirm)
         if [[ -e "$KAKAKE_HOME" && -n "$(ls -A "$KAKAKE_HOME" 2>/dev/null)" ]]; then
-          step_yes_no "目录 $KAKAKE_HOME 非空，继续会覆盖应用文件（保留数据）？" "N" || rc=$?
-          if (( rc == NAV_NO )); then info "已取消安装，返回主菜单（脚本未退出）"; return 0; fi
+          step_yes_no "目录 $KAKAKE_HOME 非空，继续会覆盖应用文件（保留数据）？" "Y" || rc=$?
+          if (( rc == NAV_NO )); then info "已取消安装"; return 0; fi
         fi
         ;;
     esac
@@ -1792,9 +1820,9 @@ do_install() {
     "${envs[@]}" bash "$SELF_PATH" --_background-install >>"$log" 2>&1 < /dev/null &
   fi
   disown 2>/dev/null || true
-  ok "安装任务已在后台启动，日志: $log"
+  ok "安装任务已启动，日志: $log"
   watch_install_progress "$log" || warn "进度跟随结束，请用「控制」菜单复核结果"
-  ok "输入 kakake（或 bash $SELF_PATH）呼出菜单，选「控制」查看进度"
+  ok "kakake → 控制 → 查看进度"
 }
 
 # 安装收尾自检：防止“状态 done 但目录是空的”这种假成功。
@@ -2033,7 +2061,9 @@ do_self_update() {
   fi
   ok "kakake.sh 已更新到 v${new_ver:-未知}，正在用新脚本重启"
   # SCRIPT_VERSION 是 readonly，当前进程不会变；直接 exec 新脚本，界面立刻显示新版本。
-  exec /bin/bash "$managed" "$@"
+  local exec_target="$managed"
+  [[ -f "$exec_target" ]] || exec_target="$SELF_PATH"
+  exec /bin/bash "$exec_target" "$@"
 }
 
 show_auth_key() {
