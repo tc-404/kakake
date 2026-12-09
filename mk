@@ -6,10 +6,12 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.20.4：主菜单新增「野鸡框架」分类，收纳 NapCat / snowLuma / NotRainMeow，编号不变
+# 2.20.3：所有下载/更新源统一改用 GitHub（tc-404/kakake），不再依赖 mkbot 中文域名
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.20.2"
+readonly MK_VERSION="2.20.4"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -8169,8 +8171,10 @@ readonly KAKAKE_NODE_BIN="${INSTALL_DIR}/nodejs/bin/node"
 readonly KAKAKE_NODE_STABLE_24="24.22.1"
 readonly KAKAKE_NODE_STABLE_22="22.23.4"
 readonly KAKAKE_NODE_STABLE_26="26.12.1"
-readonly KAKAKE_DOWNLOAD_URL="https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/mkbot/kakake.zip"
-readonly KAKAKE_DOWNLOAD_URL_PORTABLE="https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/mkbot/kakake-linux-x64.zip"
+# 统一走 GitHub 源（tc-404/kakake），不再用 mkbot 中文域名：
+#   源码版取 main 分支源码归档；便携版取最新 release 的 kakake-linux-x64.zip（跟随 latest 重定向）
+readonly KAKAKE_DOWNLOAD_URL="https://github.com/tc-404/kakake/archive/refs/heads/main.tar.gz"
+readonly KAKAKE_DOWNLOAD_URL_PORTABLE="https://github.com/tc-404/kakake/releases/latest/download/kakake-linux-x64.zip"
 # GitHub 源（源码版）：拉取仓库最新「正式发布版」的源码 tarball（非便携包）
 # 参考咔咔珂「检查更新」模块：仓库 tc-404/kakake，用 releases/latest 取正式版 tag + tarball_url
 readonly KAKAKE_GH_REPO="tc-404/kakake"
@@ -10049,14 +10053,14 @@ kakake_do_install() {
     echo "  重新安装会保留 data/ 与 plugins/"
     echo
     if mk_is_termux; then
-        echo "  [1] 源码版（开发版）— 下载 kakake.zip，需装 Node、可构建 Web"
+        echo "  [1] 源码版（开发版）— 从 GitHub 拉取源码，需装 Node、可构建 Web"
         echo "  [2] 便携版 — 手机不可用（内置的是 x86_64 glibc 版 Node）"
         echo "  [0] 取消"
         echo
         echo "  当前环境: $(mk_platform_label) · 只能装源码版"
     else
-        echo "  [1] 源码版（开发版）— 下载 kakake.zip，需装 Node、可构建 Web"
-        echo "  [2] 便携版 — 下载 kakake-linux-x64.zip，内置 Node、免装免构建"
+        echo "  [1] 源码版（开发版）— 从 GitHub 拉取源码，需装 Node、可构建 Web"
+        echo "  [2] 便携版 — 从 GitHub 拉取便携包，内置 Node、免装免构建"
         echo "  [0] 取消"
     fi
     echo
@@ -10070,9 +10074,9 @@ kakake_do_install() {
             want_edition="source"
             # 源码版再选下载来源
             echo
-            echo "  源码版从哪拉取?"
-            echo "  [1] Kakake 服务器源"
-            echo "  [2] GitHub 源（自选版本，含预发布）"
+            echo "  源码版拉取哪个版本?"
+            echo "  [1] GitHub main 分支最新源码（推荐，含未发布改动）"
+            echo "  [2] GitHub 自选正式版 / 预发布版"
             echo "  [0] 取消"
             echo
             local src_choice=""
@@ -10080,8 +10084,8 @@ kakake_do_install() {
             case "$src_choice" in
                 1)
                     download_url="$KAKAKE_DOWNLOAD_URL"
-                    download_format="zip"
-                    zip_label="kakake.zip"
+                    download_format="tar.gz"
+                    zip_label="GitHub 最新源码（main 分支）"
                     ;;
                 2)
                     local gh_tag="" gh_url="" gh_src=""
@@ -10092,7 +10096,7 @@ kakake_do_install() {
                     gh_url="$KAKAKE_GH_PICK_TARBALL"
                     gh_src="$KAKAKE_GH_LAST_MIRROR"
                     if [[ -z "$gh_tag" || -z "$gh_url" ]]; then
-                        error "没能从 GitHub 取到发布版（可能被墙或仓库暂无发布版），换 [1] Kakake 源试试"
+                        error "没能从 GitHub 取到发布版（可能被墙或仓库暂无发布版），换 [1] main 分支源码试试"
                         return 1
                     fi
                     download_url="$gh_url"
@@ -10118,9 +10122,9 @@ kakake_do_install() {
             fi
             want_edition="portable"
             echo
-            echo "  便携版从哪拉取?"
-            echo "  [1] Kakake 服务器源（最新正式版）"
-            echo "  [2] GitHub 源（自选版本，含预发布）"
+            echo "  便携版拉取哪个版本?"
+            echo "  [1] GitHub 最新正式版（内置 Node，免装免构建）"
+            echo "  [2] GitHub 自选正式版 / 预发布版"
             echo "  [0] 取消"
             echo
             local pkg_choice=""
@@ -10128,7 +10132,7 @@ kakake_do_install() {
             case "$pkg_choice" in
                 1)
                     download_url="$KAKAKE_DOWNLOAD_URL_PORTABLE"
-                    zip_label="kakake-linux-x64.zip（便携版）"
+                    zip_label="GitHub 最新正式版便携包"
                     ;;
                 2)
                     local gh_tag="" gh_url="" gh_src=""
@@ -10138,7 +10142,7 @@ kakake_do_install() {
                     gh_url="$KAKAKE_GH_PICK_ASSET"
                     gh_src="$KAKAKE_GH_LAST_MIRROR"
                     if [[ -z "$gh_tag" || -z "$gh_url" ]]; then
-                        error "没能从 GitHub 取到便携包，换 [1] Kakake 源试试"
+                        error "没能从 GitHub 取到便携包，换 [1] 最新正式版试试"
                         return 1
                     fi
                     download_url="$gh_url"
@@ -12211,7 +12215,7 @@ menu_qq_download() {
 
 # ==================== 检查脚本更新 ====================
 
-readonly MK_UPDATE_URL="https://xn--mk-ub3cl61ae1v.xn--c5w857b.xn--fiqs8s/mkbot/mk"
+readonly MK_UPDATE_URL="https://raw.githubusercontent.com/tc-404/kakake/main/mk"
 readonly MK_UPDATE_BACKUP_DIR="${INSTALL_DIR}/backup"
 readonly MK_UPDATE_BACKUP_KEEP=3
 readonly MK_UPDATE_TIMEOUT=60
@@ -16007,9 +16011,10 @@ menu_main() {
             # 手机上把仅限服务器的项标灰，点进去会给出原因而不是直接报错
             echo "  ── 应用 ──────────────────────"
             echo "  [ 1] 宝塔操作         (仅服务器)"
+            echo "  [ 4] 咔咔珂操作"
+            echo "  ── 野鸡框架 ──────────────────"
             echo "  [ 2] NapCat操作       (仅服务器)"
             echo "  [ 3] snowLuma操作     (仅服务器)"
-            echo "  [ 4] 咔咔珂操作"
             echo "  [ 5] NotRainMeow操作  (仅服务器)"
             echo "  ── 环境与依赖 ───────────────"
             echo "  [ 6] Docker操作       (仅服务器)"
@@ -16030,9 +16035,10 @@ menu_main() {
         else
             echo "  ── 应用 ──────────────────────"
             echo "  [ 1] 宝塔操作"
+            echo "  [ 4] 咔咔珂操作"
+            echo "  ── 野鸡框架 ──────────────────"
             echo "  [ 2] NapCat操作"
             echo "  [ 3] snowLuma操作"
-            echo "  [ 4] 咔咔珂操作"
             echo "  [ 5] NotRainMeow操作"
             echo "  ── 环境与依赖 ───────────────"
             echo "  [ 6] Docker操作"
