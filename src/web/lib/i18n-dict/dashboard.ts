@@ -23,6 +23,7 @@ registerMessages({
   'dashboard.infoRuntime': { zh: 'kakake 运行时长', en: 'kakake uptime' },
   'dashboard.infoSinceBoot': { zh: '自开机以来', en: 'Since boot' },
   'dashboard.cores': { zh: '{n} 核', en: '{n} cores' },
+  'dashboard.coresWithThreads': { zh: '{n} 核 / {m} 线程', en: '{n} cores / {m} threads' },
   'dashboard.coresOnline': { zh: '{n} 核（在线 {m}）', en: '{n} cores (online {m})' },
   'dashboard.sysInfoTitle': { zh: '系统信息', en: 'System Info' },
   'dashboard.sysInfoDesc': { zh: '主机与运行环境只读信息', en: 'Host & runtime info (read-only)' },

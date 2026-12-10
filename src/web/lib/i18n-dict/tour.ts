@@ -350,7 +350,7 @@ registerMessages({
   'tour.pluginsToolbarBody2': { zh: '「上传 zip」「刷新」这两个按钮已经移到**顶栏右侧**了——顶栏会跟着当前界面显示它对应的操作按钮。', en: 'The "Upload zip" and "Refresh" buttons moved to the **top-right of the top bar** — the top bar shows the actions for the current screen.' },
   'tour.pluginsToolbarBody3': { zh: '下面把这两个按钮分开一个一个讲。', en: 'Next I will cover these two buttons one by one.' },
   'tour.pluginsFilterTitle': { zh: '筛选与搜索插件', en: 'Filter & search plugins' },
-  'tour.pluginsFilterBody1': { zh: '这排标签按来源过滤：**全部 / 三方（OneBot）/ 官方 / 双生 / 微信 / KOOK / Telegram**。', en: 'This row of tags filters by source: **All / Third-party (OneBot) / Official / Twin / WeChat / KOOK / Telegram**.' },
+  'tour.pluginsFilterBody1': { zh: '这排标签按来源过滤：**全部 / 野生 / 官方 / 双生 / 微信 / KOOK / Telegram**。', en: 'This row of tags filters by source: **All / Wild / Official / Twin / WeChat / KOOK / Telegram**.' },
   'tour.pluginsFilterBody2': { zh: '**双生**是目录名 `sssx-plugin-` 开头那一类：一份代码同时挂在 OneBot 和 QQ 官方两条协议上，两边都要各开一次开关。', en: '**Twin** is the `sssx-plugin-` directory prefix: one codebase serving both OneBot and QQ official, each needing its switch toggled once.' },
   'tour.pluginsFilterBody3': { zh: '上面的搜索框可以按 **插件名或 ID** 快速查找。装了很多插件时很好用。', en: 'The search box above finds by **plugin name or ID** — handy with many plugins.' },
   'tour.pluginsStatsTitle': { zh: '插件的两道开关（最容易绕晕）', en: 'The two plugin switches (most confusing)' },

@@ -1,3 +1,39 @@
+/*
+ * JSON/XML 工具语法色：浅色 / 暗色两套变量。
+ * 中性色跟随用户「全局字体色」派生，彩色 token 在暗色主题下换成亮一档，
+ * 避免 text-sky-700 这类固定深色在深色玻璃上看不清。
+ */
+:root {
+  --kk-jsonxml-punct: hsl(var(--kk-ink-h) calc(var(--kk-ink-s) * 0.9) calc(40% * var(--kk-ink-lmul)));
+  --kk-jsonxml-comment: hsl(var(--kk-ink-h) calc(var(--kk-ink-s) * 0.9) calc(46% * var(--kk-ink-lmul)));
+  --kk-jsonxml-text: hsl(var(--foreground) / 0.94);
+  --kk-jsonxml-lineno: hsl(var(--foreground) / 0.78);
+  --kk-jsonxml-error: #be123c;
+  --kk-jsonxml-key: #0369a1;
+  --kk-jsonxml-string: #047857;
+  --kk-jsonxml-number: #b45309;
+  --kk-jsonxml-boolean: #6d28d9;
+  --kk-jsonxml-null: #be123c;
+  --kk-jsonxml-tag: #1d4ed8;
+  --kk-jsonxml-attr: #4338ca;
+  --kk-jsonxml-decl: #a21caf;
+}
+
+html[data-kk-bg-preset='waves'] {
+  --kk-jsonxml-punct: hsl(var(--kk-ink-h) calc(var(--kk-ink-s) * 0.9) calc(76% * var(--kk-ink-lmul)));
+  --kk-jsonxml-comment: hsl(var(--kk-ink-h) calc(var(--kk-ink-s) * 0.9) calc(68% * var(--kk-ink-lmul)));
+  --kk-jsonxml-text: hsl(var(--foreground) / 0.96);
+  --kk-jsonxml-lineno: hsl(var(--foreground) / 0.78);
+  --kk-jsonxml-error: #fb7185;
+  --kk-jsonxml-key: #7dd3fc;
+  --kk-jsonxml-string: #6ee7b7;
+  --kk-jsonxml-number: #fcd34d;
+  --kk-jsonxml-boolean: #c4b5fd;
+  --kk-jsonxml-null: #fda4af;
+  --kk-jsonxml-tag: #93c5fd;
+  --kk-jsonxml-attr: #a5b4fc;
+  --kk-jsonxml-decl: #f0abfc;
+}
 
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
@@ -85,6 +121,15 @@
     background: transparent;
   }
 
+  /* JSON/XML 行号栏：底色/模糊/阴影全部读外观设置那一组变量，滑块实时生效 */
+  .kk-jsonxml-gutter {
+    background-color: rgb(var(--kk-glass-base) / min(1, calc(var(--kk-card-alpha) * 1.15)));
+    border-right: 1px solid var(--glass-border-soft);
+    box-shadow: var(--glass-shadow);
+    -webkit-backdrop-filter: blur(calc(var(--kk-blur) * 0.5)) saturate(1.3);
+    backdrop-filter: blur(calc(var(--kk-blur) * 0.5)) saturate(1.3);
+  }
+
   @keyframes kk-ambient-drift {
     0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.85; }
     100% { transform: translate3d(-2%, 1.5%, 0) scale(1.05); opacity: 1; }
@@ -168,6 +213,26 @@
     color: hsl(var(--foreground));
     -webkit-backdrop-filter: blur(var(--kk-blur2)) saturate(var(--glass-saturate));
     backdrop-filter: blur(var(--kk-blur2)) saturate(var(--glass-saturate));
+  }
+
+  /*
+   * 下载 / 更新进度气泡走 toast.custom + unstyled（data-styled=false），
+   * sonner 只给 data-styled=true 的普通气泡设 width:var(--width)，
+   * 于是「普通外观」进度卡片在桌面端宽度由内容撑开，和普通气泡长短不一。
+   * 这里只给卡片（kk-progress-card）补同一条宽度变量；波浪胶囊（kk-progress-chip）
+   * 是内容宽度的 inline-flex，不能拉宽。窄屏由 sonner 自带的全宽媒体查询接管，
+   * 所以只在 >=601px 生效，避免固定 356px 在手机上溢出。
+   */
+  @media (min-width: 601px) {
+    [data-sonner-toast][data-styled='false'].kk-progress-card {
+      width: var(--width);
+    }
+  }
+
+  /* 波浪胶囊：让内容宽度的胶囊在 li 内居中，而不是贴左 */
+  [data-sonner-toast].kk-progress-chip {
+    display: flex;
+    justify-content: center;
   }
 
   @keyframes kk-fade-up {

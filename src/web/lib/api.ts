@@ -628,6 +628,8 @@ export const api = {
         /** 每核占用（旧版本后端可能没有） */
         perCore?: number[];
         cores: number;
+        /** 真实物理核心数；超线程机器上小于 cores（旧版本后端可能没有） */
+        physicalCores?: number;
         /** 当前在线核心数；安卓会下线空闲核（旧版本后端可能没有） */
         coresOnline?: number;
         model: string;

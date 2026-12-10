@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node scripts/bootstrap.mjs",
-    "test": "node --import tsx --test --test-concurrency=1 tests/event-bus.test.ts tests/atomic-file.test.ts tests/types.test.ts tests/plugin-loader-status.test.ts tests/ai-task-changes.test.ts tests/ai-access-log.test.ts tests/ai-autocontinue.test.ts tests/ai-thinking-budget.test.ts tests/ai-persist-notes.test.ts tests/ai-session-running-flag.test.ts tests/ai-thinking-capture.test.ts tests/ai-provider-endpoint.test.ts tests/ai-profile-resolve.test.ts tests/ai-tools.test.ts tests/ai-empty-answer.test.ts tests/ai-usage.test.ts tests/ai-cache-prefix.test.ts tests/ai-vision.test.ts tests/ai-diff.test.ts tests/ai-profile-fallback.test.ts tests/connection-import.test.ts tests/announcement-source.test.ts tests/onebot-caller-parity.test.ts tests/proxy-dispatch.test.ts tests/proxy-external-api.test.ts tests/native-api-catalog.test.ts tests/nav-shape.test.ts tests/security-hardening.test.ts tests/color-ramp.test.ts tests/update-check-ttl.test.ts tests/login-guard.test.ts tests/desktop-auth.test.ts tests/onebot-webhook-auth.test.ts tests/inbound-guard.test.ts tests/update-channel.test.ts tests/listen-address.test.ts tests/plugin-reload.test.ts tests/plugin-event-dispatch.test.ts tests/connection-ws-heartbeat.test.ts tests/connection-reload-diff.test.ts tests/connection-caller-factory.test.ts tests/ai-session-migration.test.ts tests/ai-max-steps.test.ts tests/apply-update.test.ts tests/web-appearance.test.ts tests/web-api-error.test.ts tests/proxy-target-prefer.test.ts tests/download-range.test.ts tests/audit-fixes.test.ts tests/plugin-store-version.test.ts tests/plugin-multifile-reload.test.ts tests/plugin-account-http.test.ts tests/telegram-protocol.test.ts tests/tg-plugin-id.test.ts tests/forward-ws-teardown.test.ts tests/telegram-format.test.ts tests/plugin-rename.test.ts tests/qq-official-endpoint.test.ts tests/log-category.test.ts tests/log-detail-size.test.ts tests/plugin-share-extension.test.ts tests/unsigned-update-reuse.test.ts tests/desktop-update.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 tests/event-bus.test.ts tests/atomic-file.test.ts tests/types.test.ts tests/plugin-loader-status.test.ts tests/ai-task-changes.test.ts tests/ai-access-log.test.ts tests/ai-autocontinue.test.ts tests/ai-thinking-budget.test.ts tests/ai-persist-notes.test.ts tests/ai-session-running-flag.test.ts tests/ai-thinking-capture.test.ts tests/ai-provider-endpoint.test.ts tests/ai-profile-resolve.test.ts tests/ai-tools.test.ts tests/ai-empty-answer.test.ts tests/ai-usage.test.ts tests/ai-cache-prefix.test.ts tests/ai-vision.test.ts tests/ai-diff.test.ts tests/ai-profile-fallback.test.ts tests/connection-import.test.ts tests/announcement-source.test.ts tests/onebot-caller-parity.test.ts tests/proxy-dispatch.test.ts tests/proxy-external-api.test.ts tests/native-api-catalog.test.ts tests/nav-shape.test.ts tests/security-hardening.test.ts tests/color-ramp.test.ts tests/update-check-ttl.test.ts tests/login-guard.test.ts tests/desktop-auth.test.ts tests/onebot-webhook-auth.test.ts tests/inbound-guard.test.ts tests/update-channel.test.ts tests/listen-address.test.ts tests/plugin-reload.test.ts tests/plugin-event-dispatch.test.ts tests/connection-ws-heartbeat.test.ts tests/connection-reload-diff.test.ts tests/connection-caller-factory.test.ts tests/ai-session-migration.test.ts tests/ai-max-steps.test.ts tests/apply-update.test.ts tests/web-appearance.test.ts tests/web-api-error.test.ts tests/proxy-target-prefer.test.ts tests/download-range.test.ts tests/audit-fixes.test.ts tests/plugin-store-version.test.ts tests/plugin-multifile-reload.test.ts tests/plugin-install-unload-before-overwrite.test.ts tests/plugin-account-http.test.ts tests/telegram-protocol.test.ts tests/tg-plugin-id.test.ts tests/forward-ws-teardown.test.ts tests/telegram-format.test.ts tests/plugin-rename.test.ts tests/qq-official-endpoint.test.ts tests/log-category.test.ts tests/log-detail-size.test.ts tests/api-compression.test.ts tests/sse-hub.test.ts tests/toast-slots.test.ts tests/system-info-accuracy.test.ts tests/json-xml-codec.test.ts tests/json-xml-fold.test.ts tests/json-xml-fix-realworld.test.ts tests/json-xml-brutal.test.ts tests/json-xml-editor.test.ts tests/json-xml-foldview.test.ts tests/plugin-share-extension.test.ts tests/unsigned-update-reuse.test.ts tests/desktop-update.test.ts",
     "dev": "tsx watch src/main.ts",
     "dev:web": "node scripts/ensure-web.mjs dev",
     "build:web": "node scripts/ensure-web.mjs build --force",
@@ -26,9 +26,11 @@
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
+    "@types/compression": "^1.7.5",
     "7z-wasm": "^1.2.0",
     "adm-zip": "^0.6.1",
     "busboy": "^1.6.0",
+    "compression": "^1.8.1",
     "express": "^4.21.2",
     "multer": "^1.4.5-lts.1",
     "node-unrar-js": "^2.0.2",
@@ -62,6 +64,8 @@
     "autoprefixer": "^10.4.20",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.25.0",
     "lucide-react": "^0.475.0",
     "postcss": "^8.5.3",
@@ -76,8 +80,6 @@
     "tailwindcss-animate": "^1.0.7",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vite": "^6.3.5",
-    "electron": "45.6.1",
-    "electron-builder": "26.18.0"
+    "vite": "^6.3.5"
   }
 }

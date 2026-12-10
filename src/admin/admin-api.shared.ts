@@ -111,6 +111,41 @@ export function resolvePluginManager(id: string) {
 }
 
 /**
+ * 按导入器识别出的 kind 取对应管理器。登记与覆盖前卸载共用这张表，
+ * 避免两条路径对同一个包判到不同管理器。
+ */
+function managerByKind(kind: string | undefined) {
+  switch (kind) {
+    case 'sssx': return kakakeApp.sssxPluginManager;
+    case 'gf': return kakakeApp.gfPluginManager;
+    case 'wx': return kakakeApp.wxPluginManager;
+    case 'ss': return kakakeApp.ssPluginManager;
+    case 'tg': return kakakeApp.tgPluginManager;
+    case 'kz': return kakakeApp.kzPluginManager;
+    default: return kakakeApp.pluginManager;
+  }
+}
+
+/**
+ * 覆盖安装前卸载运行中实例。
+ *
+ * KZ 扩展插件没有 plugins_two 运行副本，直接执行 plugins/<id>；不先跑
+ * plugin_cleanup 停掉 worker / 子进程，Windows 上 moveDirectorySafe 的
+ * rmSync(plugins/<id>) 会 EPERM。账号插件也一并卸载，语义统一。
+ * 这里只卸载、不改启停状态：随后的 registerImportedPlugin 仍按既有安全
+ * 默认清掉总开关；若覆盖本身失败，原状态也还在，重启可恢复。
+ */
+export async function unloadPluginBeforeInstall(
+  pluginId: string,
+  kind: string | undefined,
+): Promise<void> {
+  const manager = managerByKind(kind);
+  if (!manager) return;
+  if (!manager.getPluginInfo(pluginId)) return;
+  await manager.unregisterPlugin(pluginId);
+}
+
+/**
  * 导入 / 商店安装 / 分享包还原后的统一登记入口：按导入器识别出的类型
  * 交给对应管理器（七套类型各一处，别再在三个控制器里各抄一份三元链）。
  */
@@ -118,13 +153,5 @@ export async function registerImportedPluginByKind(
   pluginId: string,
   kind: string | undefined,
 ): Promise<boolean> {
-  switch (kind) {
-    case 'sssx': return kakakeApp.sssxPluginManager.registerImportedPlugin(pluginId);
-    case 'gf': return kakakeApp.gfPluginManager.registerImportedPlugin(pluginId);
-    case 'wx': return kakakeApp.wxPluginManager.registerImportedPlugin(pluginId);
-    case 'ss': return kakakeApp.ssPluginManager.registerImportedPlugin(pluginId);
-    case 'tg': return kakakeApp.tgPluginManager.registerImportedPlugin(pluginId);
-    case 'kz': return kakakeApp.kzPluginManager.registerImportedPlugin(pluginId);
-    default: return kakakeApp.pluginManager.registerImportedPlugin(pluginId);
-  }
+  return managerByKind(kind).registerImportedPlugin(pluginId);
 }

@@ -1,10 +1,10 @@
-import { Binary, Clapperboard, Puzzle, Shuffle, Wand2, type LucideIcon } from 'lucide-react';
+import { Binary, Braces, Clapperboard, Puzzle, Shuffle, Wand2, type LucideIcon } from 'lucide-react';
 
 /**
  * 工具 id。'simulate' 只保留类型——侧边栏有「模拟消息」独立入口，
  * 工具页不再重复放卡片，但 /tools/simulate 路由仍然可达。
  */
-export type ToolId = 'encode' | 'media' | 'plugin-dev' | 'image-obf' | 'image-edit' | 'simulate';
+export type ToolId = 'encode' | 'media' | 'plugin-dev' | 'image-obf' | 'image-edit' | 'json-xml' | 'simulate';
 
 export type ToolMeta = {
   id: ToolId;
@@ -43,6 +43,12 @@ export const TOOLS_REGISTRY: ToolMeta[] = [
     titleKey: 'tools.hubImageEditTitle',
     descKey: 'tools.hubImageEditDesc',
     icon: Wand2,
+  },
+  {
+    id: 'json-xml',
+    titleKey: 'tools.hubJsonXmlTitle',
+    descKey: 'tools.hubJsonXmlDesc',
+    icon: Braces,
   },
 ];
 

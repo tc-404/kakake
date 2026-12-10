@@ -26,6 +26,16 @@ export interface ImportResult {
 }
 
 /**
+ * 覆盖安装前回调：此时已从包里解析出最终 pluginId / kind，但还没删目标目录。
+ * 调用方应在这里卸掉运行中实例（plugin_cleanup / 停 worker / 清 require.cache），
+ * 否则 Windows 上进程仍持有 plugins/<id> 内文件句柄，删除整目录会 EPERM。
+ */
+export type BeforePluginOverwrite = (
+  pluginId: string,
+  kind: ImportPluginKind,
+) => Promise<void> | void;
+
+/**
  * 导入 zip 插件包。
  * 根据包名/目录名自动识别：
  * - sssx-plugin- → 双生插件（OneBot + QQ 官方双协议）
@@ -44,7 +54,10 @@ export class PluginImporter {
   private readonly kzLoader: PluginLoader;
   private readonly tgLoader: PluginLoader;
 
-  constructor(private readonly logger: Logger) {
+  constructor(
+    private readonly logger: Logger,
+    private readonly beforeOverwrite?: BeforePluginOverwrite,
+  ) {
     this.kakakeLoader = new PluginLoader(PATHS.plugins, PATHS.pluginsStatus, logger);
     this.gfLoader = new PluginLoader(PATHS.plugins, PATHS.gfPluginsStatus, logger, isGfPluginDir);
     this.wxLoader = new PluginLoader(PATHS.plugins, PATHS.wxPluginsStatus, logger, isWxPluginDir);
@@ -101,6 +114,10 @@ export class PluginImporter {
       fs.mkdirSync(pluginsRoot, { recursive: true });
 
       if (signal?.aborted) throw new ArchiveCancelledError();
+      // 必须先卸载再覆盖：KZ 扩展插件直接跑 plugins/<id>，运行中留着 worker /
+      // 子进程句柄会让整目录 rmSync 在 Windows 上 EPERM。钩子失败时宁可放弃安装，
+      // 也不能带着未释放的句柄去删目录。
+      if (this.beforeOverwrite) await this.beforeOverwrite(pluginId, kind);
       await this.movePluginDir(sourceDir, targetDir);
       this.syncPluginManifestIds(targetDir, pluginId);
 

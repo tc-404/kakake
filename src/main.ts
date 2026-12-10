@@ -60,11 +60,14 @@ import { createQqOfficialHttpsWebhookMiddleware } from './connection/qq-official
 import { createTelegramWebhookMiddleware } from './connection/telegram-webhook.server.js';
 import { kakakeApp } from './kakake-app.js';
 import { PATHS } from './paths.js';
+import { createApiCompression } from './core/http-compression.js';
 import { authMiddleware, banGate, clearAllSessions, isRequestAuthed, createLoginTicket, isBehindTls } from './admin/auth.middleware.js';
 import { onGlobalLock } from './admin/login-throttle.js';
 import { startLockdownBanner } from './admin/lockdown-banner.js';
 import { inboundGuardEnabled } from './admin/inbound-guard.js';
 import { ensureAuthKey } from './admin/auth-key.js';
+// logger ↔ atomic-file 有循环依赖，admin-api.shared 必须排在 auth-key 之后加载
+import { unloadPluginBeforeInstall } from './admin/admin-api.shared.js';
 import { attachPublicWs } from './admin/public-ws.js';
 import { trafficGuard, jsonBodyReader } from './admin/traffic-guard.js';
 import { testFeatureAssets, testFeaturePage } from './admin/test-feature.middleware.js';
@@ -496,7 +499,10 @@ async function bootstrap() {
     tgPluginManager,
   );
   kakakeApp.tgPluginConfigService = kakakeApp.pluginConfigService;
-  kakakeApp.pluginImporter = new PluginImporter(rootLogger.child('[导入] '));
+  kakakeApp.pluginImporter = new PluginImporter(
+    rootLogger.child('[导入] '),
+    unloadPluginBeforeInstall,
+  );
 
   const app = await NestFactory.create(AppModule, {
     logger: false,
@@ -506,6 +512,11 @@ async function bootstrap() {
   kakakeApp.expressApp = expressApp;
   // 不对外暴露 Express 指纹，降低针对性探测价值
   expressApp.disable('x-powered-by');
+
+  // 响应压缩必须在所有路由之前挂：日志接口单次可返回数 MB JSON，公网窄带宽下
+  // 不压缩就是几十秒且前端 120s 超时内不报错。SSE / 图片等流式与已压缩格式由
+  // shouldCompressResponse 排除，见 src/core/http-compression.ts。
+  app.use(createApiCompression());
 
   app.use(banGate());
   app.use(trafficGuard());

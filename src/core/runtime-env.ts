@@ -369,3 +369,139 @@ export function describeRuntime(): string {
   if (IS_TERMUX && TERMUX_VERSION) parts.push(`Termux ${TERMUX_VERSION}`);
   return parts.join(' · ');
 }
+
+// ==================== 用户可读的系统版本 / 物理核心数 ====================
+
+/**
+ * Windows 版本名（纯函数，便于跨平台单测）。
+ *
+ * 不能直接用注册表的 ProductName：Windows 11 上它仍写着 "Windows 10 Pro"，
+ * 而 os.release() 给的是内核号 "10.0.26300"——两者都会让用户把 Win11 看成 Win10。
+ * 正确做法是按 build 号定大版本，ProductName 只取版本名之后的版型后缀。
+ */
+export function windowsDisplayLabel(
+  productName: string | null | undefined,
+  build: number,
+  displayVersion: string | null | undefined,
+): string {
+  const edition = String(productName ?? '')
+    .replace(/^Windows\s+(?:10|11|8\.1|8|7|Vista|XP)\s*/i, '')
+    .trim();
+  let major = 'Windows';
+  if (build >= 22000) major = 'Windows 11';
+  else if (build >= 10240) major = 'Windows 10';
+  else if (build >= 9600) major = 'Windows 8.1';
+  else if (build >= 9200) major = 'Windows 8';
+  else if (build >= 7600) major = 'Windows 7';
+  return [major, edition, String(displayVersion ?? '').trim()].filter(Boolean).join(' ');
+}
+
+/** 从 reg query 输出里取 REG_SZ 值；只用于纯 ASCII 字段，避免中文代码页问题 */
+function regValue(name: string): string | null {
+  try {
+    const key = ['HKLM', 'SOFTWARE', 'Microsoft', 'Windows NT', 'CurrentVersion'].join(String.fromCharCode(92));
+    const r = spawnSync('reg', ['query', key, '/v', name], {
+      encoding: 'utf8', timeout: 3000, shell: false,
+    });
+    const line = String(r.stdout ?? '').split(/\r?\n/).find((l) => l.trim().startsWith(name));
+    const value = line?.trim().split(/\s{2,}/).pop()?.trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+}
+
+let osDisplayCache: string | undefined;
+
+/**
+ * 给用户看的系统版本名：Windows 11 Pro 26H2 / macOS 14.5 / Ubuntu 22.04.3 LTS。
+ * Linux / Android 沿用已有的发行版 / getprop 探测；Windows / macOS 补齐可读版本，
+ * 不再把内核号（10.0.26300 / 23.6.0）直接甩到界面上。结果缓存一次。
+ */
+export function getOsDisplayLabel(): string {
+  if (osDisplayCache !== undefined) return osDisplayCache;
+  if (IS_WINDOWS) {
+    const build = Number(regValue('CurrentBuild')) || 0;
+    osDisplayCache = windowsDisplayLabel(
+      regValue('ProductName'), build, regValue('DisplayVersion'),
+    );
+  } else if (IS_MACOS) {
+    let version = '';
+    try {
+      const r = spawnSync('sw_vers', ['-productVersion'], {
+        encoding: 'utf8', timeout: 3000, shell: false,
+      });
+      version = String(r.stdout ?? '').trim();
+    } catch { /* 取不到就退回内核号 */ }
+    osDisplayCache = version ? `macOS ${version}` : `macOS ${os.release()}`;
+  } else {
+    osDisplayCache = getRuntimeLabel();
+  }
+  return osDisplayCache;
+}
+
+/** 从 /proc/cpuinfo 按「物理封装 + 核心」去重，超线程不会重复计数 */
+export function parsePhysicalCoresFromCpuinfo(text: string): number {
+  const pairs = new Set<string>();
+  let physicalId: number | null = null;
+  let coreId: number | null = null;
+  let declaredCores = 0;
+  const flush = () => {
+    if (physicalId !== null && coreId !== null) pairs.add(`${physicalId}:${coreId}`);
+    physicalId = null;
+    coreId = null;
+  };
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (!line.trim()) { flush(); continue; }
+    const phys = /^physical\s+id\s*:\s*(\d+)/i.exec(line);
+    const core = /^core\s+id\s*:\s*(\d+)/i.exec(line);
+    const coresPerCpu = /^cpu\s+cores\s*:\s*(\d+)/i.exec(line);
+    if (phys) physicalId = Number(phys[1]);
+    if (core) coreId = Number(core[1]);
+    if (coresPerCpu) declaredCores = Math.max(declaredCores, Number(coresPerCpu[1]));
+  }
+  flush();
+  if (pairs.size > 0) return pairs.size;
+  return declaredCores > 0 ? declaredCores : 0;
+}
+
+/** 从 CIM/WMI 的多行输出里累加每个处理器的 NumberOfCores */
+export function parseWindowsPhysicalCores(text: string): number {
+  let sum = 0;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const v = line.trim();
+    if (/^\d+$/.test(v)) sum += Number(v);
+  }
+  return sum;
+}
+
+let physicalCoreCache: number | undefined;
+
+/**
+ * 真实物理核心数（区别于 getPhysicalCpuCount 返回的逻辑处理器数）。
+ * 只用于界面展示；CPU 占用率归一仍用逻辑处理器数，保持与整机占用可比。
+ */
+export function getPhysicalCoreCount(): number {
+  if (physicalCoreCache !== undefined) return physicalCoreCache;
+  let n = 0;
+  if (IS_WINDOWS) {
+    try {
+      const r = spawnSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        '(Get-CimInstance Win32_Processor | ForEach-Object { $_.NumberOfCores }) -join [Environment]::NewLine',
+      ], { encoding: 'utf8', timeout: 4000, shell: false });
+      n = parseWindowsPhysicalCores(String(r.stdout ?? ''));
+    } catch { /* 组策略禁用 PowerShell 时走兜底 */ }
+  } else if (IS_MACOS) {
+    try {
+      const r = spawnSync('sysctl', ['-n', 'hw.physicalcpu'], {
+        encoding: 'utf8', timeout: 3000, shell: false,
+      });
+      n = Number(String(r.stdout ?? '').trim()) || 0;
+    } catch { /* 兜底 */ }
+  } else if (HAS_PROCFS) {
+    n = parsePhysicalCoresFromCpuinfo(readTextSync('/proc/cpuinfo') ?? '');
+  }
+  physicalCoreCache = n > 0 ? n : getPhysicalCpuCount();
+  return physicalCoreCache;
+}

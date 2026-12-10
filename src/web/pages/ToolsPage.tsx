@@ -14,6 +14,7 @@ const MediaParseTool = lazy(() => import('@/pages/tools/MediaParseTool'));
 const PluginDevTool = lazy(() => import('@/pages/tools/PluginDevTool'));
 const ImageObfuscationTool = lazy(() => import('@/pages/tools/ImageObfuscationTool'));
 const ImageEditTool = lazy(() => import('@/pages/tools/ImageEditTool'));
+const JsonXmlTool = lazy(() => import('@/pages/tools/JsonXmlTool'));
 
 function ToolFallback() {
   return (
@@ -97,6 +98,13 @@ export default function ToolsPage() {
       return (
         <Suspense fallback={<ToolFallback />}>
           <ImageEditTool />
+        </Suspense>
+      );
+    }
+    if (toolId === 'json-xml') {
+      return (
+        <Suspense fallback={<ToolFallback />}>
+          <JsonXmlTool />
         </Suspense>
       );
     }

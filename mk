@@ -6,6 +6,7 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.21.0：NotRainMeow 安装时预置 WebUI 密码、记录 WebUI/VNC 密码到 600 凭据文件，菜单 [10] 直接显示；老安装从容器环境变量兜底
 # 2.20.9：read_choice 用子 shell 探测 TTY 可打开性，消除非交互会话的 /dev/tty 报错噪音
 # 2.20.8：修复 nrm_latest_tag 用 bash 引号展开提取 tag_name 恒为空的缺陷，改用 sed 提取
 # 2.20.7：read_choice 改用实际打开 /dev/tty 判断，修复 SSH 非交互会话读不到管道输入并刷屏；EOF 返回退出码
@@ -16,7 +17,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.20.9"
+readonly MK_VERSION="2.21.0"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -15564,6 +15565,7 @@ readonly NRM_INSTALL_DIR="/opt/notrainmeow"
 readonly NRM_PID_FILE="${LOG_DIR}/notrainmeow.pid"
 readonly NRM_MODE_FILE="${LOG_DIR}/notrainmeow.mode"
 readonly NRM_VER_FILE="${LOG_DIR}/notrainmeow.version"
+readonly NRM_CRED_FILE="${LOG_DIR}/notrainmeow.cred"
 readonly NRM_RUNTIME_LOG="${LOG_DIR}/notrainmeow-runtime.log"
 readonly NRM_RELEASE_API="https://git.snownative.dpdns.org/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest"
 readonly NRM_RELEASE_BASE="https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/download"
@@ -15593,6 +15595,39 @@ nrm_get_mode() {
 nrm_set_mode() {
     mkdir -p "$LOG_DIR" 2>/dev/null || true
     printf '%s' "$1" > "$NRM_MODE_FILE"
+}
+
+# 安装时把 WebUI / VNC 密码落盘，权限 600。第 10 项从这里读，不再让用户猜。
+nrm_write_creds() {
+    local webui="$1" vnc="${2:-}"
+    mkdir -p "$LOG_DIR" 2>/dev/null || return 1
+    local tmp="${NRM_CRED_FILE}.tmp.$$"
+    (
+        umask 077
+        {
+            printf 'WEBUI_PASS=%s\n' "$webui"
+            printf 'VNC_PASS=%s\n' "$vnc"
+        } > "$tmp" || exit 1
+        chmod 600 "$tmp" 2>/dev/null || true
+        mv -f "$tmp" "$NRM_CRED_FILE" || exit 1
+        chmod 600 "$NRM_CRED_FILE" 2>/dev/null || true
+    )
+}
+
+nrm_cred_get() {
+    local key="$1"
+    [[ -f "$NRM_CRED_FILE" ]] || return 1
+    grep -m1 "^${key}=" "$NRM_CRED_FILE" 2>/dev/null | cut -d= -f2- || true
+}
+
+# 生成随机密码（字母数字，避免特殊字符在 shell/URL 里出问题）。
+nrm_gen_password() {
+    local len="${1:-16}"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -base64 24 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c "$len"
+    else
+        tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c "$len"
+    fi
 }
 
 nrm_get_display_version() {
@@ -15722,6 +15757,15 @@ nrm_install_native() {
     chmod +x "$NRM_INSTALL_DIR/launcher.sh" 2>/dev/null || true
     chmod +x "$NRM_INSTALL_DIR"/native/snownative-linux-*/qq-native 2>/dev/null || true
     printf '%s' "$ver" > "$NRM_VER_FILE"
+    # 原生模式：全新安装删掉旧 webui.json 让 bootstrap 密码生效，重装沿用已记录密码。
+    local webui=""
+    if [[ -f "$NRM_CRED_FILE" ]]; then
+        webui="$(nrm_cred_get WEBUI_PASS || true)"
+    else
+        rm -f "$NRM_INSTALL_DIR/data/config/webui.json" "$NRM_INSTALL_DIR/config/webui.json" 2>/dev/null || true
+        webui="$(nrm_gen_password 16)"
+    fi
+    [[ -n "$webui" ]] && nrm_write_creds "$webui" "" || true
     nrm_set_mode native
     nrm_open_ports
     rm -rf "$tmpdir" 2>/dev/null || true
@@ -15729,9 +15773,16 @@ nrm_install_native() {
 }
 
 nrm_docker_create_container() {
-    local tag="$1" pass="${2:-change-me}"
+    local tag="$1" pass="${2:-change-me}" webui="${3:-}"
     mkdir -p "${NRM_INSTALL_DIR}/data" "${NRM_INSTALL_DIR}/config" "${NRM_INSTALL_DIR}/local-share" || return 1
+    # 全新安装时删掉历史 webui.json，否则已存在的密码 hash 会让 bootstrap 密码不生效，
+    # 记录下来的密码就对不上。重装/更新保留凭据文件里的密码，不重置。
+    if [[ -n "$webui" && ! -f "$NRM_CRED_FILE" ]]; then
+        rm -f "${NRM_INSTALL_DIR}/data/config/webui.json" 2>/dev/null || true
+    fi
     docker rm -f "$NRM_DOCKER_NAME" >/dev/null 2>&1 || true
+    local -a env_args=(-e "VNC_USER=notrainmeow" -e "VNC_PASSWD=${pass}")
+    [[ -n "$webui" ]] && env_args+=(-e "NOTRAINMEOW_WEBUI_BOOTSTRAP_PASSWORD=${webui}")
     docker run -d --name "$NRM_DOCKER_NAME" --restart unless-stopped \
         --cap-add=SYS_PTRACE \
         --security-opt seccomp=unconfined \
@@ -15740,8 +15791,7 @@ nrm_docker_create_container() {
         -p "${NRM_VNC_PORT}:${NRM_VNC_PORT}" \
         -p "${NRM_HTTP_PORT}:${NRM_HTTP_PORT}" \
         -p "${NRM_WS_PORT}:${NRM_WS_PORT}" \
-        -e "VNC_USER=notrainmeow" \
-        -e "VNC_PASSWD=${pass}" \
+        "${env_args[@]}" \
         -v "${NRM_INSTALL_DIR}/data:/app/data" \
         -v "${NRM_INSTALL_DIR}/config:/app/.config" \
         -v "${NRM_INSTALL_DIR}/local-share:/app/.local/share" \
@@ -15749,7 +15799,7 @@ nrm_docker_create_container() {
 }
 
 nrm_install_docker() {
-    local tag="${1:-}" pass=""
+    local tag="${1:-}" pass="" webui=""
     if ! docker_is_installed; then
         error "没找到 docker，请先到主菜单 [6] Docker操作安装 喵"
         return 1
@@ -15780,14 +15830,20 @@ nrm_install_docker() {
         warn "密码太短，已改用 change-me 喵"
         pass="change-me"
     fi
+    # WebUI 密码：重装时沿用已记录的，避免用户已改的密码被覆盖；全新安装随机生成。
+    webui="$(nrm_cred_get WEBUI_PASS || true)"
+    if [[ -z "$webui" ]]; then
+        webui="$(nrm_gen_password 16)"
+    fi
     nrm_stop >/dev/null 2>&1 || true
-    if ! nrm_docker_create_container "$tag" "$pass"; then
+    if ! nrm_docker_create_container "$tag" "$pass" "$webui"; then
         error "容器创建失败 喵"
         return 1
     fi
     if [[ "$tag" != "latest" ]]; then
         printf '%s' "$tag" > "$NRM_VER_FILE"
     fi
+    nrm_write_creds "$webui" "$pass" || warn "密码记录失败，请手动记下密码 喵"
     nrm_set_mode docker
     nrm_open_ports
     info "NotRainMeow Docker 容器已启动。WebUI: http://<服务器IP>:${NRM_WEBUI_PORT} ，远程桌面: :${NRM_VNC_PORT} 喵"
@@ -15837,6 +15893,9 @@ nrm_start() {
             mkdir -p "$(dirname "$NRM_RUNTIME_LOG")" || true
             (
                 cd "$NRM_INSTALL_DIR" || exit 1
+                local wp=""
+                wp="$(nrm_cred_get WEBUI_PASS || true)"
+                [[ -n "$wp" ]] && export NOTRAINMEOW_WEBUI_BOOTSTRAP_PASSWORD="$wp"
                 nohup ./launcher.sh >> "$NRM_RUNTIME_LOG" 2>&1 &
                 echo $! > "$NRM_PID_FILE"
             )
@@ -15924,21 +15983,36 @@ nrm_show_logs() {
 }
 
 nrm_show_login_info() {
-    local mode="$(nrm_get_mode)" ip="" logsrc=""
-    ip="$(mk_lan_ipv4_best | cut -f1 2>/dev/null || true)"
+    local mode="$(nrm_get_mode)" ip="" logsrc="" webui="" vnc=""
+    ip="$(mk_lan_ipv4_best 2>/dev/null | cut -f1 2>/dev/null || true)"
     [[ -n "$ip" ]] || ip="<服务器IP>"
+
+    webui="$(nrm_cred_get WEBUI_PASS || true)"
+    vnc="$(nrm_cred_get VNC_PASS || true)"
+
+    # 凭据文件缺失（老版本装的）时从运行态兜底读，绝不丢给用户一句“自己猜”。
+    if [[ "$mode" == "docker" ]] && command -v docker >/dev/null 2>&1; then
+        if [[ -z "$webui" ]]; then
+            logsrc="$(docker logs --tail 400 "$NRM_DOCKER_NAME" 2>&1 || true)"
+            webui="$(printf '%s\n' "$logsrc" | grep -iE 'bootstrap|initial.*password|初始密码' \
+                | grep -oE '[^[:space:]]{8,}' | tail -1 || true)"
+        fi
+        if [[ -z "$vnc" ]]; then
+            vnc="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
+                "$NRM_DOCKER_NAME" 2>/dev/null | grep -m1 '^VNC_PASSWD=' | cut -d= -f2- || true)"
+        fi
+    elif [[ -f "$NRM_RUNTIME_LOG" ]]; then
+        [[ -n "$webui" ]] || webui="$(grep -iE 'bootstrap|初始密码|initial.*password' \
+            "$NRM_RUNTIME_LOG" 2>/dev/null | grep -oE '[^[:space:]]{8,}' | tail -1 || true)"
+    fi
+
     echo "  WebUI:      http://${ip}:${NRM_WEBUI_PORT}  （本机 http://localhost:${NRM_WEBUI_PORT}）"
-    echo "  OneBot HTTP: http://127.0.0.1:${NRM_HTTP_PORT}  WS: ws://127.0.0.1:${NRM_WS_PORT}"
+    echo "  WebUI 密码: ${webui:-未记录（重装一次 [2] 可重置并保存）}"
     if [[ "$mode" == "docker" ]]; then
         echo "  远程桌面:   http://${ip}:${NRM_VNC_PORT}  用户 notrainmeow"
-        logsrc="$(docker logs --tail 300 "$NRM_DOCKER_NAME" 2>&1 || true)"
-        printf '%s\n' "$logsrc" | grep -iE 'bootstrap|password|密码|passwd' | tail -20 || true
-    else
-        if [[ -f "$NRM_RUNTIME_LOG" ]]; then
-            grep -iE 'bootstrap|password|密码|passwd' "$NRM_RUNTIME_LOG" 2>/dev/null | tail -20 || true
-        fi
-        echo "  初始密码在启动日志里；没找到就看 ${NRM_INSTALL_DIR}/logs/ 下当天日志"
+        echo "  桌面密码:   ${vnc:-未记录（重装一次 [2] 可重置并保存）}"
     fi
+    echo "  OneBot HTTP: http://127.0.0.1:${NRM_HTTP_PORT}  WS: ws://127.0.0.1:${NRM_WS_PORT}"
     echo "  提醒: OneBot 默认只绑 127.0.0.1，要对外用请在 WebUI 连接配置改 host 喵"
 }
 
@@ -15979,7 +16053,7 @@ nrm_do_uninstall() {
     else
         rm -rf "$NRM_INSTALL_DIR" 2>/dev/null || true
     fi
-    rm -f "$NRM_MODE_FILE" "$NRM_VER_FILE" "$NRM_PID_FILE" 2>/dev/null || true
+    rm -f "$NRM_MODE_FILE" "$NRM_VER_FILE" "$NRM_PID_FILE" "$NRM_CRED_FILE" 2>/dev/null || true
     info "NotRainMeow 已卸载 喵"
 }
 

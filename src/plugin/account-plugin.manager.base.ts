@@ -853,6 +853,16 @@ export class AccountPluginManagerBase {
     return this.getLoadedAccountKeys(id).length > 0;
   }
 
+  /**
+   * 只卸掉运行实例，不动启停状态 / 目录 / 数据。
+   * 覆盖安装前用：先释放运行副本与模块图，再让 importer 覆盖 plugins/<id>。
+   */
+  async unregisterPlugin(pluginId: string): Promise<void> {
+    for (const rk of this.runtimeKeysForPlugin(pluginId)) {
+      await this.unloadRuntime(rk);
+    }
+  }
+
   async uninstallPlugin(pluginId: string, cleanData = false): Promise<void> {
     const entry = this.resolvePluginEntry(pluginId);
     if (!entry) throw new Error(`插件 ${pluginId} 不存在`);

@@ -2,7 +2,7 @@ import { registerMessages } from '@/lib/i18n';
 
 registerMessages({
   'plugins.filterAll': { zh: '全部', en: 'All' },
-  'plugins.filterThirdParty': { zh: '第三方', en: 'Third-party' },
+  'plugins.filterThirdParty': { zh: '野生', en: 'Wild' },
   'plugins.filterOfficial': { zh: '官方', en: 'Official' },
   'plugins.filterWechat': { zh: '微信', en: 'WeChat' },
   'plugins.filterTwin': { zh: '双生', en: 'Twin' },
@@ -22,7 +22,7 @@ registerMessages({
   'plugins.kindWechat': { zh: '微信', en: 'WeChat' },
   'plugins.kindTelegram': { zh: 'Telegram', en: 'Telegram' },
   'plugins.kindOther': { zh: 'KOOK', en: 'KOOK' },
-  'plugins.kindOnebot': { zh: 'OneBot', en: 'OneBot' },
+  'plugins.kindOnebot': { zh: '野生', en: 'Wild' },
   'plugins.kindExtension': { zh: '扩展', en: 'Extension' },
   'plugins.openConfig': { zh: '打开配置', en: 'Open config' },
   'plugins.configPickAccount': { zh: '选择账号', en: 'Choose account' },

@@ -7,10 +7,11 @@ import {
   getAvailableMemoryBytes,
   getCpuMaxSpeedMHz,
   getCpuModel,
+  getOsDisplayLabel,
   getOnlineCpuCount,
+  getPhysicalCoreCount,
   getPhysicalCpuCount,
   getRuntimeKind,
-  getRuntimeLabel,
   IS_ANDROID,
 } from './runtime-env.js';
 import { collectProcessTreeMemory } from './process-tree.js';
@@ -56,8 +57,10 @@ export type SystemMetrics = {
     systemPercent: number;
     /** 每个逻辑核心各自的占用（0–100），跨采样间隔得出；用于核心点阵可视化 */
     perCore: number[];
-    /** 物理存在的核心数（安卓会下线空闲核，这里取不受在线状态影响的值） */
+    /** 逻辑处理器数（线程数）；CPU 占用率归一也用这个口径 */
     cores: number;
+    /** 真实物理核心数，仅用于界面展示；超线程机器上小于 cores */
+    physicalCores: number;
     /** 当前在线、正在被调度的核心数；安卓上会小于 cores */
     coresOnline: number;
     model: string;
@@ -365,18 +368,6 @@ async function sampleAllDisks(platform: string, rootPath: string): Promise<Syste
   return value;
 }
 
-function platformLabel(platform: string, release: string): string {
-  switch (platform) {
-    case 'win32':
-      return `Windows ${release}`;
-    case 'darwin':
-      return `macOS ${release}`;
-    default:
-      // linux / android（Termux）由 runtime-env 统一给出可读名
-      return getRuntimeLabel();
-  }
-}
-
 /* ──────────────────────────────────────────────────────────────────────────
  * 高频实时采样（CPU / 内存）——总览页面积图的「毫秒级」数据源。
  *
@@ -516,7 +507,7 @@ export async function collectSystemMetrics(): Promise<SystemMetrics> {
     host: {
       hostname: os.hostname(),
       platform,
-      platformLabel: platformLabel(platform, release),
+      platformLabel: getOsDisplayLabel(),
       runtime: getRuntimeKind(),
       release,
       arch: os.arch(),
@@ -528,6 +519,7 @@ export async function collectSystemMetrics(): Promise<SystemMetrics> {
       systemPercent: sampleSystemCpuPercent(),
       perCore: sampledPerCorePercent(),
       cores: getPhysicalCpuCount(),
+      physicalCores: getPhysicalCoreCount(),
       coresOnline: getOnlineCpuCount(),
       model: getCpuModel() || cpus[0]?.model?.trim() || 'CPU',
       speedMHz: Number(cpus[0]?.speed) || getCpuMaxSpeedMHz(),

@@ -158,11 +158,15 @@ function SystemInfoCards({ metrics }: { metrics: Metrics | null }) {
     );
   }
 
+  const logical = metrics.cpu.cores;
+  const physical = metrics.cpu.physicalCores || logical;
   const online = metrics.cpu.coresOnline ?? 0;
   const coreText =
-    online > 0 && online < metrics.cpu.cores
-      ? t('dashboard.coresOnline', { n: metrics.cpu.cores, m: online })
-      : t('dashboard.cores', { n: metrics.cpu.cores });
+    physical > 0 && logical > physical
+      ? t('dashboard.coresWithThreads', { n: physical, m: logical })
+      : online > 0 && online < physical
+        ? t('dashboard.coresOnline', { n: physical, m: online })
+        : t('dashboard.cores', { n: physical });
 
   const items: InfoItem[] = [
     {
@@ -313,11 +317,14 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
   }, [perfMode]);
 
   const cores = metrics?.cpu.cores ?? 0;
+  const physicalCores = metrics?.cpu.physicalCores || cores;
   const coresOnline = metrics?.cpu.coresOnline ?? 0;
-  const coreText = cores > 0
-    ? (coresOnline > 0 && coresOnline < cores
-      ? t('dashboard.coresOnline', { n: cores, m: coresOnline })
-      : t('dashboard.cores', { n: cores }))
+  const coreText = physicalCores > 0
+    ? (physicalCores < cores
+      ? t('dashboard.coresWithThreads', { n: physicalCores, m: cores })
+      : coresOnline > 0 && coresOnline < physicalCores
+        ? t('dashboard.coresOnline', { n: physicalCores, m: coresOnline })
+        : t('dashboard.cores', { n: physicalCores }))
     : '';
 
   return (

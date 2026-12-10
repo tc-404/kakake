@@ -1,5 +1,5 @@
 import { Check, Download, Loader2, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { dismissDynamicToast, showDynamicToast } from '@/lib/toast-slots';
 import { t, useT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { CallChip, type CallChipStatus } from '@/components/call-chip';
@@ -328,7 +328,7 @@ async function runDownloadToastInner<T>(opts: {
   };
   const retry = opts.onRetry
     ? () => {
-        toast.dismiss(toastId);
+        dismissDynamicToast(toastId);
         opts.onRetry?.();
       }
     : undefined;
@@ -348,7 +348,8 @@ async function runDownloadToastInner<T>(opts: {
       lastNativeNotify = now;
       androidTaskProgress(toastId, opts.runningLabel, state.progress, state.detail || '');
     }
-    toast.custom(
+    showDynamicToast(
+      toastId,
       () =>
         waves ? (
           <DownloadCallChipToast
@@ -374,10 +375,10 @@ async function runDownloadToastInner<T>(opts: {
           />
         ),
       {
-        id: toastId,
-        duration: Infinity,
         unstyled: true,
-        className: '!bg-transparent !border-0 !shadow-none !p-0',
+        // kk-progress-card 只在「普通外观」卡片上打：它要让 li 和普通通知同宽（356px）。
+        // 波浪胶囊本身是内容宽度的 inline-flex，打上会被误伤成 356px 而贴左偏位。
+        className: `!bg-transparent !border-0 !shadow-none !p-0 ${waves ? 'kk-progress-chip' : 'kk-progress-card'}`,
       },
     );
   };
@@ -471,11 +472,14 @@ async function runDownloadToastInner<T>(opts: {
     if (waves) {
       if (phase === 'done') state.progress = 100;
       paint();
-      window.setTimeout(() => toast.dismiss(toastId), retry && phase === 'error' ? 6000 : Math.max(hold, 1800));
+      window.setTimeout(
+        () => dismissDynamicToast(toastId),
+        retry && phase === 'error' ? 6000 : Math.max(hold, 1800),
+      );
       return;
     }
     await animateTo(100, phase === 'done' ? 280 : 200);
-    window.setTimeout(() => toast.dismiss(toastId), hold);
+    window.setTimeout(() => dismissDynamicToast(toastId), hold);
   };
 
   try {
