@@ -17,7 +17,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.22.1"
+readonly MK_VERSION="2.22.3"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -321,11 +321,15 @@ declare -a MK_PROBE_LAT=()
 mk_probe_repaint_row() {
     local labels_name="$1" i="$2" n="$3" ms="$4"
     local -n _rlabels="$labels_name"
-    local idx=$((i + 2)) up=$((n - i)) down=$((n - i - 1))
+    # 默认从 [2] 编号（[0]/[1] 留给导航）；Docker 安装源菜单从 [1] 编号，调用方改这个基准
+    local idx=$((i + ${MK_PROBE_INDEX_BASE:-2})) up=$((n - i)) down=$((n - i - 1))
     if [[ -t 1 ]]; then
         printf '\033[%sA\r\033[2K' "$up"
         printf '  [%s] %s  %s\n' "$idx" "${_rlabels[i]:-}" "$(mk_mirror_latency_text "$ms")"
         if (( down > 0 )); then printf '\033[%sB' "$down"; fi
+    elif [[ "${MK_PROBE_NO_NEWLINE:-0}" == "1" ]]; then
+        # 管道/日志没有光标可控，用回车覆盖当前行，不额外开新行
+        printf '\r  [%s] %s  %s' "$idx" "${_rlabels[i]:-}" "$(mk_mirror_latency_text "$ms")"
     else
         printf '  → [%s] %s  %s\n' "$idx" "${_rlabels[i]:-}" "$(mk_mirror_latency_text "$ms")"
     fi
@@ -14813,6 +14817,162 @@ docker_install_apt_source() {
     apt-get update >/dev/null
 }
 
+# Docker 安装后台状态：菜单能看出“正在安装”，也能随时看进度 / 取消
+DOCKER_INSTALL_PID="${LOG_DIR}/docker-install.pid"
+DOCKER_INSTALL_START="${LOG_DIR}/docker-install.start"
+DOCKER_INSTALL_LOG="${LOG_DIR}/docker-install.log"
+DOCKER_INSTALL_LABEL="${LOG_DIR}/docker-install.label"
+# 卸载时一并抹掉的安装痕迹（测试可覆盖这两个路径）
+DOCKER_APT_SOURCE_FILE="/etc/apt/sources.list.d/docker.list"
+DOCKER_APT_KEY_FILES="/etc/apt/keyrings/docker.asc /etc/apt/keyrings/docker.gpg"
+
+docker_install_running() {
+    [[ -f "$DOCKER_INSTALL_PID" ]] || return 1
+    local pid=""
+    pid="$(tr -d '[:space:]' < "$DOCKER_INSTALL_PID" 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+docker_install_clear_state() {
+    rm -f "$DOCKER_INSTALL_PID" "$DOCKER_INSTALL_START" "$DOCKER_INSTALL_LOG" "$DOCKER_INSTALL_LABEL" 2>/dev/null || true
+}
+
+docker_install_kill() {
+    local pid="$1" i=0
+    pkill -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.3
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        pkill -9 -P "$pid" 2>/dev/null || true
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+}
+
+docker_install_cancel() {
+    local pid="" ans=""
+    if ! docker_install_running; then
+        info "当前没有正在进行的 Docker 安装任务 喵"
+        return 0
+    fi
+    pid="$(tr -d '[:space:]' < "$DOCKER_INSTALL_PID" 2>/dev/null || true)"
+    warn "这会中断 Docker 安装，已下载的部分可能残留 喵"
+    read -r -p "确定取消 Docker 安装? [y/N]: " ans || true
+    [[ "$ans" =~ ^[Yy]$ ]] || { info "继续安装 喵"; return 0; }
+    docker_install_kill "$pid"
+    docker_install_clear_state
+    info "已取消 Docker 安装 喵"
+}
+
+docker_launch_install() {
+    local label="$1" pid="" rc=0
+    shift
+    if docker_install_running; then
+        warn "已有 Docker 安装任务在跑，先盯进度或取消 喵"
+        docker_install_watch
+        return 0
+    fi
+    mkdir -p "$LOG_DIR" || return 1
+    : > "$DOCKER_INSTALL_LOG"
+    printf '%s' "$label" > "$DOCKER_INSTALL_LABEL"
+    date +%s > "$DOCKER_INSTALL_START"
+    (
+        echo "[DOCKER-START] $(date +%s)"
+        "$@" >> "$DOCKER_INSTALL_LOG" 2>&1
+        rc=$?
+        echo "[DOCKER-EXIT] $rc" >> "$DOCKER_INSTALL_LOG"
+    ) &
+    pid=$!
+    echo "$pid" > "$DOCKER_INSTALL_PID"
+    info "${label} 已在后台启动，PID=${pid} 喵"
+    info "日志: ${DOCKER_INSTALL_LOG} 喵"
+    info "Ctrl+C = 退出监听并取消安装；回菜单可随时看进度 / 取消 喵"
+    docker_install_watch
+}
+
+docker_install_watch() {
+    local pid="" start_ts="" now_ts="" elapsed=0 spin_idx=0
+    local spinner=('|' '/' '-' '+') label=""
+
+    if ! docker_install_running; then
+        # 任务可能在进入监听前就跑完了，结果仍在日志里，必须按日志收口而不是直接说“没任务”
+        if grep -q '\[DOCKER-EXIT\] 0' "$DOCKER_INSTALL_LOG" 2>/dev/null; then
+            tail -n 10 "$DOCKER_INSTALL_LOG" 2>/dev/null || true
+            info "Docker 安装已完成 喵"
+            docker_install_clear_state
+            return 0
+        fi
+        if grep -q '\[DOCKER-EXIT\]' "$DOCKER_INSTALL_LOG" 2>/dev/null; then
+            tail -n 40 "$DOCKER_INSTALL_LOG" 2>/dev/null || true
+            error "Docker 安装失败，日志: ${DOCKER_INSTALL_LOG}"
+            docker_install_clear_state
+            return 1
+        fi
+        warn "当前没有正在进行的 Docker 安装任务 喵"
+        return 1
+    fi
+    pid="$(tr -d '[:space:]' < "$DOCKER_INSTALL_PID" 2>/dev/null || true)"
+    start_ts="$(cat "$DOCKER_INSTALL_START" 2>/dev/null || true)"
+    [[ "$start_ts" =~ ^[0-9]+$ ]] || start_ts="$(date +%s)"
+    label="$(cat "$DOCKER_INSTALL_LABEL" 2>/dev/null || echo Docker 安装)"
+
+    echo
+    info "正在跟踪 ${label}，PID=${pid} 喵"
+    info "Ctrl+C 取消安装（子进程一起停）喵"
+    trap 'printf "\n"; docker_install_kill "$pid"; docker_install_clear_state; warn "已取消 Docker 安装 喵"; trap - INT; return 130' INT
+
+    while docker_install_running; do
+        now_ts="$(date +%s)"
+        elapsed=$(( now_ts - start_ts ))
+        spin_idx=$(( (spin_idx + 1) % 4 ))
+        printf '\r  [%3ss] %s %s ... ' "$elapsed" "${spinner[$spin_idx]}" "$label"
+        sleep 1
+    done
+    trap - INT
+    printf '\r%70s\r' ''
+
+    if grep -q '\[DOCKER-EXIT\] 0' "$DOCKER_INSTALL_LOG" 2>/dev/null; then
+        tail -n 10 "$DOCKER_INSTALL_LOG" 2>/dev/null || true
+        echo
+        info "Docker 安装完成，日志: ${DOCKER_INSTALL_LOG} 喵"
+        docker_install_clear_state
+        return 0
+    fi
+    tail -n 40 "$DOCKER_INSTALL_LOG" 2>/dev/null || true
+    echo
+    error "${label}失败，完整日志: ${DOCKER_INSTALL_LOG}"
+    docker_install_clear_state
+    return 1
+}
+
+docker_run_install_with_progress() {
+    docker_launch_install "$@"
+}
+
+docker_purge_install_traces() {
+    local key=""
+    rm -f "${MK_TMP}/get-docker.sh" "$DOCKER_INSTALL_LOG" "$DOCKER_INSTALL_PID" \
+        "$DOCKER_INSTALL_START" "$DOCKER_INSTALL_LABEL" "$DOCKER_APT_SOURCE_FILE" 2>/dev/null || true
+    for key in $DOCKER_APT_KEY_FILES; do
+        rm -f "$key" 2>/dev/null || true
+    done
+    # 只删 mk 自己写的痕迹；/etc/docker/daemon.json 是用户配置，绝不动。
+    return 0
+}
+
+docker_source_probe_urls() {
+    printf '%s\n' \
+        "https://get.docker.com" \
+        "https://mirrors.aliyun.com/docker-ce/linux/" \
+        "https://mirrors.cloud.tencent.com/docker-ce/linux" \
+        "https://repo.huaweicloud.com/docker-ce/linux" \
+        "https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux" \
+        "https://mirrors.ustc.edu.cn/docker-ce/linux"
+}
+
 docker_install() {
     require_root || return 1
     if docker_is_installed; then
@@ -14842,10 +15002,21 @@ docker_install() {
         "https://mirrors.ustc.edu.cn/docker-ce/linux"
     )
     local n="${#eng_labels[@]}" ch="" idx=-1
+    local -a probe_urls=()
     while true; do
+        echo -e "  ${CYAN}延迟按 HTTP 首字节往返测（ICMP ping 常被云厂商屏蔽），结果直接写在对应行尾${NC}"
+        mk_mirror_probe_hint "$n"
         for ((i=0; i<n; i++)); do
-            echo "  [$((i+1))] ${eng_labels[$i]}"
+            echo "  [$((i+1))] ${eng_labels[$i]}  测速中..."
         done
+        mapfile -t probe_urls < <(docker_source_probe_urls)
+        # 这个菜单从 [1] 编号（不像别的菜单 [0]/[1] 留给导航）
+        MK_PROBE_INDEX_BASE=1
+        MK_PROBE_NO_NEWLINE=1
+        mk_probe_parallel eng_labels mk_mirror_latency_ms "${probe_urls[@]}"
+        MK_PROBE_INDEX_BASE=2
+        MK_PROBE_NO_NEWLINE=0
+        [[ -t 1 ]] || echo
         echo "  [0] 取消"
         echo
         read_choice ch
@@ -14874,11 +15045,12 @@ docker_install() {
                 error "下载安装脚本失败，请检查网络"
                 return 1
             fi
-            info "开始安装（可能要几分钟） 喵"
             if [[ "${eng_kind[$idx]}" == "aliyun" ]]; then
-                sh "$tmp" --mirror "Aliyun" || { error "安装失败"; rm -f "$tmp"; return 1; }
+                docker_run_install_with_progress "安装 Docker（阿里云镜像）" sh "$tmp" --mirror "Aliyun" \
+                    || { rm -f "$tmp"; return 1; }
             else
-                sh "$tmp" || { error "安装失败"; rm -f "$tmp"; return 1; }
+                docker_run_install_with_progress "安装 Docker（官方源）" sh "$tmp" \
+                    || { rm -f "$tmp"; return 1; }
             fi
             rm -f "$tmp"
             ;;
@@ -14886,11 +15058,11 @@ docker_install() {
             if ! docker_install_apt_source "${eng_repo[$idx]}"; then
                 return 1
             fi
-            info "开始安装（可能要几分钟） 喵"
-            DEBIAN_FRONTEND=noninteractive apt-get -y install \
+            docker_run_install_with_progress "安装 Docker（apt 镜像源）" \
+                env DEBIAN_FRONTEND=noninteractive apt-get -y install \
                 ca-certificates curl docker-ce docker-ce-cli containerd.io \
                 docker-compose-plugin docker-ce-rootless-extras docker-buildx-plugin \
-                docker-model-plugin >/dev/null \
+                docker-model-plugin \
                 || { error "apt 安装 Docker 失败，请检查网络或源的发行代号是否匹配"; return 1; }
             ;;
     esac
@@ -14922,8 +15094,14 @@ docker_uninstall() {
     local c=""
     read -r -p "确认卸载 Docker? [y/N]: " c
     [[ "$c" =~ ^[Yy]$ ]] || { info "已取消 喵"; return 0; }
-    local wipe=""
+    local wipe="" ipid=""
     read -r -p "是否同时删除全部镜像/容器/卷 (/var/lib/docker，不可逆)? [y/N]: " wipe
+    # 正在安装就先掐掉，别让后台任务在卸载后又把 Docker 装回来
+    if docker_install_running; then
+        ipid="$(tr -d '[:space:]' < "$DOCKER_INSTALL_PID" 2>/dev/null || true)"
+        docker_install_kill "$ipid"
+        info "已终止正在进行的 Docker 安装任务 喵"
+    fi
 
     if command -v systemctl >/dev/null 2>&1; then
         systemctl stop docker docker.socket >/dev/null 2>&1 || true
@@ -14948,6 +15126,9 @@ docker_uninstall() {
         rm -rf /var/lib/docker /var/lib/containerd 2>/dev/null || true
         info "已删除 /var/lib/docker 数据 喵"
     fi
+    # 抹除安装痕迹：临时脚本、安装日志/状态、mk 写入的 apt 源和 keyring
+    docker_purge_install_traces
+    info "已抹除安装痕迹（临时脚本 / 安装日志 / 状态 / apt 源与 keyring）喵"
     info "Docker 卸载完成 喵"
 }
 
@@ -15116,7 +15297,16 @@ menu_docker() {
         echo "  [9] 查看外放端口 / 本机访问地址啦"
         echo "  [10] 容器 启动/停止/重启/暂停/恢复啦"
         echo "  [11] 删除容器啦"
+        local docker_installing=0
+        docker_install_running && docker_installing=1
+        if (( docker_installing )); then
+            echo "  [12] 查看 Docker 安装进度"
+            echo "  [13] 取消 Docker 安装"
+        fi
         echo
+        if (( docker_installing )); then
+            echo -e "  ${YELLOW}* Docker 正在后台安装，可看进度或取消${NC}"
+        fi
         local choice=""
         read_choice choice
         case "$choice" in
@@ -15132,6 +15322,8 @@ menu_docker() {
             9) docker_show_ports || true; press_enter ;;
             10) docker_container_op || true; press_enter ;;
             11) docker_container_remove || true; press_enter ;;
+            12) if (( docker_installing )); then docker_install_watch || true; else warn "当前没有安装任务 喵"; fi; press_enter ;;
+            13) if (( docker_installing )); then docker_install_cancel || true; else warn "当前没有安装任务 喵"; fi; press_enter ;;
             *) warn "无法识别该选项，请重新输入 喵" ;;
         esac
     done
