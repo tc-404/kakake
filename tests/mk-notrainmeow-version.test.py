@@ -133,8 +133,9 @@ snowluma_ver_ge() {{
     [[ -z "$a" || "$a" == "latest" || "$a" == "unknown" || "$a" == "docker" ]] && return 0
     printf "%s\\n%s\\n" "$b" "$a" | sort -V | head -1 | grep -qx "$b"
 }}
-nrm_install_docker() {{ echo "CALLED_DOCKER:$1"; }}
-nrm_install_native() {{ echo "CALLED_NATIVE:$1"; }}
+nrm_preflight_docker() {{ return 0; }}
+nrm_preflight_native() {{ return 0; }}
+nrm_launch_install() {{ if [[ "$1" == docker ]]; then echo "CALLED_DOCKER:$2"; else echo "CALLED_NATIVE:$2"; fi; }}
 info() {{ echo "INFO:$*"; }}
 error() {{ echo "ERROR:$*"; }}
 {extract_function("nrm_do_update")}
@@ -158,8 +159,9 @@ snowluma_ver_ge() {{
     [[ -z "$b" ]] && return 0
     printf "%s\\n%s\\n" "$b" "$a" | sort -V | head -1 | grep -qx "$b"
 }}
-nrm_install_docker() {{ echo "CALLED_DOCKER:$1"; }}
-nrm_install_native() {{ echo "CALLED_NATIVE:$1"; }}
+nrm_preflight_docker() {{ return 0; }}
+nrm_preflight_native() {{ return 0; }}
+nrm_launch_install() {{ if [[ "$1" == docker ]]; then echo "CALLED_DOCKER:$2"; else echo "CALLED_NATIVE:$2"; fi; }}
 info() {{ echo "INFO:$*"; }}
 error() {{ echo "ERROR:$*"; }}
 {extract_function("nrm_do_update")}

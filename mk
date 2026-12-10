@@ -17,7 +17,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.21.0"
+readonly MK_VERSION="2.22.1"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -199,7 +199,25 @@ fi
 
 info()  { echo -e "${GREEN}[INFO]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
-error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+# 失败信息必须让用户看到：非 PTY / SSH exec 会话经常只回传 stdout，
+# 只写 stderr 会变成“选完什么都不显示，像直接关了菜单”。
+error() { echo -e "${RED}[ERROR]${NC} $*"; }
+
+# bash 的 read -p 把提示写到 stderr：非 PTY / SSH exec 只回传 stdout 时，
+# 用户看到的就是一个空行，不知道该输入。统一改成 printf 到 stdout。
+read() {
+    local _prompt="" _args=()
+    while (( $# > 0 )); do
+        case "$1" in
+            -p)
+                if (( $# >= 2 )); then _prompt="$2"; shift 2; else shift; fi
+                ;;
+            *) _args+=("$1"); shift ;;
+        esac
+    done
+    [[ -n "$_prompt" ]] && printf '%s' "$_prompt"
+    builtin read "${_args[@]}"
+}
 
 title() {
     echo
@@ -513,7 +531,16 @@ mk_require_server() {
 
 press_enter() {
     echo
-    read -r -p "按 Enter 继续"
+    # 跟 read_choice 一致：优先从真实控制终端读，管道会话里 EOF 直接放行，
+    # 避免 read 读 stdin 立刻返回导致菜单瞬间重绘、看起来像“直接关闭”。
+    if (exec 9</dev/tty) 2>/dev/null; then
+        if exec 9</dev/tty 2>/dev/null; then
+            read -r -p "按 Enter 继续" <&9 || true
+            exec 9<&- 2>/dev/null || true
+            return 0
+        fi
+    fi
+    read -r -p "按 Enter 继续" || true
 }
 
 normalize_choice() {
@@ -537,7 +564,7 @@ normalize_choice() {
 
 read_choice() {
     local -n _out_var="$1"
-    local prompt="${2:-请选择}"
+    local prompt="${2:-请输入序号}"
     local raw=""
     local tty_fd=""
     # [[ -r /dev/tty ]] 只测权限位，在无控制终端的 SSH exec 会话里会误判为真，
@@ -15567,6 +15594,12 @@ readonly NRM_MODE_FILE="${LOG_DIR}/notrainmeow.mode"
 readonly NRM_VER_FILE="${LOG_DIR}/notrainmeow.version"
 readonly NRM_CRED_FILE="${LOG_DIR}/notrainmeow.cred"
 readonly NRM_RUNTIME_LOG="${LOG_DIR}/notrainmeow-runtime.log"
+# 后台安装状态：pid / 开始时间 / 日志 / 模式 / 目标版本，菜单里可查看进度和取消
+readonly NRM_INSTALL_PID="${LOG_DIR}/notrainmeow.install.pid"
+readonly NRM_INSTALL_START="${LOG_DIR}/notrainmeow.install.start"
+readonly NRM_INSTALL_LOG="${LOG_DIR}/notrainmeow-install.log"
+readonly NRM_INSTALL_MODE_FILE="${LOG_DIR}/notrainmeow.install.mode"
+readonly NRM_INSTALL_TAG_FILE="${LOG_DIR}/notrainmeow.install.version"
 readonly NRM_RELEASE_API="https://git.snownative.dpdns.org/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest"
 readonly NRM_RELEASE_BASE="https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/download"
 readonly NRM_DOCKER_IMAGE="git.snownative.dpdns.org/xrh0905/notrainmeow-docker"
@@ -15702,6 +15735,214 @@ nrm_pid_running() {
     kill -0 "$pid" 2>/dev/null
 }
 
+nrm_install_running() {
+    [[ -f "$NRM_INSTALL_PID" ]] || return 1
+    local pid=""
+    pid="$(tr -d '[:space:]' < "$NRM_INSTALL_PID" 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+nrm_install_clear_state() {
+    rm -f "$NRM_INSTALL_PID" "$NRM_INSTALL_START" "$NRM_INSTALL_MODE_FILE" "$NRM_INSTALL_TAG_FILE" 2>/dev/null || true
+}
+
+nrm_install_step() {
+    printf '[NRM-STEP] %s/%s %s\n' "$1" "$2" "$3"
+}
+
+nrm_install_collect_logs() {
+    [[ -f "$NRM_INSTALL_LOG" ]] || return 0
+    tail -n 300 "$NRM_INSTALL_LOG" 2>/dev/null || true
+}
+
+nrm_detect_install_progress() {
+    local content="$1"
+    local line="" step=0 total=6 desc="" percent=5 stage="准备安装环境"
+
+    if printf '%s\n' "$content" | grep -q '\[MK-EXIT\] 0'; then
+        echo "done|安装完成|100"
+        return
+    fi
+    if printf '%s\n' "$content" | grep -q '\[MK-EXIT\]'; then
+        echo "failed|安装失败，用菜单查看日志 喵|0"
+        return
+    fi
+    if printf '%s\n' "$content" | grep -qiE '\[ERROR\]|下载失败|拉取失败|解压失败|容器创建失败' \
+        && ! printf '%s\n' "$content" | grep -q '\[MK-EXIT\] 0'; then
+        echo "failed|安装出错，用菜单查看日志 喵|0"
+        return
+    fi
+
+    line="$(printf '%s\n' "$content" | grep '\[NRM-STEP\]' | tail -1 || true)"
+    if [[ -n "$line" ]]; then
+        step="$(printf '%s' "$line" | sed -n 's/.*\[NRM-STEP\] \([0-9][0-9]*\)\/\([0-9][0-9]*\) \(.*\)$/\1/p' || true)"
+        total="$(printf '%s' "$line" | sed -n 's/.*\[NRM-STEP\] \([0-9][0-9]*\)\/\([0-9][0-9]*\) \(.*\)$/\2/p' || true)"
+        desc="$(printf '%s' "$line" | sed -n 's/.*\[NRM-STEP\] \([0-9][0-9]*\)\/\([0-9][0-9]*\) \(.*\)$/\3/p' || true)"
+        [[ "$step" =~ ^[0-9]+$ ]] || step=0
+        [[ "$total" =~ ^[0-9]+$ && "$total" -gt 0 ]] || total=6
+        if (( step > 0 )); then
+            percent=$(( step * 100 / total ))
+            stage="${desc:-安装中}"
+        fi
+    fi
+    echo "running|${stage}|${percent}"
+}
+
+nrm_install_make_bar() {
+    local percent="$1" width=30 filled=0 empty=0 i=0 bar='['
+    (( percent < 0 )) && percent=0
+    (( percent > 100 )) && percent=100
+    filled=$(( percent * width / 100 ))
+    empty=$(( width - filled - 1 ))
+    (( empty < 0 )) && empty=0
+    for ((i=0; i<filled; i++)); do bar+='#'; done
+    (( filled < width )) && bar+='>'
+    for ((i=0; i<empty; i++)); do bar+='-'; done
+    bar+=']'
+    printf '%s %3d%%' "$bar" "$percent"
+}
+
+nrm_install_panel_up() {
+    local i=0
+    for ((i=0; i<8; i++)); do printf '%s' "$MK_CLEAR_LINE"; done
+}
+
+nrm_install_draw_panel() {
+    local percent="$1" stage="$2" elapsed="$3" spin="$4" mode="" ver=""
+    mode="$(cat "$NRM_INSTALL_MODE_FILE" 2>/dev/null || echo 未知)"
+    ver="$(cat "$NRM_INSTALL_TAG_FILE" 2>/dev/null || echo 最新)"
+    echo "--------------------------------------"
+    echo "  NotRainMeow 安装进度"
+    echo "--------------------------------------"
+    echo "  安装方式: ${mode}    目标版本: ${ver}"
+    echo "  当前步骤: ${stage}"
+    printf '  进度: '
+    nrm_install_make_bar "$percent"
+    echo
+    echo "  已用时间: ${elapsed} 秒    状态: ${spin}"
+    echo "  日志: ${NRM_INSTALL_LOG}"
+    echo "--------------------------------------"
+}
+
+nrm_watch_install() {
+    local pid="" last_percent=-1 result="" state="" stage="" percent=0
+    local start_ts="" now_ts="" elapsed=0 spin_idx=0 tick=0 panel_active=0
+    local spinner=('|' '/' '-' '+') content=""
+
+    if ! nrm_install_running; then
+        warn "当前没有正在进行的 NotRainMeow 安装任务 喵"
+        return 1
+    fi
+    pid="$(tr -d '[:space:]' < "$NRM_INSTALL_PID" 2>/dev/null || true)"
+    start_ts="$(cat "$NRM_INSTALL_START" 2>/dev/null || true)"
+    [[ "$start_ts" =~ ^[0-9]+$ ]] || start_ts="$(date +%s)"
+
+    echo
+    info "正在跟踪 NotRainMeow 安装进度，PID=${pid} 喵"
+    info "按 Ctrl+C 退出监听，后台安装不会停止 喵"
+    echo
+    trap 'echo; info "已退出监听，安装仍在后台继续 喵"; trap - INT; return 0' INT
+
+    while nrm_install_running; do
+        content="$(nrm_install_collect_logs)"
+        result="$(nrm_detect_install_progress "$content")"
+        IFS='|' read -r state stage percent <<< "$result"
+        if (( percent < last_percent )); then percent=$last_percent; else last_percent=$percent; fi
+        now_ts=$(date +%s)
+        elapsed=$(( now_ts - start_ts ))
+        spin_idx=$(( (spin_idx + 1) % 4 ))
+        tick=$(( tick + 1 ))
+        (( panel_active == 1 )) && nrm_install_panel_up
+        nrm_install_draw_panel "$percent" "$stage" "$elapsed" "${spinner[$spin_idx]} 运行中"
+        panel_active=1
+        if [[ "$state" == "done" || "$state" == "failed" || "$percent" -ge 100 ]]; then break; fi
+        sleep 1
+    done
+
+    trap - INT
+    content="$(nrm_install_collect_logs)"
+    result="$(nrm_detect_install_progress "$content")"
+    IFS='|' read -r state stage percent <<< "$result"
+    (( panel_active == 1 )) && nrm_install_panel_up
+
+    if [[ "$state" == "done" ]]; then
+        nrm_install_draw_panel 100 "安装完成" "$elapsed" "OK"
+        echo
+        info "NotRainMeow 装好了，菜单 [8] 看状态、[10] 看登录信息 喵"
+        nrm_install_clear_state
+        return 0
+    fi
+    if [[ "$state" == "failed" ]]; then
+        nrm_install_draw_panel "$last_percent" "$stage" "$elapsed" "FAILED"
+        echo
+        error "${stage}"
+        nrm_install_clear_state
+        return 1
+    fi
+    nrm_install_draw_panel "$last_percent" "$stage" "$elapsed" ".."
+    echo
+    warn "安装进程已结束，结果请查看日志 喵"
+    info "日志: ${NRM_INSTALL_LOG}"
+    return 0
+}
+
+nrm_cancel_install() {
+    local pid="" answer="" i=0
+    if ! nrm_install_running; then
+        info "当前没有正在进行的 NotRainMeow 安装任务 喵"
+        return 0
+    fi
+    pid="$(tr -d '[:space:]' < "$NRM_INSTALL_PID" 2>/dev/null || true)"
+    warn "取消会中断安装，可能留下不完整的文件 喵"
+    read -r -p "确定取消 NotRainMeow 安装? [y/N]: " answer || true
+    [[ "$answer" =~ ^[Yy]$ ]] || { info "保留安装任务 喵"; return 0; }
+    # 先杀子进程（docker pull / curl 等），再杀后台 subshell；
+    # 不用负 pid 组杀：后台任务不是进程组组长，误杀当前 shell 风险更大。
+    pkill -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.3
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        pkill -9 -P "$pid" 2>/dev/null || true
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+    printf '[MK-EXIT] 130\n' >> "$NRM_INSTALL_LOG" 2>/dev/null || true
+    nrm_install_clear_state
+    info "已取消 NotRainMeow 安装 喵"
+}
+
+nrm_preflight_docker() {
+    if ! docker_is_installed; then
+        error "没找到 docker，先到主菜单 [6] Docker操作安装 喵"
+        return 1
+    fi
+    if ! docker_daemon_ok; then
+        error "Docker 守护进程没起来，先启动 Docker 喵"
+        return 1
+    fi
+}
+
+nrm_preflight_native() {
+    local nodev=""
+    require_root || return 1
+    if ! command -v node >/dev/null 2>&1; then
+        error "原生模式需要 Node.js 24.22.1+，先到「咔咔珂操作 [3]」装 Node.js 喵"
+        return 1
+    fi
+    nodev="$(node -v 2>/dev/null | sed 's/^v//' || true)"
+    if ! snowluma_ver_ge "$nodev" "24.22.1"; then
+        error "当前 Node.js ${nodev:-未知} 太老，NotRainMeow 要 24.22.1+ 喵"
+        return 1
+    fi
+    if ! command -v unzip >/dev/null 2>&1; then
+        error "没找到 unzip，请先安装 unzip 喵"
+        return 1
+    fi
+}
+
 nrm_install_native() {
     local tag="${1:-}" ver="" tmpdir="" zip="" sums="" nodev=""
     if [[ -z "$tag" ]]; then
@@ -15710,6 +15951,7 @@ nrm_install_native() {
     [[ -n "$tag" ]] || { error "拿不到最新版本号，检查网络或稍后再试 喵"; return 1; }
     [[ "$tag" == v* ]] || tag="v${tag}"
     ver="${tag#v}"
+    nrm_install_step 1 6 "解析目标版本 ${ver}"
 
     if ! command -v node >/dev/null 2>&1; then
         error "原生模式需要 Node.js 24.22.1+，先在「咔咔珂操作 [3]」装 Node.js 喵"
@@ -15722,6 +15964,7 @@ nrm_install_native() {
     fi
     command -v unzip >/dev/null 2>&1 || { error "没找到 unzip，请先安装 unzip 喵"; return 1; }
     require_root || return 1
+    nrm_install_step 2 6 "检查运行环境"
 
     mkdir -p "$NRM_INSTALL_DIR" "$LOG_DIR" "$MK_TMP" || return 1
     tmpdir="${MK_TMP}/nrm-install.$$"
@@ -15729,12 +15972,14 @@ nrm_install_native() {
     zip="${tmpdir}/NotRainMeow-${tag}-lite.zip"
     sums="${tmpdir}/SHA256SUMS.txt"
 
+    nrm_install_step 3 6 "下载原生发行包"
     info "下载 NotRainMeow ${ver} 原生包 ..."
     if ! nrm_download "$(nrm_asset_url "$tag")" "$zip"; then
         rm -rf "$tmpdir" 2>/dev/null || true
         error "发行包下载失败 喵"
         return 1
     fi
+    nrm_install_step 4 6 "校验发行包完整性"
     if nrm_download "$(nrm_sums_url "$tag")" "$sums"; then
         if command -v sha256sum >/dev/null 2>&1 && (cd "$tmpdir" && sha256sum -c SHA256SUMS.txt >/dev/null 2>&1); then
             info "SHA256 校验通过 喵"
@@ -15747,6 +15992,7 @@ nrm_install_native() {
         warn "校验文件下载失败，跳过 SHA256 校验 喵"
     fi
 
+    nrm_install_step 5 6 "解压并写入配置"
     nrm_stop >/dev/null 2>&1 || true
     info "解压到 ${NRM_INSTALL_DIR} ..."
     if ! unzip -o "$zip" -d "$NRM_INSTALL_DIR" >/dev/null 2>&1; then
@@ -15766,6 +16012,7 @@ nrm_install_native() {
         webui="$(nrm_gen_password 16)"
     fi
     [[ -n "$webui" ]] && nrm_write_creds "$webui" "" || true
+    nrm_install_step 6 6 "放行端口并完成"
     nrm_set_mode native
     nrm_open_ports
     rm -rf "$tmpdir" 2>/dev/null || true
@@ -15816,11 +16063,10 @@ nrm_install_docker() {
     # 不能当版本依据。统一去掉 v 前缀，拉取发布 tag 并记录真实版本。
     tag="${tag#v}"
     [[ -n "$tag" ]] || { error "版本号为空 喵"; return 1; }
+    nrm_install_step 1 6 "解析目标版本 ${tag}"
+    nrm_install_step 2 6 "检查 Docker 环境"
     info "镜像仓库要登录：docker login git.snownative.dpdns.org"
-    if ! docker pull "${NRM_DOCKER_IMAGE}:${tag}"; then
-        error "镜像拉取失败，多半是没登录或网络不通 喵"
-        return 1
-    fi
+    nrm_install_step 3 6 "准备 VNC / WebUI 凭据"
     pass="${NRM_VNC_PASSWD:-}"
     if [[ -z "$pass" ]]; then
         read -r -p "KasmVNC 密码（至少 6 位，回车用 change-me）: " pass || true
@@ -15830,11 +16076,17 @@ nrm_install_docker() {
         warn "密码太短，已改用 change-me 喵"
         pass="change-me"
     fi
+    nrm_install_step 4 6 "拉取镜像 ${NRM_DOCKER_IMAGE}:${tag}"
+    if ! docker pull "${NRM_DOCKER_IMAGE}:${tag}"; then
+        error "镜像拉取失败，多半是没登录或网络不通 喵"
+        return 1
+    fi
     # WebUI 密码：重装时沿用已记录的，避免用户已改的密码被覆盖；全新安装随机生成。
     webui="$(nrm_cred_get WEBUI_PASS || true)"
     if [[ -z "$webui" ]]; then
         webui="$(nrm_gen_password 16)"
     fi
+    nrm_install_step 5 6 "创建并启动容器"
     nrm_stop >/dev/null 2>&1 || true
     if ! nrm_docker_create_container "$tag" "$pass" "$webui"; then
         error "容器创建失败 喵"
@@ -15843,10 +16095,41 @@ nrm_install_docker() {
     if [[ "$tag" != "latest" ]]; then
         printf '%s' "$tag" > "$NRM_VER_FILE"
     fi
+    nrm_install_step 6 6 "保存凭据并放行端口"
     nrm_write_creds "$webui" "$pass" || warn "密码记录失败，请手动记下密码 喵"
     nrm_set_mode docker
     nrm_open_ports
     info "NotRainMeow Docker 容器已启动。WebUI: http://<服务器IP>:${NRM_WEBUI_PORT} ，远程桌面: :${NRM_VNC_PORT} 喵"
+}
+
+nrm_launch_install() {
+    local mode="$1" tag="${2:-}" rc=0
+    if nrm_install_running; then
+        warn "已有 NotRainMeow 安装任务在跑，先进去盯进度 喵"
+        nrm_watch_install
+        return 0
+    fi
+    mkdir -p "$LOG_DIR" || return 1
+    if [[ -z "$tag" ]]; then
+        tag="$(nrm_latest_tag || true)"
+    fi
+    [[ -n "$tag" ]] && printf '%s' "$tag" > "$NRM_INSTALL_TAG_FILE"
+    : > "$NRM_INSTALL_LOG"
+    date +%s > "$NRM_INSTALL_START"
+    printf '%s' "$mode" > "$NRM_INSTALL_MODE_FILE"
+    info "NotRainMeow ${mode} 任务已在后台启动，日志: ${NRM_INSTALL_LOG} 喵"
+    (
+        echo "[MK-START] $(date +%s)"
+        if [[ "$mode" == "docker" ]]; then
+            nrm_install_docker "$tag"
+        else
+            nrm_install_native "$tag"
+        fi
+        rc=$?
+        echo "[MK-EXIT] $rc"
+    ) >> "$NRM_INSTALL_LOG" 2>&1 &
+    echo $! > "$NRM_INSTALL_PID"
+    nrm_watch_install
 }
 
 NRM_INSTALL_MODE=""
@@ -15857,21 +16140,39 @@ menu_notrainmeow_select_mode() {
     echo "  [2] Docker（推荐：自带 QQ + VNC，服务器无图形也能用）"
     echo "  [3] 原生 zip（需要本机 Linux QQNT + Node.js 24.22.1+）"
     echo
-    read_choice choice
+    read_choice choice || { NRM_INSTALL_MODE=""; return 1; }
     case "$choice" in
-        0|1) NRM_INSTALL_MODE=""; return 0 ;;
+        0|1) NRM_INSTALL_MODE=""; return 1 ;;
         2) NRM_INSTALL_MODE="docker"; return 0 ;;
         3) NRM_INSTALL_MODE="native"; return 0 ;;
-        *) warn "无法识别该选项 喵"; NRM_INSTALL_MODE=""; return 0 ;;
+        *) warn "无法识别该选项 喵"; NRM_INSTALL_MODE=""; return 1 ;;
     esac
 }
 
 nrm_do_install() {
-    menu_notrainmeow_select_mode || return 0
-    case "$NRM_INSTALL_MODE" in
-        docker) nrm_install_docker ;;
-        native) nrm_install_native ;;
-    esac
+    local mode="" pass=""
+    if ! menu_notrainmeow_select_mode; then
+        info "已取消安装，没选安装方式 喵"
+        return 1
+    fi
+    mode="$NRM_INSTALL_MODE"
+    [[ -n "$mode" ]] || { info "已取消安装 喵"; return 1; }
+    if [[ "$mode" == "docker" ]]; then
+        nrm_preflight_docker || return 1
+        # 后台任务拿不到 stdin，VNC 密码必须在前台先问清楚再传进去。
+        if [[ -z "${NRM_VNC_PASSWD:-}" ]]; then
+            read -r -p "KasmVNC 密码（至少 6 位，回车用 change-me）: " pass || true
+            pass="${pass:-change-me}"
+            if (( ${#pass} < 6 )); then
+                warn "密码太短，已改用 change-me 喵"
+                pass="change-me"
+            fi
+            export NRM_VNC_PASSWD="$pass"
+        fi
+    else
+        nrm_preflight_native || return 1
+    fi
+    nrm_launch_install "$mode"
 }
 
 nrm_start() {
@@ -15948,6 +16249,9 @@ nrm_show_status() {
     echo "  模式:   ${mode:-未安装}"
     echo "  WebUI:  http://<服务器IP>:${NRM_WEBUI_PORT}"
     echo "  远程桌面: http://<服务器IP>:${NRM_VNC_PORT}（Docker 模式）"
+    if nrm_install_running; then
+        echo -e "  ${YELLOW}* 正在安装中（后台任务 PID $(tr -d '[:space:]' < "$NRM_INSTALL_PID")），用菜单查看进度或取消${NC}"
+    fi
     case "$mode" in
         docker)
             if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NRM_DOCKER_NAME"; then
@@ -15968,6 +16272,11 @@ nrm_show_status() {
 
 nrm_show_logs() {
     local mode="$(nrm_get_mode)"
+    if [[ -f "$NRM_INSTALL_LOG" ]]; then
+        echo "  ---- 最近一次安装日志: ${NRM_INSTALL_LOG} ----"
+        tail -n 120 "$NRM_INSTALL_LOG" 2>/dev/null || true
+        echo
+    fi
     if [[ "$mode" == "docker" ]]; then
         docker logs --tail 200 "$NRM_DOCKER_NAME" 2>&1 || true
     else
@@ -16034,10 +16343,11 @@ nrm_do_update() {
     fi
     info "更新 NotRainMeow: ${cur} → ${ver} 喵"
     if [[ "$mode" == "docker" ]]; then
-        nrm_install_docker "$tag"
+        nrm_preflight_docker || return 1
     else
-        nrm_install_native "$tag"
+        nrm_preflight_native || return 1
     fi
+    nrm_launch_install "$mode" "$tag"
 }
 
 nrm_do_uninstall() {
@@ -16074,8 +16384,16 @@ menu_notrainmeow() {
         echo "  [9] 查看日志"
         echo "  [10] 查看 WebUI 登录信息"
         echo "  [11] 放行端口（5099/6081/3000/3001）"
+        local installing=0
+        nrm_install_running && installing=1
+        if (( installing )); then
+            echo "  [12] 查看安装进度"
+            echo "  [13] 取消安装"
+        fi
         echo
-        if [[ -n "$mode" ]]; then
+        if (( installing )); then
+            echo -e "  ${YELLOW}* 后台安装中，可看进度或取消${NC}"
+        elif [[ -n "$mode" ]]; then
             echo -e "  ${CYAN}* 当前模式: ${mode}${NC}"
         else
             echo -e "  ${YELLOW}* 还没装 NotRainMeow${NC}"
@@ -16101,6 +16419,8 @@ menu_notrainmeow() {
             9) nrm_show_logs; press_enter ;;
             10) nrm_show_login_info; press_enter ;;
             11) nrm_open_ports; press_enter ;;
+            12) if (( installing )); then nrm_watch_install; else warn "当前没有安装任务 喵"; fi; press_enter ;;
+            13) if (( installing )); then nrm_cancel_install; else warn "当前没有安装任务 喵"; fi; press_enter ;;
             *) warn "无法识别该选项，请重新输入 喵" ;;
         esac
     done
