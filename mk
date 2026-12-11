@@ -17,7 +17,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.22.3"
+readonly MK_VERSION="2.22.6"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -15792,9 +15792,15 @@ readonly NRM_INSTALL_START="${LOG_DIR}/notrainmeow.install.start"
 readonly NRM_INSTALL_LOG="${LOG_DIR}/notrainmeow-install.log"
 readonly NRM_INSTALL_MODE_FILE="${LOG_DIR}/notrainmeow.install.mode"
 readonly NRM_INSTALL_TAG_FILE="${LOG_DIR}/notrainmeow.install.version"
-readonly NRM_RELEASE_API="https://git.snownative.dpdns.org/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest"
-readonly NRM_RELEASE_BASE="https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/download"
-readonly NRM_DOCKER_IMAGE="git.snownative.dpdns.org/xrh0905/notrainmeow-docker"
+# 进度面板实际输出 10 行，清屏必须按这个行数来，否则非 TTY 下会堆叠分隔线
+readonly NRM_PANEL_LINES=10
+# 官方已把仓库迁到 rainmeow.de（2026-12 核实：仓库 API 的 html_url / clone_url 全部指向它，
+# 旧域名的 registry 也直接 301 过去）。新域名作主地址，旧域名仅作短暂兜底。
+readonly NRM_HOST="rainmeow.de"
+readonly NRM_HOST_LEGACY="git.snownative.dpdns.org"
+readonly NRM_RELEASE_API="https://${NRM_HOST}/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest"
+readonly NRM_RELEASE_BASE="https://${NRM_HOST}/slowsnowwww/NotRainMeow/releases/download"
+readonly NRM_DOCKER_IMAGE="${NRM_HOST}/xrh0905/notrainmeow-docker"
 readonly NRM_DOCKER_NAME="notrainmeow"
 readonly NRM_WEBUI_PORT=5099
 readonly NRM_VNC_PORT=6081
@@ -15867,19 +15873,20 @@ nrm_get_display_version() {
 }
 
 nrm_latest_tag() {
-    local raw="" tag=""
+    local raw="" tag="" api=""
     command -v curl >/dev/null 2>&1 || return 1
-    raw="$(curl -fsSL --connect-timeout 10 --max-time 30 "$NRM_RELEASE_API" 2>/dev/null || true)"
-    if [[ -n "$raw" ]]; then
+    # 先新域名 API，失败再试旧域名 API（迁移期兼容），最后才抠 releases 页面。
+    for api in "$NRM_RELEASE_API" "https://${NRM_HOST_LEGACY}/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest"; do
+        raw="$(curl -fsSL --connect-timeout 10 --max-time 30 "$api" 2>/dev/null || true)"
+        [[ -n "$raw" ]] || continue
         tag="$(printf '%s' "$raw" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || true)"
         if [[ -n "$tag" ]]; then
             printf '%s' "$tag"
             return 0
         fi
-    fi
-    # API 拿不到就退回 releases/latest 页面，从资产名里抠版本
+    done
     raw="$(curl -fsSL --connect-timeout 10 --max-time 30 \
-        "https://git.snownative.dpdns.org/slowsnowwww/NotRainMeow/releases/latest" 2>/dev/null || true)"
+        "https://${NRM_HOST}/slowsnowwww/NotRainMeow/releases/latest" 2>/dev/null || true)"
     tag="$(printf '%s' "$raw" | grep -o 'NotRainMeow-v[0-9][0-9.]*-lite\.zip' | head -1 || true)"
     [[ -n "$tag" ]] || return 1
     tag="${tag#NotRainMeow-}"
@@ -15899,12 +15906,13 @@ nrm_sums_url() {
 nrm_download() {
     local url="$1" dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        if curl -fL --retry 2 --connect-timeout 15 --max-time 180 -o "$dest" "$url" 2>/dev/null; then
+        # 进度写进日志，让后台安装面板能看到原生包下载百分比和字节数
+        if curl -fL --retry 2 --connect-timeout 15 --max-time 180 --progress-bar -o "$dest" "$url" 2>&1; then
             return 0
         fi
     fi
     if command -v wget >/dev/null 2>&1; then
-        if wget -q -O "$dest" "$url" 2>/dev/null; then
+        if wget -O "$dest" "$url" 2>&1; then
             return 0
         fi
     fi
@@ -15997,11 +16005,56 @@ nrm_install_make_bar() {
 
 nrm_install_panel_up() {
     local i=0
-    for ((i=0; i<8; i++)); do printf '%s' "$MK_CLEAR_LINE"; done
+    for ((i=0; i<NRM_PANEL_LINES; i++)); do printf '%s' "$MK_CLEAR_LINE"; done
+}
+
+# 从 docker pull 日志里取最新下载行，换算已下载字节和平均速度。
+# 输出：bytes|speed|display_line（display 作为最后一段，允许含 '|'）
+nrm_install_pull_status() {
+    local content="$1" last_bytes="${2:-0}" last_ts="${3:-0}" now_ts="${4:-0}"
+    local line="" pair="" num="" unit="" bytes=0 speed="" delta=0 dt=0
+    line="$(printf '%s\n' "$content" | tr '\r' '\n' \
+        | grep -E 'Downloading|Extracting|Verifying|Waiting|Download complete|Pull complete|Already exists' \
+        | tail -n 1 || true)"
+    if [[ -z "$line" ]]; then
+        # 原生 zip 用 curl --progress-bar，形如 "#####   45.2%"
+        local pct=""
+        pct="$(printf '%s\n' "$content" | tr '\r' '\n' \
+            | grep -oE '[0-9]+(\.[0-9]+)?%' | tail -n 1 || true)"
+        if [[ -n "$pct" ]]; then
+            printf '0|%s 已下载|原生包 %s\n' "$pct" "$pct"
+        else
+            printf '0|等待下载输出|暂无下载数据\n'
+        fi
+        return
+    fi
+    pair="$(printf '%s' "$line" | grep -oE '[0-9]+(\.[0-9]+)?[[:space:]]*(kB|MB|GB|B)[[:space:]]*/' \
+        | head -n 1 | tr -d '[:space:]/' || true)"
+    if [[ -n "$pair" ]]; then
+        num="$(printf '%s' "$pair" | sed -n 's/\([0-9][0-9.]*\)\(kB\|MB\|GB\|B\)$/\1/p')"
+        unit="$(printf '%s' "$pair" | sed -n 's/[0-9][0-9.]*\(kB\|MB\|GB\|B\)$/\1/p')"
+        case "$unit" in
+            B)  bytes="${num%.*}" ;;
+            kB) bytes="$(awk -v n="$num" 'BEGIN{printf "%d", n*1024}')" ;;
+            MB) bytes="$(awk -v n="$num" 'BEGIN{printf "%d", n*1048576}')" ;;
+            GB) bytes="$(awk -v n="$num" 'BEGIN{printf "%d", n*1073741824}')" ;;
+        esac
+        [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
+    fi
+    if (( bytes > 0 && last_bytes > 0 && now_ts > last_ts && bytes > last_bytes )); then
+        delta=$(( bytes - last_bytes ))
+        dt=$(( now_ts - last_ts ))
+        speed="$(awk -v d="$delta" -v t="$dt" 'BEGIN{printf "%.1f MB/s", d/t/1048576}')"
+    elif (( bytes > 0 )); then
+        speed="采样中"
+    else
+        speed="阶段完成"
+    fi
+    printf '%s|%s|%s\n' "$bytes" "$speed" "$line"
 }
 
 nrm_install_draw_panel() {
-    local percent="$1" stage="$2" elapsed="$3" spin="$4" mode="" ver=""
+    local percent="$1" stage="$2" elapsed="$3" spin="$4" detail="${5:-}" mode="" ver=""
     mode="$(cat "$NRM_INSTALL_MODE_FILE" 2>/dev/null || echo 未知)"
     ver="$(cat "$NRM_INSTALL_TAG_FILE" 2>/dev/null || echo 最新)"
     echo "--------------------------------------"
@@ -16012,6 +16065,7 @@ nrm_install_draw_panel() {
     printf '  进度: '
     nrm_install_make_bar "$percent"
     echo
+    echo "  下载: ${detail:-暂无下载数据}"
     echo "  已用时间: ${elapsed} 秒    状态: ${spin}"
     echo "  日志: ${NRM_INSTALL_LOG}"
     echo "--------------------------------------"
@@ -16021,6 +16075,8 @@ nrm_watch_install() {
     local pid="" last_percent=-1 result="" state="" stage="" percent=0
     local start_ts="" now_ts="" elapsed=0 spin_idx=0 tick=0 panel_active=0
     local spinner=('|' '/' '-' '+') content=""
+    local tty_mode=0 pull_status="" pull_bytes=0 pull_bytes_last=0 pull_ts_last=0
+    local pull_speed="" pull_line="" detail="" last_sig=""
 
     if ! nrm_install_running; then
         warn "当前没有正在进行的 NotRainMeow 安装任务 喵"
@@ -16029,6 +16085,10 @@ nrm_watch_install() {
     pid="$(tr -d '[:space:]' < "$NRM_INSTALL_PID" 2>/dev/null || true)"
     start_ts="$(cat "$NRM_INSTALL_START" 2>/dev/null || true)"
     [[ "$start_ts" =~ ^[0-9]+$ ]] || start_ts="$(date +%s)"
+
+    # 非 TTY（SSH exec / 网页终端）没有光标控制，画整块面板只会堆横线，
+    # 用单行回写，状态变化才打一行；TTY 才用带清行的面板。
+    if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then tty_mode=1; fi
 
     echo
     info "正在跟踪 NotRainMeow 安装进度，PID=${pid} 喵"
@@ -16045,37 +16105,80 @@ nrm_watch_install() {
         elapsed=$(( now_ts - start_ts ))
         spin_idx=$(( (spin_idx + 1) % 4 ))
         tick=$(( tick + 1 ))
-        (( panel_active == 1 )) && nrm_install_panel_up
-        nrm_install_draw_panel "$percent" "$stage" "$elapsed" "${spinner[$spin_idx]} 运行中"
-        panel_active=1
-        if [[ "$state" == "done" || "$state" == "failed" || "$percent" -ge 100 ]]; then break; fi
+        pull_status="$(nrm_install_pull_status "$content" "$pull_bytes_last" "$pull_ts_last" "$now_ts")"
+        IFS='|' read -r pull_bytes pull_speed pull_line <<< "$pull_status"
+        if (( pull_bytes > 0 )); then pull_bytes_last=$pull_bytes; pull_ts_last=$now_ts; fi
+        detail="${pull_line:0:70}"
+        [[ -n "$pull_speed" ]] && detail="${detail}  ${pull_speed}"
+        if (( tty_mode )); then
+            (( panel_active == 1 )) && nrm_install_panel_up
+            nrm_install_draw_panel "$percent" "$stage" "$elapsed" "${spinner[$spin_idx]} 运行中" "$detail"
+            panel_active=1
+        else
+            local sig="${state}|${stage}|${percent}|${detail}"
+            if [[ "$sig" != "$last_sig" ]]; then
+                printf '  [安装进度] %3d%%  %s  已用 %ss  %s\n' "$percent" "$stage" "$elapsed" "$detail"
+                last_sig="$sig"
+            fi
+        fi
+        # 100% 只代表最后一步已记录，不等于后台任务写完 [MK-EXIT]。
+        # 不能在这里 break，否则会误判成"进程结束"并留下未清理的状态文件。
+        if [[ "$state" == "done" || "$state" == "failed" ]]; then break; fi
         sleep 1
     done
 
     trap - INT
+    # 进程刚退出时 [MK-EXIT] 可能只差一个写盘间隙，最多补等 3 秒再定论。
     content="$(nrm_install_collect_logs)"
     result="$(nrm_detect_install_progress "$content")"
     IFS='|' read -r state stage percent <<< "$result"
+    local retry=0
+    while [[ "$state" != "done" && "$state" != "failed" && "$retry" -lt 3 ]]; do
+        sleep 1
+        retry=$(( retry + 1 ))
+        content="$(nrm_install_collect_logs)"
+        result="$(nrm_detect_install_progress "$content")"
+        IFS='|' read -r state stage percent <<< "$result"
+    done
+    now_ts=$(date +%s)
+    pull_status="$(nrm_install_pull_status "$content" "$pull_bytes_last" "$pull_ts_last" "$now_ts")"
+    IFS='|' read -r pull_bytes pull_speed pull_line <<< "$pull_status"
+    detail="${pull_line:0:70}"
+    [[ -n "$pull_speed" ]] && detail="${detail}  ${pull_speed}"
     (( panel_active == 1 )) && nrm_install_panel_up
 
     if [[ "$state" == "done" ]]; then
-        nrm_install_draw_panel 100 "安装完成" "$elapsed" "OK"
+        if (( tty_mode )); then
+            nrm_install_draw_panel 100 "安装完成" "$elapsed" "OK" "$detail"
+        else
+            printf '  [安装进度] 100%%  安装完成  已用 %ss\n' "$elapsed"
+        fi
         echo
         info "NotRainMeow 装好了，菜单 [8] 看状态、[10] 看登录信息 喵"
         nrm_install_clear_state
         return 0
     fi
     if [[ "$state" == "failed" ]]; then
-        nrm_install_draw_panel "$last_percent" "$stage" "$elapsed" "FAILED"
+        if (( tty_mode )); then
+            nrm_install_draw_panel "$last_percent" "$stage" "$elapsed" "FAILED" "$detail"
+        else
+            printf '  [安装进度] %3d%%  %s  已用 %ss  FAILED\n' "$last_percent" "$stage" "$elapsed"
+        fi
         echo
         error "${stage}"
         nrm_install_clear_state
         return 1
     fi
-    nrm_install_draw_panel "$last_percent" "$stage" "$elapsed" ".."
+    if (( tty_mode )); then
+        nrm_install_draw_panel "$last_percent" "$stage" "$elapsed" ".." "$detail"
+    else
+        printf '  [安装进度] %3d%%  %s  已用 %ss  ..\n' "$last_percent" "$stage" "$elapsed"
+    fi
     echo
     warn "安装进程已结束，结果请查看日志 喵"
     info "日志: ${NRM_INSTALL_LOG}"
+    # 无论结果如何都要清状态，否则菜单会永远显示"后台安装中"
+    nrm_install_clear_state
     return 0
 }
 
@@ -16257,7 +16360,7 @@ nrm_install_docker() {
     [[ -n "$tag" ]] || { error "版本号为空 喵"; return 1; }
     nrm_install_step 1 6 "解析目标版本 ${tag}"
     nrm_install_step 2 6 "检查 Docker 环境"
-    info "镜像仓库要登录：docker login git.snownative.dpdns.org"
+    info "镜像仓库要登录：docker login ${NRM_HOST}"
     nrm_install_step 3 6 "准备 VNC / WebUI 凭据"
     pass="${NRM_VNC_PASSWD:-}"
     if [[ -z "$pass" ]]; then
