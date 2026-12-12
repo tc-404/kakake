@@ -16,8 +16,8 @@ import { useT } from '@/lib/i18n';
 /**
  * 设置页 · 页面水印。
  *
- * 布局是一条紧凑的标题行：`页面水印 [输入框] [开关]`，下面三根滑动条分别管
- * 倾斜度 / 密集度 / 字号 —— 与「界面外观」的滑动条同一套 UI（.kk-slider），
+ * 布局是一条紧凑的标题行：`页面水印 [输入框] [开关]`，下面四根滑动条分别管
+ * 倾斜度 / 密集度 / 字号 / 颜色深浅 —— 与「界面外观」的滑动条同一套 UI（.kk-slider），
  * 不写说明文字、不折行。
  *
  * 开关与输入框是同一件事的两种表达：**文字非空即开启**，清空即关闭。
@@ -25,11 +25,12 @@ import { useT } from '@/lib/i18n';
  * 不会出现「开关开着但没字」这种空转状态。
  */
 
-/** 三根滑动条：顺序、i18n 与 settings 字段一一对应 */
+/** 四根滑动条：顺序、i18n 与 settings 字段一一对应 */
 const WATERMARK_SLIDERS = [
   { key: 'watermarkAngle', label: 'settings.watermarkAngle' },
   { key: 'watermarkDensity', label: 'settings.watermarkDensity' },
   { key: 'watermarkSize', label: 'settings.watermarkSize' },
+  { key: 'watermarkAlpha', label: 'settings.watermarkAlpha' },
 ] as const satisfies readonly { key: keyof AppearanceSettings; label: string }[];
 
 /** 标题与滑动条共用同一列宽，输入框与三根滑条左端对齐 */
@@ -86,7 +87,7 @@ export function WatermarkPanel({
         />
       </div>
 
-      {/* 倾斜度 / 密集度 / 字号：与「界面外观」一致的滑动条 */}
+      {/* 倾斜度 / 密集度 / 字号 / 颜色深浅：与「界面外观」一致的滑动条 */}
       {WATERMARK_SLIDERS.map(({ key, label }) => {
         const range = APPEARANCE_RANGES[key];
         const id = `watermark-${key}`;

@@ -170,9 +170,11 @@ registerMessages({
   'settings.colorRoleInk': { zh: '全局字体', en: 'Global Font' },
   'settings.colorRoleComp': { zh: '组件及按钮', en: 'Components & Buttons' },
   'settings.colorRoleLogo': { zh: '品牌 Logo', en: 'Brand Logo' },
+  'settings.colorRoleWatermark': { zh: '页面水印字体颜色', en: 'Watermark Font Color' },
   'settings.colorHintInk': { zh: '正文、标题、图标与边框的主色；选渐变色时整条文字色阶跟着渐变走', en: 'Main color for text, icons and borders; a gradient shifts the whole text ramp' },
   'settings.colorHintComp': { zh: '按钮、开关、高亮、滑块、气泡等组件色；渐变色会铺满按钮与液态指示条', en: 'Buttons, switches, highlights, sliders and bubbles; a gradient fills buttons and the liquid indicator' },
   'settings.colorHintLogo': { zh: '品牌标识 + 侧栏图标 + 统计卡等第二强调色', en: 'Brand mark, sidebar icons and secondary accents such as stat cards' },
+  'settings.colorHintWatermark': { zh: '平铺在全部界面上的水印文字颜色；与全局字体相互独立，同样支持渐变', en: 'Color of the tiled watermark text; independent of the global font, gradients supported' },
   'settings.adjustColor': { zh: '调整{role}颜色', en: 'Edit {role} color' },
   'settings.colorInvalid': { zh: '无法识别的颜色代码', en: 'Unrecognized color code' },
 
@@ -184,7 +186,8 @@ registerMessages({
   'settings.watermarkAngle': { zh: '倾斜度', en: 'Angle' },
   'settings.watermarkDensity': { zh: '密集度', en: 'Density' },
   'settings.watermarkSize': { zh: '大小', en: 'Size' },
-  'settings.watermarkHint': { zh: '留空即关闭。颜色跟随「全局字体」配色，深浅主题自动适配；最多 40 个字符。', en: 'Leave empty to disable. Color follows the “Global Font” palette and adapts to light/dark themes; up to 40 characters.' },
+  'settings.watermarkAlpha': { zh: '颜色深浅', en: 'Color Depth' },
+  'settings.watermarkHint': { zh: '留空即关闭。颜色在上方「配色方案 → 页面水印字体颜色」单独设置；最多 40 个字符。', en: 'Leave empty to disable. Set the color separately in “Color Scheme → Watermark Font Color”; up to 40 characters.' },
 
   'settings.cursorPanel': { zh: '前端鼠标调整', en: 'Cursor Tuning' },
   'settings.cursorColorLabel': { zh: '准星颜色', en: 'Cursor color' },

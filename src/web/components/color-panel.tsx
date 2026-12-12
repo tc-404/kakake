@@ -22,12 +22,14 @@ const ROLE_LABEL_KEY: Record<ColorRole, string> = {
   ink: 'settings.colorRoleInk',
   comp: 'settings.colorRoleComp',
   logo: 'settings.colorRoleLogo',
+  watermark: 'settings.colorRoleWatermark',
 };
 
 const ROLE_HINT_KEY: Record<ColorRole, string> = {
   ink: 'settings.colorHintInk',
   comp: 'settings.colorHintComp',
   logo: 'settings.colorHintLogo',
+  watermark: 'settings.colorHintWatermark',
 };
 
 const stops = (from: string, to: string): GradientStop[] => [

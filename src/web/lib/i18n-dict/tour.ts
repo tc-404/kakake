@@ -457,7 +457,7 @@ registerMessages({
   'tour.doneBtn': { zh: '完成', en: 'Done' },
 
   'tour.settingsWatermarkTitle': { zh: '页面水印 · 全站平铺', en: 'Page Watermark · site-wide' },
-  'tour.settingsWatermarkBody1': { zh: '输入文字即开启、清空即关闭；水印铺在 8787 下**全部界面**的最上层（弹窗也在其下），颜色跟随「全局字体」。', en: 'Type text to enable, clear it to disable. The watermark tiles above **every page** on port 8787 (above dialogs too); its color follows "Global Font".' },
+  'tour.settingsWatermarkBody1': { zh: '输入文字即开启、清空即关闭；水印铺在 8787 下**全部界面**的最上层（弹窗也在其下），颜色在「配色方案 → 页面水印字体颜色」单独设置。', en: 'Type text to enable, clear it to disable. The watermark tiles above **every page** on port 8787 (above dialogs too); set its color under "Color Scheme → Watermark Font Color".' },
   'tour.settingsWatermarkBody2': { zh: '下面三根滑动条分别调倾斜度、密集度与字号。', en: 'The three sliders below set angle, density, and font size.' },
   'tour.settingsBgPresetTitle': { zh: '背景预设 · 默认 / 波浪', en: 'Background Preset · Default / Waves' },
   'tour.settingsBgPresetBody1': { zh: '没设自定义背景时，可用**波浪**替换整片氛围底——波纹会随鼠标起伏。', en: 'Without a custom background, **Waves** replaces the ambient backdrop — ripples follow your cursor.' },

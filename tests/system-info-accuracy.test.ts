@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   windowsDisplayLabel,
+  macosDisplayLabel,
   parsePhysicalCoresFromCpuinfo,
   parseWindowsPhysicalCores,
   getOsDisplayLabel,
@@ -40,6 +41,35 @@ test('注册表 ProductName 缺失时仍按 build 给出可读版本', () => {
   const label = windowsDisplayLabel(null, 26300, null);
   assert.match(label, /Windows 11/);
   assert.doesNotMatch(label, /10\.0\./);
+});
+
+test('Windows Server 不能被 build 号误报成桌面版', () => {
+  // Server 2022 的 build（20348）落在 Win10 区间，Server 2025（26100）落在 Win11 区间
+  const s2022 = windowsDisplayLabel('Microsoft® Windows Server® 2022 Standard', 20348, '21H2');
+  assert.match(s2022, /Windows Server 2022/);
+  assert.match(s2022, /Standard/);
+  assert.doesNotMatch(s2022, /Windows 10/);
+  const s2025 = windowsDisplayLabel('Microsoft® Windows Server® 2025 Datacenter', 26100, '24H2');
+  assert.match(s2025, /Windows Server 2025/);
+  assert.doesNotMatch(s2025, /Windows 11/);
+});
+
+test('ProductName 的 Microsoft 前缀不重复进版型', () => {
+  const label = windowsDisplayLabel('Microsoft Windows 10 企业版', 19045, '22H2');
+  assert.match(label, /Windows 10 企业版/);
+  assert.doesNotMatch(label, /Microsoft/);
+});
+
+test('build 读不到时从 ProductName 兜底，不丢版本号', () => {
+  const label = windowsDisplayLabel('Windows 10 Pro', 0, '22H2');
+  assert.match(label, /Windows 10 Pro/);
+});
+
+test('macOS 标签取不到产品版本时只给 macOS，不露 Darwin 内核号', () => {
+  assert.equal(macosDisplayLabel('14.5'), 'macOS 14.5');
+  assert.equal(macosDisplayLabel(null), 'macOS');
+  assert.equal(macosDisplayLabel(''), 'macOS');
+  assert.doesNotMatch(macosDisplayLabel(undefined), /\d/);
 });
 
 test('Linux cpuinfo 按物理封装+核心去重，不把超线程算成物理核', () => {

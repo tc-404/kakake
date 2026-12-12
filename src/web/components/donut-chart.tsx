@@ -21,6 +21,11 @@ export interface DonutSlice {
   value: number;
   /** 固定色 HEX */
   color: string;
+  /**
+   * value=0 时仍在环上保留一块（如「咔咔珂占用」尚未统计完成）。
+   * 块宽与间距由 DonutChart 统一处理，所有分块一视同仁。
+   */
+  keepWhenZero?: boolean;
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -94,35 +99,49 @@ export function DonutChart({
   const fmt = formatValue ?? ((n: number) => String(Math.round(n)));
 
   const { segs, total, trackStroke } = useMemo(() => {
-    const clean = slices.filter((s) => Number.isFinite(s.value) && s.value > 0);
+    // keepWhenZero 的段（如「咔咔珂占用」未就绪）value=0 也保留在环上占位。
+    const clean = slices.filter(
+      (s) => Number.isFinite(s.value) && (s.value > 0 || s.keepWhenZero === true),
+    );
     const sum = clean.reduce((acc, s) => acc + s.value, 0);
     const grow = thickness + 6;
     const r = size / 2 - grow / 2 - 1;
-    const halfGap = 2;
-    let acc = 0;
+    const circumference = 2 * Math.PI * r;
+
+    /*
+     * 统一间距：整圈按 value 比例切成首尾相接的槽位（slot），槽与槽之间不再额外
+     * 插入 gap。每段在槽内居中画一条**满宽**弧（strokeWidth 恒为 segW），弧两端
+     * 因 round 圆头各外扩 segW/2，所以「可见块」总弧长 = path 弧长 + segW。
+     * 只要令 path 弧长 = slot − GAP − segW，可见块两端就各留 GAP/2，相邻两块的
+     * 可见间隙恒为 GAP —— 与这段占多大、是不是保底段无关，间距因此完全统一。
+     *
+     * 槽长 ≥ GAP + segW 时 path 弧长 ≥ 0；极小段（咔咔珂占用）path 缩到极短，
+     * round 圆头把它画成一个满宽圆点，仍严格落在槽内，不会绕回压住第一段。
+     * 各槽首尾相接，最后一段正好停在 12 点方向。
+     */
+    const GAP = 6; // 相邻色块之间的可见间隙(px)，恒定
+    const n = clean.length;
+    // 极多分块时压缩描边，保证每槽仍放得下 GAP + segW（正常 3~7 块不触发）。
+    const segW = n > 0 ? Math.min(thickness, circumference / n - GAP) : thickness;
+    const minSlot = GAP + segW;
+    const base = n > 0 ? Math.max(0, circumference - minSlot * n) : 0;
+    let accPx = 0;
     const out = clean.map((s, i) => {
-      const f = s.value / sum;
-      const a0 = acc * Math.PI * 2;
-      acc += f;
-      const a1 = acc * Math.PI * 2;
+      const f = sum > 0 ? s.value / sum : 0;
+      // 槽长 = 放得下满宽色块的最小值 + 按占比分配的部分；全部槽相加恰为周长。
+      const slot = minSlot + f * base;
+      const a0 = accPx / r;
+      accPx += slot;
+      const a1 = accPx / r;
       const mid = (a0 + a1) / 2;
-      // 本段分到的实际弧长（px）。圆头半径必须受它约束——
-      // 之前固定用 thickness/2，小段坍缩成点后被画成直径 thickness 的圆点，
-      // 比小段自身还宽，于是压住邻段（重叠）；稍大一点的小段又留下过大的空档。
-      const arcLen = (a1 - a0) * r;
-      // 段间留缝：小段按比例收窄，避免固定 2px 把本身就没多宽的段吃光
-      const gap = Math.min(halfGap, arcLen / 4);
-      // 圆头半径 = min(原半径, 本段可用半弧长)：大段保持原粗细，小段自动变细
-      const capR = Math.min(thickness / 2, arcLen / 2 - gap);
-      // strokeWidth 决定 round 端头的半径，段越小圆头越小，不会溢出本段跨度
-      const segWidth = capR * 2;
-      // 圆头占掉两端各 capR，剩下的才是弧线本体；归零时画成一个小圆点
-      const halfArc = (arcLen / 2 - gap - capR) / r;
+      // path 弧长 = 槽长 − GAP − segW；极小段留一丝弧长，避免零长弧被 SVG 整段省略。
+      const pathArc = Math.max(slot - GAP - segW, 0.5);
+      const halfArc = pathArc / (2 * r);
       return {
         ...s,
         i,
         f,
-        segWidth,
+        segWidth: segW,
         d: arcPath(size / 2, size / 2, r, mid - halfArc, mid + halfArc),
       };
     });
@@ -130,6 +149,20 @@ export function DonutChart({
   }, [slices, size, thickness]);
 
   const active = activeKey ? segs.find((s) => s.key === activeKey) ?? null : null;
+
+  // 中心读数：未 hover 是短百分比，hover 是带单位的容量串（如 "931.5 GB"）。
+  // 同一个 1.9rem 固定字号会让后者撑出内圈、压到环形色块上，故按字符数自适应，
+  // 并用内圈直径兜底限宽，保证任何文案都不越界。
+  const centerText = active ? fmt(active.value) : centerValue ?? '';
+  const valueSizeClass =
+    centerText.length <= 5
+      ? 'text-[1.9rem]'
+      : centerText.length <= 8
+        ? 'text-[1.3rem]'
+        : centerText.length <= 11
+          ? 'text-[1.05rem]'
+          : 'text-[0.85rem]';
+  const holeWidth = size - thickness * 2 - 8;
 
   return (
     <div
@@ -186,9 +219,13 @@ export function DonutChart({
         <div className="max-w-[86%] truncate text-[11px] font-medium uppercase tracking-wide text-slate-500">
           {active ? active.label : centerLabel}
         </div>
-        <div className="mt-0.5 flex items-baseline leading-none text-slate-800">
-          <span className="kk-disk-value text-[1.9rem] font-bold tabular-nums tracking-tight">
-            {active ? fmt(active.value) : centerValue}
+        <div className="mt-0.5 flex items-baseline justify-center leading-none text-slate-800">
+          <span
+            className={cn('kk-disk-value whitespace-nowrap font-bold tabular-nums tracking-tight', valueSizeClass)}
+            style={{ maxWidth: holeWidth }}
+            title={centerText}
+          >
+            {centerText}
           </span>
         </div>
         <div className="mt-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">

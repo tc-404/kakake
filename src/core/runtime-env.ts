@@ -384,16 +384,47 @@ export function windowsDisplayLabel(
   build: number,
   displayVersion: string | null | undefined,
 ): string {
-  const edition = String(productName ?? '')
-    .replace(/^Windows\s+(?:10|11|8\.1|8|7|Vista|XP)\s*/i, '')
+  // 注册表 ProductName 可能带 Microsoft® / Microsoft 前缀（Server 版尤其常见），
+  // 先剥掉再判断，否则版型里会重复出现「Microsoft Windows 10」。
+  const name = String(productName ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^Microsoft\s*(?:®|\(R\))?\s*/i, '')
+    .replace(/[®™]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
+  const ver = String(displayVersion ?? '').trim();
+
+  /*
+   * Server 与客户端共用 build 号段：Server 2022 = 20348（落在 Win10 区间），
+   * Server 2025 = 26100（落在 Win11 区间），只看 build 会把服务器版误报成桌面版。
+   * ProductName 自带「Server 年份 + 版型」，优先据它判定。
+   */
+  if (/\bServer\b/i.test(name)) {
+    const server = name.replace(/^Windows\s*/i, '').trim();
+    return [`Windows ${server}`, ver].filter(Boolean).join(' ');
+  }
+
   let major = 'Windows';
   if (build >= 22000) major = 'Windows 11';
   else if (build >= 10240) major = 'Windows 10';
   else if (build >= 9600) major = 'Windows 8.1';
   else if (build >= 9200) major = 'Windows 8';
   else if (build >= 7600) major = 'Windows 7';
-  return [major, edition, String(displayVersion ?? '').trim()].filter(Boolean).join(' ');
+  else if (build > 0) {
+    // 老系统（Vista / XP 等）：build 仍在，但不在上面几档里，从 ProductName 取版本名
+    const m = /(?:^|\s)(Vista|XP|8\.1|10|11|8|7)(?=\s|$)/i.exec(name);
+    if (m) major = `Windows ${m[1]}`;
+  } else {
+    // reg 读不到 build 时从 ProductName 兜底，避免输出「Windows Pro」这种丢版本号的标签
+    const m = /(?:^|\s)(Vista|XP|8\.1|11|10|8|7)(?=\s|$)/i.exec(name);
+    if (m) major = `Windows ${m[1]}`;
+  }
+  // 版型：剥掉开头的「Windows <版本>」，只留 Pro / 专业版 / Enterprise 等后缀
+  const edition = name
+    .replace(/^Windows\s+(?:10|11|8\.1|8|7|Vista|XP)\s*/i, '')
+    .trim();
+  return [major, edition, ver].filter(Boolean).join(' ');
 }
 
 /** 从 reg query 输出里取 REG_SZ 值；只用于纯 ASCII 字段，避免中文代码页问题 */
@@ -409,6 +440,15 @@ function regValue(name: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * macOS 可读标签：有产品版本就带上，取不到只给 `macOS`，绝不用 Darwin 内核号冒充版本。
+ * 抽成纯函数，Windows / Linux 上也能跑同一套断言。
+ */
+export function macosDisplayLabel(productVersion: string | null | undefined): string {
+  const version = String(productVersion ?? '').trim();
+  return version ? `macOS ${version}` : 'macOS';
 }
 
 let osDisplayCache: string | undefined;
@@ -432,8 +472,16 @@ export function getOsDisplayLabel(): string {
         encoding: 'utf8', timeout: 3000, shell: false,
       });
       version = String(r.stdout ?? '').trim();
-    } catch { /* 取不到就退回内核号 */ }
-    osDisplayCache = version ? `macOS ${version}` : `macOS ${os.release()}`;
+    } catch { /* 下面再试 plist */ }
+    // sw_vers 取不到时读系统 plist 的产品版本（仍是用户能理解的版本号，不是内核号）
+    if (!version) {
+      try {
+        const raw = fs.readFileSync('/System/Library/CoreServices/SystemVersion.plist', 'utf8');
+        const m = /<key>\s*ProductVersion\s*<\/key>\s*<string>\s*([^<\s]+)/.exec(raw);
+        if (m?.[1]) version = m[1].trim();
+      } catch { /* 极简系统可能没有该文件，交给 macosDisplayLabel 兜底 */ }
+    }
+    osDisplayCache = macosDisplayLabel(version);
   } else {
     osDisplayCache = getRuntimeLabel();
   }

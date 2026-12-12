@@ -32,6 +32,8 @@ test('APPEARANCE_RANGES 收口：normalizeAppearance 按区间表逐项夹取', 
   assert.equal(appearance.normalizeAppearance({ watermarkAngle: -100 }).watermarkAngle, -60);
   assert.equal(appearance.normalizeAppearance({ watermarkSize: 0 }).watermarkSize, 8);
   assert.equal(appearance.normalizeAppearance({ watermarkSize: 100 }).watermarkSize, 48);
+  assert.equal(appearance.normalizeAppearance({ watermarkAlpha: -10 }).watermarkAlpha, 0);
+  assert.equal(appearance.normalizeAppearance({ watermarkAlpha: 150 }).watermarkAlpha, 100);
   assert.equal(appearance.normalizeAppearance({ inkHue: 500 }).inkHue, 360);
   assert.equal(appearance.normalizeAppearance({ inkHue: -20 }).inkHue, 0);
   assert.equal(appearance.normalizeAppearance({ compSat: 120 }).compSat, 100);
@@ -56,12 +58,17 @@ test('normalizeAppearance：无入参时整体等于出厂默认', () => {
   assert.equal(out.watermarkAngle, -22);
   assert.equal(out.watermarkDensity, 60);
   assert.equal(out.watermarkSize, 16);
+  assert.equal(out.watermarkAlpha, 15);
   assert.equal(out.inkHue, 215);
   assert.equal(out.compHue, 113);
   assert.equal(out.logoHue, 64);
+  assert.equal(out.watermarkHue, 215);
+  assert.equal(out.watermarkSat, 33);
+  assert.equal(out.watermarkVal, 60);
   assert.equal(out.bgFit, 'cover');
   assert.equal(out.bgPreset, 'default');
   assert.equal(out.inkGradient, '');
+  assert.equal(out.watermarkGradient, '');
 });
 
 test('HSV → HSL 派生（色相回绕、黑灰白边界）', () => {
@@ -165,9 +172,11 @@ test('normalizeGradientCss：合法原样保留（不排序不取整）、非法
 
 test('mergeAppearance：渐变字段仅 undefined 才回落，显式空串不复活', () => {
   const grad = 'linear-gradient(90deg, #ff0000 0%, #0000ff 100%)';
-  const base = { ...DEFAULT_APPEARANCE_STATE, inkGradient: grad };
+  const base = { ...DEFAULT_APPEARANCE_STATE, inkGradient: grad, watermarkGradient: grad };
   assert.equal(appearance.mergeAppearance(base, {}).inkGradient, grad);
   assert.equal(appearance.mergeAppearance(base, { inkGradient: '' }).inkGradient, '');
+  assert.equal(appearance.mergeAppearance(base, {}).watermarkGradient, grad);
+  assert.equal(appearance.mergeAppearance(base, { watermarkGradient: '' }).watermarkGradient, '');
   // 数值字段以 incoming 为准并收口
   assert.equal(appearance.mergeAppearance(base, { cardOpacity: 5 }).cardOpacity, 0.85);
 });
@@ -218,6 +227,12 @@ test('readHsv / hsvPatch / gradientFieldOf：角色键位映射', () => {
   assert.equal(appearance.gradientFieldOf('ink'), 'inkGradient');
   assert.equal(appearance.gradientFieldOf('comp'), 'compGradient');
   assert.equal(appearance.gradientFieldOf('logo'), 'logoGradient');
+  assert.equal(appearance.gradientFieldOf('watermark'), 'watermarkGradient');
+  assert.deepEqual(appearance.readHsv(DEFAULT_APPEARANCE, 'watermark'), { h: 215, s: 33, v: 60 });
+  assert.deepEqual(appearance.hsvPatch('watermark', { h: 12, s: 34, v: 56 }), {
+    watermarkHue: 12, watermarkSat: 34, watermarkVal: 56,
+  });
+  assert.deepEqual(appearance.COLOR_ROLES, ['ink', 'comp', 'logo', 'watermark']);
   assert.equal(appearance.gradientOf({ ...DEFAULT_APPEARANCE_STATE, compGradient: 'g' }, 'comp'), 'g');
   assert.equal(appearance.gradientOf(DEFAULT_APPEARANCE_STATE, 'comp'), '');
 });

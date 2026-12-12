@@ -82,14 +82,45 @@ function buildBars(list: DiskInfo[]): { label: string; disk: DiskInfo }[] {
   return [...first, { label: t('dashboard.otherN', { n: rest.length }), disk: mergeDisks(rest, t('dashboard.otherNDisks', { n: rest.length })) }];
 }
 
-/** 单条磁盘进度条：盘符在左、容量数值靠最右、渐变条在下（颜色取该盘在环上的固定色） */
-function DiskBar({ label, disk, color }: { label: string; disk: DiskInfo; color: string }) {
+/**
+ * 按磁盘占用率分级的状态色（恢复 0.7.0 语义）：
+ *   <50% 用组件色(绿)、50–80% 用警示色(黄)、≥80% 用危险色(红)。
+ * 颜色条要传达的是「这块盘满到什么程度」，而不是它在环上被分到哪一色，
+ * 所以条与色点都取该盘自身占用率对应的状态色。
+ */
+function diskStatusColor(percent: number): { from: string; tip: string } {
+  const p = clampPct(percent);
+  if (p >= 80) {
+    return {
+      from: 'hsl(var(--destructive) / 0.8)',
+      tip: 'hsl(var(--destructive) / 0.72)',
+    };
+  }
+  if (p >= 50) {
+    return {
+      from: 'hsl(var(--warning) / 0.8)',
+      tip: 'hsl(var(--warning) / 0.72)',
+    };
+  }
+  return {
+    from: 'rgb(var(--kk-comp-rgb) / 0.8)',
+    tip: 'rgb(var(--kk-comp-alt-rgb))',
+  };
+}
+
+/**
+ * 单条磁盘进度条：盘符在左、容量数值靠最右、渐变条在下。
+ * - dotColor：盘名左边的小点，取该盘在环形图上的分块色，用来把「条」和「环」对上号；
+ * - 条本身仍按占用率分级（状态色），两者语义不同，不可混用。
+ */
+function DiskBar({ label, disk, dotColor }: { label: string; disk: DiskInfo; dotColor: string }) {
   const pct = clampPct(disk.usedPercent);
+  const status = diskStatusColor(pct);
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 truncate text-xs font-semibold text-slate-600" title={disk.path}>
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dotColor }} />
           {label}
         </span>
         <span className="flex items-baseline gap-1 whitespace-nowrap">
@@ -100,7 +131,7 @@ function DiskBar({ label, disk, color }: { label: string; disk: DiskInfo; color:
       <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/45 shadow-inner">
         <div
           className="h-full rounded-full transition-[width] duration-700 ease-out"
-          style={{ width: `${pct}%`, background: color }}
+          style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${status.from}, ${status.tip})` }}
         />
       </div>
     </div>
@@ -191,6 +222,8 @@ export function DiskCard({
         label: appReady ? t('dashboard.kakakeFootprint') : t('dashboard.kakakeFootprintPending'),
         value: appBytes,
         color: DONUT_APP_COLOR,
+        // 未就绪(value=0)时仍在环上占一块；块宽与间距由 DonutChart 统一处理。
+        keepWhenZero: true,
       });
     }
   }
@@ -239,7 +272,7 @@ export function DiskCard({
                         key={`${b.label}-${i}`}
                         label={b.label}
                         disk={b.disk}
-                        color={DONUT_DISK_COLORS[i % DONUT_DISK_COLORS.length]}
+                        dotColor={DONUT_DISK_COLORS[i % DONUT_DISK_COLORS.length]}
                       />
                     ))}
                   </div>

@@ -90,6 +90,10 @@ export interface AppearanceSettings {
   logoHue: number;
   logoSat: number;
   logoVal: number;
+  /** 页面水印字体色（HSV） */
+  watermarkHue: number;
+  watermarkSat: number;
+  watermarkVal: number;
   /** 侧边栏宽度：电脑端像素值 */
   sidebarWidthPc: number;
   /** 侧边栏宽度：手机端占屏宽百分比 */
@@ -100,6 +104,8 @@ export interface AppearanceSettings {
   watermarkDensity: number;
   /** 页面水印字号（px） */
   watermarkSize: number;
+  /** 页面水印颜色深浅（%）：0 = 完全透明看不见，100 = 完全不透明 */
+  watermarkAlpha: number;
   /** 准星光标：自转一圈的秒数（越小转得越快） */
   cursorSpin: number;
   /** 准星光标：吸附到目标的时长（秒） */
@@ -145,10 +151,12 @@ export interface AppearanceState extends AppearanceSettings {
   inkGradient: string;
   compGradient: string;
   logoGradient: string;
+  /** 页面水印字体色的渐变串；空串 = 回落到单色 HSV */
+  watermarkGradient: string;
   /**
    * 页面水印文字（设置页「页面水印」）：非空即开启，平铺在 8787 端口下**全部界面**
    * 的最上层（含所有子路径，高于弹窗 / 导览 / 安装浮层）；空串 = 关闭。
-   * 颜色不由这里决定 —— 水印属于「全局字体」角色，跟着 ink 色走。
+   * 颜色由「页面水印字体」角色（watermarkHue/Sat/Val + watermarkGradient）单独决定。
    */
   watermarkText: string;
 }
@@ -289,6 +297,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   logoHue: 64,
   logoSat: 82,
   logoVal: 100,
+  // 页面水印字体色出厂 = 全局字体石板色（HSV 215,33,60），保持旧版观感
+  watermarkHue: 215,
+  watermarkSat: 33,
+  watermarkVal: 60,
   // 手机 67%（≈ 屏宽三分之二）、电脑 204px（比原 144px 宽 60px）——
   // 两个默认值都正好是各自区间的中点，滑块初始化落在正中间，往两边调宽调窄都有余量
   sidebarWidthPc: 204,
@@ -297,6 +309,8 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   watermarkAngle: DEFAULT_WATERMARK_ANGLE,
   watermarkDensity: 60,
   watermarkSize: 16,
+  // 颜色深浅出厂 15%，与旧版写死的 INK_ALPHA=0.15 观感一致
+  watermarkAlpha: 15,
   // 准星光标出厂值：与 TargetCursorLayer 旧硬编码参数一致；颜色空串 = 跟随品牌 Logo
   cursorSpin: 1.9,
   cursorHover: 0.22,
@@ -321,6 +335,7 @@ export const DEFAULT_APPEARANCE_STATE: AppearanceState = {
   inkGradient: '',
   compGradient: '',
   logoGradient: '',
+  watermarkGradient: '',
 };
 
 /** 滑动条区间，与后端 appearance.service.ts 的 RANGES 一致 */
@@ -347,6 +362,10 @@ export const APPEARANCE_RANGES: Record<
   logoHue: { min: 0, max: 360, step: 1 },
   logoSat: { min: 0, max: 100, step: 1 },
   logoVal: { min: 0, max: 100, step: 1 },
+  // 页面水印字体色（与后端 RANGES 一致）
+  watermarkHue: { min: 0, max: 360, step: 1 },
+  watermarkSat: { min: 0, max: 100, step: 1 },
+  watermarkVal: { min: 0, max: 100, step: 1 },
   /*
    * 下限 50：允许把侧栏压成一条只摆得下图标的窄条。
    * 上限 264，默认 204 落在偏宽一侧（四条导航项带图标 + 四字全称刚好不挤）。
@@ -375,6 +394,7 @@ export const APPEARANCE_RANGES: Record<
   watermarkAngle: { min: -60, max: 60, step: 1 },
   watermarkDensity: { min: 0, max: 100, step: 1 },
   watermarkSize: { min: 8, max: 48, step: 1 },
+  watermarkAlpha: { min: 0, max: 100, step: 1 },
   /*
    * 准星光标六项（与后端 appearance.service.ts 的 RANGES 保持一致）：
    * 自转周期 0.5–5s（越小越快）；吸附时长 0–1s；整体 16–80px；
@@ -388,12 +408,14 @@ export const APPEARANCE_RANGES: Record<
   cursorDot: { min: 0, max: 20, step: 1 },
 };
 
-/** 三个可调色角色：全局字体、组件与按钮、品牌 Logo */
-export type ColorRole = 'ink' | 'comp' | 'logo';
+/** 四个可调色角色：全局字体、组件与按钮、品牌 Logo、页面水印字体 */
+export type ColorRole = 'ink' | 'comp' | 'logo' | 'watermark';
 
 /** 角色对应的渐变色字段名（存在 AppearanceState 上） */
-export function gradientFieldOf(role: ColorRole): 'inkGradient' | 'compGradient' | 'logoGradient' {
-  return role === 'ink' ? 'inkGradient' : role === 'comp' ? 'compGradient' : 'logoGradient';
+export function gradientFieldOf(role: ColorRole): 'inkGradient' | 'compGradient' | 'logoGradient' | 'watermarkGradient' {
+  return role === 'ink' ? 'inkGradient'
+    : role === 'comp' ? 'compGradient'
+      : role === 'logo' ? 'logoGradient' : 'watermarkGradient';
 }
 
 /** 某角色当前的渐变 CSS 串（'' = 未启用，走单色 HSV） */
@@ -516,6 +538,7 @@ export function mergeAppearance(base: AppearanceState, incoming: Partial<Appeara
     inkGradient: incoming.inkGradient ?? base.inkGradient,
     compGradient: incoming.compGradient ?? base.compGradient,
     logoGradient: incoming.logoGradient ?? base.logoGradient,
+    watermarkGradient: incoming.watermarkGradient ?? base.watermarkGradient,
     // 旧版后端不下发准星颜色时用本地缓存兜底；显式空串（跟随 Logo）不会被缓存复活
     cursorColor: incoming.cursorColor ?? base.cursorColor,
     cursorTargetColor: incoming.cursorTargetColor ?? base.cursorTargetColor,
@@ -542,12 +565,13 @@ export const COLOR_ROLE_KEYS: Record<ColorRole, RoleKeys> = {
   ink: { hueKey: 'inkHue', satKey: 'inkSat', valKey: 'inkVal', sampleLightness: 27 },
   comp: { hueKey: 'compHue', satKey: 'compSat', valKey: 'compVal', sampleLightness: 40 },
   logo: { hueKey: 'logoHue', satKey: 'logoSat', valKey: 'logoVal', sampleLightness: 38 },
+  watermark: { hueKey: 'watermarkHue', satKey: 'watermarkSat', valKey: 'watermarkVal', sampleLightness: 27 },
 };
 
-export const COLOR_ROLES: readonly ColorRole[] = ['ink', 'comp', 'logo'];
+export const COLOR_ROLES: readonly ColorRole[] = ['ink', 'comp', 'logo', 'watermark'];
 
 /**
- * 一张调色卡对应的目标。桌面端字体 / 组件按钮 / Logo 各一张；
+ * 一张调色卡对应的目标。桌面端字体 / 组件按钮 / Logo / 页面水印字体各一张；
  * 手机屏窄只放两张，brand 把组件色与 Logo 色合起来调，写入时同时落到两个角色。
  */
 export type DialTarget = 'brand' | ColorRole;
@@ -557,6 +581,7 @@ export const DIAL_TARGET_META: Record<DialTarget, { label: string; roles: readon
   ink: { label: '全局字体', roles: ['ink'] },
   comp: { label: '组件及按钮', roles: ['comp'] },
   logo: { label: 'Logo', roles: ['logo'] },
+  watermark: { label: '页面水印字体', roles: ['watermark'] },
 };
 
 export function readHsv(settings: AppearanceSettings, role: ColorRole): Hsv {
@@ -764,6 +789,7 @@ export function normalizeAppearance(raw?: Partial<AppearanceState> | null): Appe
   out.inkGradient = normalizeGradientCss(src.inkGradient);
   out.compGradient = normalizeGradientCss(src.compGradient);
   out.logoGradient = normalizeGradientCss(src.logoGradient);
+  out.watermarkGradient = normalizeGradientCss(src.watermarkGradient);
   return out;
 }
 
@@ -1140,6 +1166,16 @@ function applyGradientTokens(state: AppearanceState, dark: boolean): void {
     clearShadeHues('ink');
     document.documentElement.removeAttribute('data-kk-ink-gradient');
   }
+
+  // —— 页面水印字体 ——
+  // 水印文字是 SVG <text>，background-clip:text 那套染不上，故这里只把规范化的
+  // 渐变串与档位色交给水印层：它用 <linearGradient> 逐档还原（见 watermark-layer.tsx）。
+  const wmGradient = normalizeGradientCss(gradientOf(state, 'watermark'));
+  if (wmGradient && parseGradientStops(wmGradient)) {
+    style.setProperty('--kk-watermark-gradient', wmGradient);
+  } else {
+    style.removeProperty('--kk-watermark-gradient');
+  }
 }
 
 /**
@@ -1276,6 +1312,8 @@ export function formatAppearanceValue(key: keyof AppearanceSettings, value: numb
       return `${Math.round(value)}%`;
     case 'watermarkSize':
       return `${Math.round(value)}px`;
+    case 'watermarkAlpha':
+      return `${Math.round(value)}%`;
     case 'cursorSpin':
       return `${value.toFixed(1)}s`;
     case 'cursorHover':

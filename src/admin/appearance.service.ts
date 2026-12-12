@@ -34,8 +34,8 @@ export interface AppearanceSettings {
   /** 背景图模糊半径（px） */
   backgroundBlur: number;
   /**
-   * 三个可调色角色，各自一组 HSV：
-   * ink = 全局字体、comp = 组件与按钮、logo = 品牌标识。
+   * 四个可调色角色，各自一组 HSV：
+   * ink = 全局字体、comp = 组件与按钮、logo = 品牌标识、watermark = 页面水印字体。
    * 色相 0–360，饱和度与明度 0–100，与标准拾色器的取值一致。
    */
   inkHue: number;
@@ -47,6 +47,9 @@ export interface AppearanceSettings {
   logoHue: number;
   logoSat: number;
   logoVal: number;
+  watermarkHue: number;
+  watermarkSat: number;
+  watermarkVal: number;
   /** 侧边栏宽度：电脑端像素值 */
   sidebarWidthPc: number;
   /** 侧边栏宽度：手机端占屏宽百分比 */
@@ -57,6 +60,8 @@ export interface AppearanceSettings {
   watermarkDensity: number;
   /** 页面水印字号（px） */
   watermarkSize: number;
+  /** 页面水印颜色深浅（%）：0–100 */
+  watermarkAlpha: number;
   /** 准星光标：自转一圈的秒数（越小转得越快） */
   cursorSpin: number;
   /** 准星光标：吸附到目标的时长（秒） */
@@ -138,13 +143,15 @@ export interface AppearanceState extends AppearanceSettings {
   /** 背景预设：default = 出厂氛围底，waves = 波浪线背景。有自定义背景时不生效 */
   bgPreset: BackgroundPreset;
   /**
-   * 三个可调色角色的渐变色（CSS linear-gradient 串），空串 = 未启用渐变、回落到单色 HSV。
-   * ink = 全局字体（染标题文字）、comp = 组件与按钮（主按钮渐变面）、logo = 品牌标识。
+   * 四个可调色角色的渐变色（CSS linear-gradient 串），空串 = 未启用渐变、回落到单色 HSV。
+   * ink = 全局字体（染标题文字）、comp = 组件与按钮（主按钮渐变面）、logo = 品牌标识、
+   * watermark = 页面水印字体（由水印 SVG 的 linearGradient 还原）。
    * 由 normalizeGradientCss 收口重建，杜绝把任意 CSS 串写进公开接口。
    */
   inkGradient: string;
   compGradient: string;
   logoGradient: string;
+  watermarkGradient: string;
 }
 
 /**
@@ -356,6 +363,7 @@ interface GradientFields {
   inkGradient?: unknown;
   compGradient?: unknown;
   logoGradient?: unknown;
+  watermarkGradient?: unknown;
 }
 
 /** 非数值外观字段的"按需覆盖"包：字段缺省 = 这次不改，保持磁盘原值 */
@@ -364,7 +372,7 @@ interface AppearanceMetaPatch {
   watermarkText?: string;
   bgFit?: BackgroundFit;
   bgPreset?: BackgroundPreset;
-  gradients?: { inkGradient: string; compGradient: string; logoGradient: string };
+  gradients?: { inkGradient: string; compGradient: string; logoGradient: string; watermarkGradient: string };
   /** 准星光标自定义颜色（空串 = 跟随品牌 Logo，落盘时删键保持文件干净） */
   cursorColor?: string;
   /** 准星光标悬停到目标上时的颜色（空串 = 跟随品牌 Logo 渐变端色） */
@@ -387,16 +395,18 @@ export type AppearanceSaveInput = Partial<AppearanceSettings> & GradientFields &
   bgTune?: unknown;
 };
 
-/** 从原始对象里收口三个渐变字段 */
+/** 从原始对象里收口四个渐变字段 */
 export function normalizeGradients(raw: GradientFields | null | undefined): {
   inkGradient: string;
   compGradient: string;
   logoGradient: string;
+  watermarkGradient: string;
 } {
   return {
     inkGradient: normalizeGradientCss(raw?.inkGradient),
     compGradient: normalizeGradientCss(raw?.compGradient),
     logoGradient: normalizeGradientCss(raw?.logoGradient),
+    watermarkGradient: normalizeGradientCss(raw?.watermarkGradient),
   };
 }
 
@@ -420,6 +430,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   logoHue: 64,
   logoSat: 82,
   logoVal: 100,
+  // 页面水印字体色出厂 = 全局字体石板色（HSV 215,33,60），保持旧版观感
+  watermarkHue: 215,
+  watermarkSat: 33,
+  watermarkVal: 60,
   // 侧边栏宽度：默认值取各自区间正中间（电脑 204px、手机 66% ≈ 屏宽三分之二）
   sidebarWidthPc: 204,
   sidebarWidthMobile: 67,
@@ -427,6 +441,8 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   watermarkAngle: -22,
   watermarkDensity: 60,
   watermarkSize: 16,
+  // 颜色深浅出厂 15%，与旧版写死的 INK_ALPHA=0.15 观感一致
+  watermarkAlpha: 15,
   // 准星光标出厂值：与前端 TargetCursorLayer 旧硬编码参数一致
   cursorSpin: 1.9,
   cursorHover: 0.22,
@@ -456,6 +472,10 @@ const RANGES: Record<keyof AppearanceSettings, [number, number, number]> = {
   logoHue: [0, 360, 0],
   logoSat: [0, 100, 0],
   logoVal: [0, 100, 0],
+  // 页面水印字体色（与前端 APPEARANCE_RANGES 一致）
+  watermarkHue: [0, 360, 0],
+  watermarkSat: [0, 100, 0],
+  watermarkVal: [0, 100, 0],
   // 下限 50（与前端 APPEARANCE_RANGES.sidebarWidthPc 必须一致）：
   // 以前这里是 144，前端却允许拖到 50，于是「拖窄 → 保存 → 被后端夹回 144」，
   // 表现为滑块自己跳回去。现在两边都按 50 起；< 80px 那一档前端会自动收成只留图标。
@@ -463,10 +483,11 @@ const RANGES: Record<keyof AppearanceSettings, [number, number, number]> = {
   // 下限 20%（与前端 APPEARANCE_RANGES.sidebarWidthMobile 一致）：
   // 手机上侧栏是抽屉，可以比电脑端压得更窄，但再窄下去连图标都摆不下。
   sidebarWidthMobile: [20, 90, 0],
-  // 页面水印三项（与前端 APPEARANCE_RANGES 一致）：角度 ±60°、密集度 0–100、字号 8–48px
+  // 页面水印四项（与前端 APPEARANCE_RANGES 一致）：角度 ±60°、密集度 0–100、字号 8–48px、深浅 0–100%
   watermarkAngle: [-60, 60, 0],
   watermarkDensity: [0, 100, 0],
   watermarkSize: [8, 48, 0],
+  watermarkAlpha: [0, 100, 0],
   // 准星光标六项（与前端 APPEARANCE_RANGES 一致）：自转 0.5–5s、吸附 0–1s、
   // 整体 16–80px、四角 4–30px、边框 1–6px（半像素步进）、圆点 0–20px
   cursorSpin: [0.5, 5, 1],
@@ -644,8 +665,8 @@ export class AppearanceService {
     return normalizeBackgroundTuneState(this.readRawFile().bgTune);
   }
 
-  /** 三个角色的渐变色（非数值字段，与 customTitle 一样读写原始 JSON） */
-  getGradients(): { inkGradient: string; compGradient: string; logoGradient: string } {
+  /** 四个角色的渐变色（非数值字段，与 customTitle 一样读写原始 JSON） */
+  getGradients(): { inkGradient: string; compGradient: string; logoGradient: string; watermarkGradient: string } {
     const raw = this.readRawFile();
     return normalizeGradients(raw);
   }
@@ -712,6 +733,7 @@ export class AppearanceService {
       payload.inkGradient = patch.gradients.inkGradient;
       payload.compGradient = patch.gradients.compGradient;
       payload.logoGradient = patch.gradients.logoGradient;
+      payload.watermarkGradient = patch.gradients.watermarkGradient;
     }
     if (patch.bgTune !== undefined) payload.bgTune = patch.bgTune;
     writeJsonAtomic(PATHS.appearance, payload, { trailingNewline: true });
@@ -726,18 +748,19 @@ export class AppearanceService {
     raw: AppearanceSaveInput | null | undefined,
   ): AppearanceSettings {
     const {
-      inkGradient, compGradient, logoGradient,
+      inkGradient, compGradient, logoGradient, watermarkGradient,
       customTitle, bgFit, bgPreset, watermarkText, cursorColor, cursorTargetColor, bgTune,
       ...numeric
     } = raw ?? {};
     const next = normalizeAppearance({ ...this.getSettings(), ...(numeric as Partial<AppearanceSettings>) });
     const current = this.getGradients();
-    const incoming = normalizeGradients({ inkGradient, compGradient, logoGradient });
+    const incoming = normalizeGradients({ inkGradient, compGradient, logoGradient, watermarkGradient });
     // 未携带的字段保持原值（undefined 表示这次请求没提）；显式传串（含空串）才覆盖
     const merged = {
       inkGradient: inkGradient === undefined ? current.inkGradient : incoming.inkGradient,
       compGradient: compGradient === undefined ? current.compGradient : incoming.compGradient,
       logoGradient: logoGradient === undefined ? current.logoGradient : incoming.logoGradient,
+      watermarkGradient: watermarkGradient === undefined ? current.watermarkGradient : incoming.watermarkGradient,
     };
     this.writeFile(next, {
       gradients: merged,
@@ -909,7 +932,7 @@ export class AppearanceService {
         watermarkText: '',
         bgFit: DEFAULT_BACKGROUND_FIT,
         bgPreset: DEFAULT_BACKGROUND_PRESET,
-        gradients: { inkGradient: '', compGradient: '', logoGradient: '' },
+        gradients: { inkGradient: '', compGradient: '', logoGradient: '', watermarkGradient: '' },
       },
       // 重置要回到「出厂文件」：不能把磁盘上的旧键（未知字段）继续带下去
       { replace: true },

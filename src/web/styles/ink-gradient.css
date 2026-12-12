@@ -38,9 +38,15 @@
  *   不能被渐变染成透明色。
  * - [class*='wake-slider'] / [class*='kk-nav-liquid'] / .kk-nav-drip / [class*='target-cursor']
  *   豁免：这些是无文字的装饰件，clip:text 会把它们裁成隐形。
+ * - .lg-switch 及其后代：glisse 开关的轨道 / 填充 / 拇指都是无文字的 span，
+ *   被 clip:text 命中后背景被裁掉，表现为「只剩一个白色小球、轨道没颜色」。
+ * - .kk-goo-track / .kk-knob-bubble：外观面板滑动条的丝滑模式轨道 / 填充 / 圆球，
+ *   同样是无文字装饰 span，被命中后「横向进度条」的线条色整条消失。
+ * - .call-chip__fill：通话胶囊里的进度填充层，也是无文字 span，按状态着色。
+ * 这些控件的颜色本就该跟随组件色 / 语义色，不参与字体渐变。
  * 内联 color（状态徽标等）不受影响；需要某元素退出渐变加 .kk-ink-plain 即可。
  */
-html[data-kk-ink-gradient='1'] :is(h1, h2, h3, h4, h5, h6, p, span, label, small, strong, em, b, i, a, li, td, th, dt, dd, blockquote, div):not(.kk-logo-text):not(.kk-ink-plain):not(.kk-ink-plain *):not(:has(svg)):not(:has(button)):not(:has(input)):not(:has(textarea)):not(:has(select)):not(:has(pre)):not(:has(code)):not(:has(kbd)):not([class*='bg-']):not([class*='ant-']):not([class*='wake-slider']):not([class*='kk-nav-liquid']):not(.kk-nav-drip):not([class*='target-cursor']):not(div:has(*)):not([class~='kk-glass']):not(.kk-glass-2):not(.kk-glass-soft):not(.kk-glass-strong):not(.kk-glass-2-soft):not(.kk-glass-2-strong):not(.kk-glass-nav):not(.kk-glass-panel):not(.kk-sidebar):not(.kk-card):not(.kk-field):not(.kk-tool-field):not(.kk-input-slot):not(.kk-inset-slot):not(.kk-composer-glass):not(.kk-bubble):not(.kk-bubble-user):not(.kk-bubble-bar):not(.kk-auth-card):not(.kk-download-toast):not(.kk-fixed-theme):not(.kk-fixed-theme *):not(.kk-log-stream *):not(.kk-sp-page *):not(.kk-sp-page) {
+html[data-kk-ink-gradient='1'] :is(h1, h2, h3, h4, h5, h6, p, span, label, small, strong, em, b, i, a, li, td, th, dt, dd, blockquote, div):not(.kk-logo-text):not(.kk-ink-plain):not(.kk-ink-plain *):not(:has(svg)):not(:has(button)):not(:has(input)):not(:has(textarea)):not(:has(select)):not(:has(pre)):not(:has(code)):not(:has(kbd)):not([class*='bg-']):not([class*='ant-']):not([class*='wake-slider']):not([class*='kk-nav-liquid']):not(.kk-nav-drip):not([class*='target-cursor']):not(div:has(*)):not([class~='kk-glass']):not(.kk-glass-2):not(.kk-glass-soft):not(.kk-glass-strong):not(.kk-glass-2-soft):not(.kk-glass-2-strong):not(.kk-glass-nav):not(.kk-glass-panel):not(.kk-sidebar):not(.kk-card):not(.kk-field):not(.kk-tool-field):not(.kk-input-slot):not(.kk-inset-slot):not(.kk-composer-glass):not(.kk-bubble):not(.kk-bubble-user):not(.kk-bubble-bar):not(.kk-auth-card):not(.kk-download-toast):not(.kk-fixed-theme):not(.kk-fixed-theme *):not(.kk-log-stream *):not(.kk-sp-page *):not(.kk-sp-page):not(.lg-switch):not(.lg-switch *):not(.kk-goo-track):not(.kk-goo-track *):not(.kk-knob-bubble):not(.kk-knob-bubble *):not(.call-chip__fill) {
   background-image: var(--kk-ink-gradient);
   -webkit-background-clip: text;
   background-clip: text;

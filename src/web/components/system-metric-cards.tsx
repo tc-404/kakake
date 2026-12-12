@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react';
+import { useId, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { getDeviceTier } from '@/lib/device-tier';
 import { useT } from '@/lib/i18n';
 
@@ -161,30 +161,62 @@ function valueAtTime(times: number[], vals: number[], target: number): number | 
 /**
  * 动画时钟：驱动趋势图按真实时间平滑左滚。
  *
- * 桌面端每 rAF 帧刷新（45–120fps）；移动端降到 15fps —— 手机上 120Hz 全速
- * 重渲染会让 CPU 持续满载、十几分钟就烫手掉帧。15fps 下曲线滚动依然顺滑
- * （人眼对缓慢位移分辨不出 15/60fps 差异），但 React 重渲染降到 1/8。
- * 曲线位置按 Date.now() 真实时间插值，降帧不会让滚动速度变慢。
+ * 曲线是 60 秒窗口铺满约 234px —— 每秒才滚约 4px。即便 60fps，单帧位移
+ * 也只有 0.06px，肉眼完全分辨不出；但每帧都要 setNow 触发整卡重渲染 +
+ * 两条 Catmull-Rom 路径重算（近 120 段字符串拼接），两张图叠起来就是
+ * 每秒约 120 次重渲染，这是总览页卡顿的主要来源。
+ *
+ * 因此桌面也节流到 24fps（单帧位移约 0.16px，仍平滑），移动端 15fps。
+ * 位置按 Date.now() 真实时间插值，降帧只减重渲染次数、不改变滚动速度。
+ * 页面隐藏时直接跳过 tick，避免后台空转。
  */
-const ANDROID_FPS_MS = 1000 / 15;
+const CLOCK_FPS_MS = 1000 / 15;
+
+/*
+ * 全应用共享一条动画时钟：CPU / 内存两张趋势图原本各自跑一条 rAF + 各自 setNow，
+ * 两条独立重渲染链（哪怕各 24fps 也是每秒 ~48 次整卡重绘）。改为模块级单条 rAF，
+ * 用 useSyncExternalStore 让两张图在同一帧一起刷新 —— React 会把同一 tick 的多个
+ * 订阅者合并成一次提交，重绘次数直接减半，rAF 回调也只剩一条。
+ *
+ * 曲线是 60s 窗口铺满约 234px（每秒约 4px），15fps 下每帧位移约 0.27px，
+ * 肉眼分辨不出跳动；位置按 Date.now() 真实时间插值，降帧不改变滚动速度。
+ */
+let clockNow = Date.now();
+const clockListeners = new Set<() => void>();
+let clockRaf = 0;
+let clockLast = 0;
+
+function clockLoop(ts: number) {
+  // 后台标签页不推进：回来时按真实时间插值直接对齐，不「追帧」
+  if (!document.hidden && ts - clockLast >= CLOCK_FPS_MS) {
+    clockLast = ts;
+    clockNow = Date.now();
+    for (const listener of clockListeners) listener();
+  }
+  clockRaf = requestAnimationFrame(clockLoop);
+}
+
+function subscribeClock(listener: () => void): () => void {
+  if (clockListeners.size === 0) {
+    clockLast = 0;
+    clockRaf = requestAnimationFrame(clockLoop);
+  }
+  clockListeners.add(listener);
+  return () => {
+    clockListeners.delete(listener);
+    if (clockListeners.size === 0) cancelAnimationFrame(clockRaf);
+  };
+}
+
+function getClock(): number {
+  return clockNow;
+}
+
+const NOOP_SUBSCRIBE = (_listener: () => void) => () => {};
+
 function useAnimationClock(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const isAndroid = /KakakeAndroid/i.test(navigator.userAgent);
-    let raf = 0;
-    let last = 0;
-    const loop = (ts: number) => {
-      if (!isAndroid || ts - last >= ANDROID_FPS_MS) {
-        last = ts;
-        setNow(Date.now());
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [active]);
-  return now;
+  // 低配档不订阅：拿一个固定快照，只在数据到达（其它 state 变化）时重绘。
+  return useSyncExternalStore(active ? subscribeClock : NOOP_SUBSCRIBE, getClock, getClock);
 }
 
 /* ====== 面积趋势图（双序列叠加 + 按真实时间平滑滚动 + 自适应曲线/折线 + 悬浮读数） ====== */
@@ -227,7 +259,7 @@ export function SparklineCard({
   // 低端设备（.kk-lowtier）不跑逐帧动画：仅在收到新数据时重绘，省电省 CPU
   const [animate] = useState(() => getDeviceTier() !== 'low');
   const clock = useAnimationClock(animate);
-  // animate 时用 rAF 时钟（随刷新率 45–60fps 平滑滚动）；否则用每次渲染的实时时间（随数据到达刷新）
+  // animate 时用共享的 15fps 时钟（两张图同帧刷新）；否则用每次渲染的实时时间（随数据到达刷新）
   const now = animate ? clock : Date.now();
 
   const hasTimes = Array.isArray(times) && times.length > 0;
