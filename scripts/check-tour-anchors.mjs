@@ -33,8 +33,14 @@ const PASSTHROUGH_OK = new Set([
 
 /**
  * 判断自定义组件能不能把 data-tour 送进 DOM。
- * 两种正当写法：spread `...props`，或专门开一个 `tourId` prop 自己挂
- * （StatCard / SettingsCard / FormRow 就是后者）。
+ * 三种正当写法：
+ *  1. spread `...props`；
+ *  2. 专门开一个 `tourId` prop 自己挂（StatCard / SettingsCard / FormRow）；
+ *  3. 显式声明 `data-tour` prop 再传给内部原生元素 / 透传组件——
+ *     AppCombobox 声明 `'data-tour'?: string` 后交给 glisse Combobox；
+ *     AppMenu 更进一步，用 `triggerTour` / `contentTour` 两个专属 prop
+ *     分别挂到触发器和菜单卡片上。这比 tourId 更明确，同样是真进 DOM。
+ * 只认前两种会把这批具名转发的锚点全判成误报（CI 里 logs-* / store-* 六项）。
  */
 function componentCarriesProps(tag, files) {
   if (PASSTHROUGH_OK.has(tag)) return true;
@@ -43,7 +49,13 @@ function componentCarriesProps(tag, files) {
     const i = src.search(new RegExp(`(function|const)\\s+${tag}\\b`));
     if (i < 0) continue;
     const body = src.slice(i, i + 1200);
-    if (body.includes('...props') || /\btourId\b/.test(body)) return true;
+    if (
+      body.includes('...props')
+      || /\btourId\b/.test(body)
+      || /['"]data-tour['"]\s*\??\s*:/.test(body)       // 显式声明 data-tour prop
+      || /data-tour=\{[^}]*\b(?:tour|triggerTour|contentTour)\b/.test(body) // 具名转发到 DOM
+      || /\b(?:triggerTour|contentTour)\b\s*\??\s*:/.test(body)             // AppMenu 的专属 tour prop
+    ) return true;
   }
   return false;
 }
@@ -82,8 +94,22 @@ for (const [anchor, stepId] of used) {
   let found = null;
   for (const file of files) {
     const src = fs.readFileSync(file, 'utf8');
-    const idx = src.indexOf(`"${anchor}"`);
+    // 必须按「属性名="锚点"」定位，不能只搜 `"锚点"`：
+    // AppMenu 用 triggerTour/contentTour 传值，裸搜会命中它，再往前找最近开标签时
+    // 会把 trigger 里的图标（<Tags>/<ArrowUpDown>）误认成挂载组件。
+    const attrRe = new RegExp(
+      `(data-tour|triggerTour|contentTour|tour|triggerTourCat|data-tour-cat)\\s*=\\s*"${anchor}"`,
+    );
+    const attr = attrRe.exec(src);
+    const idx = attr ? attr.index : src.indexOf(`"${anchor}"`);
     if (idx < 0) continue;
+    // AppMenu 的专属 tour prop（triggerTour / contentTour）由组件内部挂到触发器和
+    // 菜单卡片的原生 DOM 上（见 glisse-menu.tsx），与 data-tour 一样可靠。
+    // 这类不参与「最近开标签」猜测——trigger 里常写图标 JSX，会把 <Tags> 之类误认成宿主。
+    if (attr && /^(triggerTour|contentTour|triggerTourCat)$/.test(attr[1])) {
+      found = { file: path.relative(ROOT, file), tag: null, byNamedTourProp: attr[1] };
+      break;
+    }
     // 从这个位置往前找一个最近的 JSX 开标签 <Xxx
     const before = src.slice(Math.max(0, idx - 1200), idx);
     const openTags = [...before.matchAll(/<([A-Za-z][A-Za-z0-9.]*)(?=[\s>])/g)];
@@ -103,6 +129,7 @@ for (const [anchor, stepId] of used) {
     });
     continue;
   }
+  if (found.byNamedTourProp) continue; // AppMenu 专属 tour prop，组件内部已挂到 DOM
   const isNative = /^[a-z][a-z0-9]*$/.test(found.tag);
   if (isNative) continue; // 原生标签，一定进 DOM
   if (componentCarriesProps(found.tag, files)) continue;
