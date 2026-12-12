@@ -1,8 +1,10 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Cable, Puzzle, Store, Wrench, Rocket, Sparkles, ScrollText, Settings, LogOut, MessagesSquare, Github, Menu, X,
-  Pencil, Check, RotateCcw, Lock, Network, HeartHandshake, Paintbrush,
+  LogOut, Github, Menu, X, Pencil, Check, RotateCcw, Lock,
 } from 'lucide-react';
+// 导航项统一走用户指定的 glyph(d) 声明式格式：items = [{ value, label, icon }]
+import { glyph, withIconClass, GlassSurface, GlassBackdrop, useFullEffects } from '@/components/glisse-surface';
+import { NAV_GLYPHS } from '@/lib/glisse-glyphs';
 import { useEffect, useRef, useState, Suspense, lazy, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/utils';
 import { openExternalUrl } from '@/lib/external-link';
@@ -73,24 +75,47 @@ const ANDROID_WEBVIEW = typeof navigator !== 'undefined' && /KakakeAndroid/i.tes
 /**
  * 导航项：手机与电脑共用同一份（底部导航栏已移除，两端都走侧边栏）。
  * 「模拟消息」也在这份里，不再按端拆分。
+ *
+ * 按用户指定的声明式格式组织：每项是一个 item —— value 作路由值、
+ * label 作 i18n 键、icon 由 glyph(path) 生成；额外带 shortKey / tour 等业务字段。
+ * 受控状态在 SidebarNav 里由 useLocation 的 pathname 推出 value，切换走 navigate()，
+ * 与示例里的 `value + onValueChange` 是同一套模型（只是导航由路由而非本地 state 驱动）。
  */
-const NAV = [
-  { href: '/', navKey: 'nav.dashboard', shortKey: 'nav.short.dashboard', icon: LayoutDashboard },
-  { href: '/connections', navKey: 'nav.connections', shortKey: 'nav.short.connections', icon: Cable },
-  { href: '/plugins', navKey: 'nav.plugins', shortKey: 'nav.short.plugins', icon: Puzzle },
-  { href: '/plugin-store', navKey: 'nav.pluginStore', shortKey: 'nav.short.pluginStore', icon: Store },
-  { href: '/tools', navKey: 'nav.tools', shortKey: 'nav.short.tools', icon: Wrench },
-  { href: '/render-tools', navKey: 'nav.renderTools', shortKey: 'nav.short.renderTools', icon: Paintbrush },
-  { href: '/open-platform', navKey: 'nav.openPlatform', shortKey: 'nav.short.openPlatform', icon: Rocket },
-  { href: '/ai', navKey: 'nav.ai', shortKey: 'nav.short.ai', icon: Sparkles },
-  { href: '/simulate', navKey: 'nav.simulate', shortKey: 'nav.short.simulate', icon: MessagesSquare },
-  { href: '/logs', navKey: 'nav.logs', shortKey: 'nav.short.logs', icon: ScrollText },
+type NavItem = {
+  value: string;
+  label: string;
+  icon: React.ReactNode;
+  shortKey: string;
+  tour?: string;
+};
+
+const NAV_ITEMS: NavItem[] = [
+  { value: '/', label: 'nav.dashboard', shortKey: 'nav.short.dashboard', icon: glyph(NAV_GLYPHS.dashboard), tour: 'nav-dashboard' },
+  { value: '/connections', label: 'nav.connections', shortKey: 'nav.short.connections', icon: glyph(NAV_GLYPHS.connections), tour: 'nav-connections' },
+  { value: '/plugins', label: 'nav.plugins', shortKey: 'nav.short.plugins', icon: glyph(NAV_GLYPHS.plugins), tour: 'nav-plugins' },
+  { value: '/plugin-store', label: 'nav.pluginStore', shortKey: 'nav.short.pluginStore', icon: glyph(NAV_GLYPHS.pluginStore), tour: 'nav-plugin-store' },
+  { value: '/tools', label: 'nav.tools', shortKey: 'nav.short.tools', icon: glyph(NAV_GLYPHS.tools), tour: 'nav-tools' },
+  { value: '/render-tools', label: 'nav.renderTools', shortKey: 'nav.short.renderTools', icon: glyph(NAV_GLYPHS.renderTools) },
+  { value: '/open-platform', label: 'nav.openPlatform', shortKey: 'nav.short.openPlatform', icon: glyph(NAV_GLYPHS.openPlatform), tour: 'nav-open-platform' },
+  { value: '/ai', label: 'nav.ai', shortKey: 'nav.short.ai', icon: glyph(NAV_GLYPHS.ai), tour: 'nav-ai' },
+  { value: '/simulate', label: 'nav.simulate', shortKey: 'nav.short.simulate', icon: glyph(NAV_GLYPHS.simulate), tour: 'nav-simulate' },
+  { value: '/logs', label: 'nav.logs', shortKey: 'nav.short.logs', icon: glyph(NAV_GLYPHS.logs), tour: 'nav-logs' },
   // 接口代理：默认序列在系统设置之前，且默认隐藏（编辑模式可打开），
   // 与 nav-layout.ts 的 NAV_HREFS / NAV_HIDABLE / DEFAULT_HIDDEN 三处保持一致
-  { href: '/proxy-api', navKey: 'nav.proxyApi', shortKey: 'nav.short.proxyApi', icon: Network },
-  { href: '/sponsors', navKey: 'nav.sponsors', shortKey: 'nav.short.sponsors', icon: HeartHandshake },
-  { href: '/settings', navKey: 'nav.settings', shortKey: 'nav.short.settings', icon: Settings },
-].filter((item) => !(ANDROID_WEBVIEW && item.href === '/render-tools'));
+  { value: '/proxy-api', label: 'nav.proxyApi', shortKey: 'nav.short.proxyApi', icon: glyph(NAV_GLYPHS.proxyApi) },
+  { value: '/sponsors', label: 'nav.sponsors', shortKey: 'nav.short.sponsors', icon: glyph(NAV_GLYPHS.sponsors) },
+  { value: '/settings', label: 'nav.settings', shortKey: 'nav.short.settings', icon: glyph(NAV_GLYPHS.settings), tour: 'nav-settings' },
+].filter((item) => !(ANDROID_WEBVIEW && item.value === '/render-tools'));
+
+/** 老字段名的兼容视图：NAV 其余逻辑（排序、隐藏、导览、首页改道）都读 href/navKey，
+ *  这里从 items 派生，避免为一个重命名改动十几处业务代码。 */
+const NAV = NAV_ITEMS.map((item) => ({
+  href: item.value,
+  navKey: item.label,
+  shortKey: item.shortKey,
+  icon: item.icon,
+  tour: item.tour,
+}));
 
 /** 侧栏形态判定已抽到 lib/nav-shape.ts（编辑模式的额外宽度也在那里算），此处直接用。 */
 
@@ -361,7 +386,8 @@ function SidebarNav({
         ) : null}
         {list.map((item, index) => {
           const isActive = !renderEdit && index === active;
-          const Icon = item.icon;
+          // items 格式里 icon 是 glyph() 产出的 svg 元素，尺寸类用 withIconClass 补上
+          const iconNode = withIconClass(item.icon, navIconClass);
           const hidden = hiddenSet.has(item.href);
           const hidable = isNavHidable(item.href);
           const label = (
@@ -403,7 +429,7 @@ function SidebarNav({
                     className="pointer-events-none absolute -top-px left-1 right-1 h-0.5 rounded-full bg-teal-500/80"
                   />
                 ) : null}
-                <Icon className={navIconClass} />
+                {iconNode}
                 {label}
                 {/* 操作区：可隐藏的给叉号 / 恢复，不可隐藏的给一把小锁说明原因 */}
                 <span className="kk-nav-tools ml-auto flex shrink-0 items-center">
@@ -449,7 +475,7 @@ function SidebarNav({
                 bindItem(index, el);
               }}
               to={item.href}
-              data-tour={NAV_TOUR_ID[item.href]}
+              data-tour={item.tour ?? NAV_TOUR_ID[item.href]}
               data-nav-index={index}
               aria-current={isActive ? 'page' : undefined}
               onClick={markManualNav}
@@ -462,7 +488,7 @@ function SidebarNav({
               )}
               style={staggerVars(index, list.length)}
             >
-              <Icon className={navIconClass} />
+              {iconNode}
               {label}
             </QuietNav>
           );
@@ -636,6 +662,9 @@ function initialSidebarOpen(): boolean {
 function ConsoleShellInner({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  // 完整特效档：侧栏 / 顶栏挂上宿主标记，让 glisse 玻璃接管其材质（见 styles/glisse.css）
+  const fullEffects = useFullEffects();
+  const glisseHostClass = fullEffects ? 'kk-glisse-host' : undefined;
   useSessionActivity(true);
   const version = useFrameworkVersion();
   const brandTitle = useBrandTitle();
@@ -851,6 +880,8 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
         </defs>
       </svg>
       <div className="kk-ambient flex h-dvh max-h-dvh overflow-hidden">
+        {/* glisse 折射的背景标记：与侧栏 / 顶栏同级、在其身后，非 Chromium 下也能弯折 */}
+        <GlassBackdrop />
         <AmbientVideo />
         <BackgroundPresetLayer />
 
@@ -874,6 +905,7 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
           inert={!sidebarOpen}
           className={cn(
             'kk-sidebar overflow-hidden',
+            glisseHostClass,
             SIDEBAR_W,
             SIDEBAR_MOTION,
             'fixed inset-y-0 left-0 z-50 rounded-r-[1.35rem]',
@@ -889,6 +921,9 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
             sidebarOpen ? 'md:ml-3 md:mr-2' : 'md:ml-0 md:mr-0 md:w-0 md:border-0 md:shadow-none',
           )}
         >
+          {/* 完整特效档：glisse 玻璃材质铺满侧栏，盖住 .kk-sidebar 自身的背景/阴影；
+              低配档此层不渲染，侧栏样式与改动前完全一致。 */}
+          <GlassSurface />
           {/* 内容保持固定宽度：外层收放到 0 时文字不会被压得重排 */}
           <div className={cn('flex h-full flex-col', SIDEBAR_W)}>
             <div className="flex min-h-[4rem] shrink-0 flex-col justify-center gap-1 px-3 py-3">
@@ -987,9 +1022,14 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
            * 代价是主内容得自己留出等高的 padding-top，否则首屏会被压住（见下方注释）。
            */}
           <header
-            className="kk-glass-nav absolute inset-x-3 z-20 flex h-12 items-center gap-1 rounded-[1.15rem] px-2"
+            className={cn(
+              'kk-glass-nav absolute inset-x-3 z-20 flex h-12 items-center gap-1 rounded-[1.15rem] px-2',
+              glisseHostClass,
+            )}
             style={{ top: 'max(0.75rem, var(--safe-top))' }}
           >
+            {/* 完整特效档：顶栏也换成 glisse 玻璃，与侧栏同一套材质 */}
+            <GlassSurface />
             <Button
               variant="ghost"
               size="icon"

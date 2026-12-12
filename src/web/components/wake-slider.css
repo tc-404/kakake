@@ -61,7 +61,7 @@
   background: var(--ws-track);
   transform: scaleY(var(--ws-rest));
   transform-origin: 50% 50%;
-  transition: background-color 120ms ease;
+  transition: background-color calc(120ms * var(--kk-motion)) ease;
 }
 
 .wake-slider__bar[data-on='true'] {

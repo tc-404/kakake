@@ -607,7 +607,7 @@ pick_tag() {
   fi
   if ! fetch_releases; then
     warn "GitHub 版本列表读取失败，可手动输入 tag"
-    read_choice chosen "请输入 tag（如 v0.7.1-beta.2）"
+    read_choice chosen "请输入 tag（如 v0.7.1）"
     printf -v "$__out" '%s' "$chosen"
     return 0
   fi
@@ -2411,7 +2411,7 @@ kakake.sh v${SCRIPT_VERSION} —— 咔咔珂专属安装与管理脚本
 
 安装/更新附加参数:
       --edition source|portable
-      --tag v0.7.1-beta.2
+      --tag v0.7.1
       --mirror github|gh_proxy|catmak|ghfast
       --yes                   全部确认
       --allow-unsigned        允许未签名包（风险自担）

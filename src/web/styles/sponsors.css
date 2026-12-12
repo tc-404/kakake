@@ -30,10 +30,10 @@
   height: 176px;
   border-radius: var(--radius);
   isolation: isolate;
-  animation: kk-sp-rise 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: kk-sp-rise calc(0.46s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1) both;
   transition:
-    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.26s ease;
+    transform calc(0.26s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1),
+    filter calc(0.26s * var(--kk-motion)) ease;
 }
 
 .kk-sp-card__inner {
@@ -121,8 +121,8 @@
 .kk-sp-card__name,
 .kk-sp-card__amount {
   transition:
-    filter 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.28s ease;
+    filter calc(0.28s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1),
+    opacity calc(0.28s * var(--kk-motion)) ease;
 }
 
 .kk-sp-card__reveal {
@@ -140,7 +140,7 @@
   backdrop-filter: blur(14px) saturate(1.35);
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.24s ease, visibility 0.24s ease;
+  transition: opacity calc(0.24s * var(--kk-motion)) ease, visibility calc(0.24s * var(--kk-motion)) ease;
 }
 
 .kk-sp-card:hover .kk-sp-card__reveal,
@@ -331,7 +331,7 @@ html:not(.kk-lowtier):not([data-kk-bg-preset='waves']) .kk-sp-card--rainbow .kk-
   box-shadow:
     var(--glass-shadow),
     inset 0 0 0 1.5px hsl(var(--border));
-  animation: kk-sp-rise 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: kk-sp-rise calc(0.46s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .kk-sp-skeleton::after {

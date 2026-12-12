@@ -103,9 +103,13 @@ test('已安装 beta：同核心正式版发布后优先提示正式版', () => 
   assert.equal(track.applicable?.channel, 'stable');
 });
 
-test('当前版本号无后缀，但同核心只有预发布：归到 beta 通道', () => {
+test('当前版本号无后缀即正式版：同核心只有预发布也不冒充 beta', () => {
+  // 开发中正式版本号（如 0.7.1）在仓库同核心尚未发布正式版、只有 beta 时，
+  // 不能被误判成 BETA。真实 beta 包的 tag 由 getCurrentVersion 从 build-info 补出，
+  // 会以 -beta/-rc 后缀走 detectChannel，不依赖这里反推。
   const versions = [rel('0.6.9-beta.1'), rel('0.6.8')];
-  assert.equal(resolveCurrentChannel('0.6.9', versions), 'beta');
+  assert.equal(resolveCurrentChannel('0.6.9', versions), 'stable');
+  assert.equal(resolveCurrentChannel('0.7.1', [rel('0.7.1-beta.2'), rel('0.7.0')]), 'stable');
 });
 
 test('显式通道会改变跟踪范围：稳定通道忽略 0.7.0-beta.1，beta 通道接受', () => {

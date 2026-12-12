@@ -42,7 +42,7 @@
     0 10px 30px -10px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 2.5)),
     0 1px 2px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.57));
   transform-origin: bottom center;
-  animation: prompt-bar-pop 180ms var(--pb-ease-out) both;
+  animation: prompt-bar-pop calc(180ms * var(--kk-motion)) var(--pb-ease-out) both;
 }
 
 .prompt-bar__menu[data-kind='model'] {
@@ -67,9 +67,9 @@
   opacity: 0;
   pointer-events: none;
   transition:
-    top 220ms var(--pb-ease-out),
-    height 220ms var(--pb-ease-out),
-    opacity 150ms ease;
+    top calc(220ms * var(--kk-motion)) var(--pb-ease-out),
+    height calc(220ms * var(--kk-motion)) var(--pb-ease-out),
+    opacity calc(150ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__row {
@@ -174,7 +174,7 @@
   );
   opacity: 0;
   pointer-events: none;
-  transition: opacity 500ms ease;
+  transition: opacity calc(500ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__field[data-max]::before {
@@ -206,7 +206,7 @@
   border-radius: 8px;
   background: var(--pb-hover);
   font-size: 12px;
-  animation: prompt-bar-pop 200ms var(--pb-ease-out) both;
+  animation: prompt-bar-pop calc(200ms * var(--kk-motion)) var(--pb-ease-out) both;
 }
 
 .prompt-bar__chip-icon {
@@ -237,8 +237,8 @@
   cursor: pointer;
   outline: none;
   transition:
-    opacity 120ms ease,
-    background-color 120ms ease;
+    opacity calc(120ms * var(--kk-motion)) ease,
+    background-color calc(120ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__chip-x-icon {
@@ -344,9 +344,9 @@
   background: transparent;
   color: color-mix(in srgb, var(--pb-ink) 60%, transparent);
   transition:
-    background-color 150ms ease,
-    color 150ms ease,
-    transform 160ms var(--pb-ease-out);
+    background-color calc(150ms * var(--kk-motion)) ease,
+    color calc(150ms * var(--kk-motion)) ease,
+    transform calc(160ms * var(--kk-motion)) var(--pb-ease-out);
 }
 
 .prompt-bar__tool-icon {
@@ -378,8 +378,8 @@
   font-size: 12px;
   font-weight: 500;
   transition:
-    background-color 150ms ease,
-    color 150ms ease;
+    background-color calc(150ms * var(--kk-motion)) ease,
+    color calc(150ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__pick-name {
@@ -455,10 +455,10 @@
     0 1px 3px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 1.29)),
     inset 0 0 0 1px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.43));
   transition:
-    transform 160ms var(--pb-ease-out),
-    background-color 200ms ease,
-    color 200ms ease,
-    opacity 200ms ease;
+    transform calc(160ms * var(--kk-motion)) var(--pb-ease-out),
+    background-color calc(200ms * var(--kk-motion)) ease,
+    color calc(200ms * var(--kk-motion)) ease,
+    opacity calc(200ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__send:disabled {
@@ -543,8 +543,8 @@
   border-radius: 11px;
   background: color-mix(in srgb, var(--pb-ink) 18%, transparent);
   transition:
-    width 220ms var(--pb-ease-out),
-    background-color 300ms ease;
+    width calc(220ms * var(--kk-motion)) var(--pb-ease-out),
+    background-color calc(300ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__effort-dot {
@@ -568,8 +568,8 @@
   background: var(--pb-ink);
   box-shadow: 0 2px 6px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 1.79));
   transition:
-    left 220ms var(--pb-ease-out),
-    background-color 300ms ease;
+    left calc(220ms * var(--kk-motion)) var(--pb-ease-out),
+    background-color calc(300ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar[data-max] .prompt-bar__effort-fill {
@@ -836,8 +836,8 @@
   outline: none;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color 150ms ease,
-    color 150ms ease;
+    background-color calc(150ms * var(--kk-motion)) ease,
+    color calc(150ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__cmd-import .prompt-bar__glyph-icon {
@@ -901,9 +901,9 @@
   outline: none;
   opacity: 0.55;
   transition:
-    opacity 120ms ease,
+    opacity calc(120ms * var(--kk-motion)) ease,
     background-color 120ms ease,
-    color 120ms ease;
+    color calc(120ms * var(--kk-motion)) ease;
 }
 
 .prompt-bar__cmd-skill-x .prompt-bar__glyph-icon {
@@ -931,12 +931,12 @@
   }
 
   .prompt-bar__glow {
-    transition: opacity 150ms ease;
+    transition: opacity calc(150ms * var(--kk-motion)) ease;
   }
 
   .prompt-bar__effort-fill,
   .prompt-bar__effort-thumb {
-    transition: background-color 300ms ease;
+    transition: background-color calc(300ms * var(--kk-motion)) ease;
   }
 
   .prompt-bar__tool:active,

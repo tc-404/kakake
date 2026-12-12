@@ -6,6 +6,16 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.23.8：修复 NeroNet Docker 卸载残留 neronet-data 数据卷与 neronet 网络
+# 2.23.7：修正 NeroNet 管理界面地址提示：实际只绑 127.0.0.1，改为给出 SSH 端口转发命令
+# 2.23.6：修复 NeroNet Shell 卸载残留 Xvfb :99 进程与临时文件，只清理 NeroNet 自己启动的虚拟屏
+# 2.23.5：修复 NeroNet QQ deb 镜像地址提取失败：grep -oE 用错 BRE 的 \+ 写法，改为 ERE 的 +
+# 2.23.4：修复 NeroNet Shell 启动失败：运行日志改写到 NeroNet 目录（/var/log/mk-tools 普通用户无权写）
+# 2.23.3：修复 NeroNet Docker 安装失败：官方脚本要求 --dir 是空目录，安装脚本与 QQ deb 改放临时目录
+# 2.23.2：修复 NeroNet Docker 安装挑到旧版 QQ deb 的问题，改为选构建号最新的本地 deb（需 3.2.35+）
+# 2.23.1：NeroNet 状态页版本号兜底（老安装无版本文件时从容器镜像 tag 读真实版本）
+# 2.23.0：野鸡框架新增 [4] NeroNet（Docker / Shell 两种 Linux 部署），原 [4]-[14] 顺延为 [5]-[15]；两种安装法均在 Debian 12 x64 实测通过
+# 2.22.7：NeroNet 支持（内部迭代基线）
 # 2.21.0：NotRainMeow 安装时预置 WebUI 密码、记录 WebUI/VNC 密码到 600 凭据文件，菜单 [10] 直接显示；老安装从容器环境变量兜底
 # 2.20.9：read_choice 用子 shell 探测 TTY 可打开性，消除非交互会话的 /dev/tty 报错噪音
 # 2.20.8：修复 nrm_latest_tag 用 bash 引号展开提取 tag_name 恒为空的缺陷，改用 sed 提取
@@ -17,7 +27,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.22.6"
+readonly MK_VERSION="2.23.8"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -1266,7 +1276,7 @@ show_nav_hint() {
 }
 
 MK_GO_HOME=0
-# 命令行数字参数（mk 4）直达的菜单序号，由 menu_main 首轮消费后清空
+# 命令行数字参数（mk 4）直达的菜单序号，由 menu_main 首轮消费后清空（现 mk 4 = NeroNet）
 MK_DIRECT_CHOICE=""
 
 mk_nav_home() {
@@ -1352,6 +1362,92 @@ readonly NAPCAT_INSTALL_TAG_FILE="${LOG_DIR}/napcat-install.tag"
 readonly NAPCAT_INSTALL_PROXY_FILE="${LOG_DIR}/napcat-install.proxy"
 readonly NAPCAT_INSTALL_VER_LABEL="${LOG_DIR}/napcat-install.version.label"
 readonly NAPCAT_VER_FILE="${LOG_DIR}/napcat.version"
+
+# ==================== Docker 镜像归档 tar 自动兜底 ====================
+# 上游 Docker Hub 镜像（mlikiowa/napcat-docker、motricseven7/snowluma）已下架，
+# docker pull 直接 404；各加速站代理的是同一个已删镜像，同样拉不到。
+# XingYunStar 的归档 release 保留了 docker save 导出的 tar，含完整镜像，
+# 下载后 docker load 导入即可，效果与 docker pull 完全一致。
+docker_tar_fallback_tar_url() {
+    local framework="$1" tag="$2" arch="$3"
+    case "$framework" in
+        napcat)
+            printf 'https://github.com/XingYunStar/NapCatQQ/releases/download/%s/napcat-docker-%s-%s.tar' \
+                "$tag" "$tag" "$arch" ;;
+        snowluma)
+            printf 'https://github.com/XingYunStar/snowluma/releases/download/%s/SnowLuma-%s-docker-%s.tar' \
+                "$tag" "$tag" "$arch" ;;
+        *) return 1 ;;
+    esac
+}
+
+docker_tar_fallback_arch() {
+    local m
+    m="$(uname -m 2>/dev/null || echo unknown)"
+    case "$m" in
+        x86_64|amd64) printf 'amd64' ;;
+        aarch64|arm64) printf 'arm64' ;;
+        *) printf '%s' "$m" ;;
+    esac
+}
+
+# 下载归档 tar → docker load → 把导入的镜像 tag 成脚本期望的目标名。
+# 参数: $1=目标镜像名(如 mlikiowa/napcat-docker:latest) $2=tar直链 $3=架构
+# 返回 0 表示目标镜像已就绪，后续 docker run 照常进行。
+docker_tar_fallback() {
+    local target="$1" url="$2" arch="$3"
+    local tmpdir="" tarfile="" rc=0 loaded="" img=""
+
+    command -v curl >/dev/null 2>&1 || { error "没找到 curl，无法下载归档镜像 喵"; return 1; }
+    command -v docker >/dev/null 2>&1 || { error "没找到 docker 喵"; return 1; }
+
+    tmpdir="$(mktemp -d "${MK_TMP}/mk-docker-tar.XXXXXX" 2>/dev/null)" || return 1
+    tarfile="${tmpdir}/image.tar"
+
+    info "官方镜像已下架，改用归档镜像包离线导入 喵"
+    info "下载地址: ${url}"
+    info "归档包约 600MB+，下载可能要几分钟，进度在下方显示 喵"
+    if ! curl -fL --retry 2 --connect-timeout 20 --progress-bar -o "$tarfile" "$url" 2>&1; then
+        error "归档镜像包下载失败 喵"
+        rm -rf "$tmpdir" 2>/dev/null || true
+        return 1
+    fi
+    if [[ ! -s "$tarfile" ]]; then
+        error "归档镜像包为空 喵"
+        rm -rf "$tmpdir" 2>/dev/null || true
+        return 1
+    fi
+
+    info "正在导入归档镜像 docker load（可能要几分钟）喵"
+    loaded="$(docker load -i "$tarfile" 2>&1)"
+    rc=$?
+    if (( rc != 0 )); then
+        error "docker load 失败 喵"
+        printf '%s\n' "$loaded" | tail -10
+        rm -rf "$tmpdir" 2>/dev/null || true
+        return 1
+    fi
+
+    # docker load 输出形如 "Loaded image: xxx:yyy"，抓出真实镜像名
+    img="$(printf '%s\n' "$loaded" | sed -n 's/.*Loaded image:[[:space:]]*//p' | head -1 || true)"
+    img="${img//[[:space:]]/}"
+    if [[ -z "$img" ]]; then
+        error "没能从 docker load 结果识别镜像名 喵"
+        printf '%s\n' "$loaded" | tail -10
+        rm -rf "$tmpdir" 2>/dev/null || true
+        return 1
+    fi
+
+    info "归档镜像: ${img}"
+    if ! docker tag "$img" "$target"; then
+        error "镜像重命名失败 喵"
+        rm -rf "$tmpdir" 2>/dev/null || true
+        return 1
+    fi
+    info "镜像已就绪: ${target} 喵"
+    rm -rf "$tmpdir" 2>/dev/null || true
+    return 0
+}
 
 # ==================== NapCat Docker 多开 ====================
 # NapCat 官方 Shell 版不支持单框架多开（一个框架实例只能登一个 QQ），
@@ -2658,11 +2754,16 @@ napcat_do_install_docker() {
 
     info "拉取镜像 ${image_ref} 喵"
     if ! docker pull "$image_ref"; then
-        error "拉取镜像失败，换个加速源再试"
-        warn "镜像若已下架，可用归档 tar 离线导入："
-        warn "  curl -fL -o napcat-docker.tar https://github.com/XingYunStar/NapCatQQ/releases/download/v4.18.42/napcat-docker-v4.18.42-amd64.tar"
-        warn "  docker load -i napcat-docker.tar，再把导入的镜像 tag 成 mlikiowa/napcat-docker:latest"
-        return 1
+        warn "拉取镜像失败，尝试归档镜像自动兜底 喵"
+        local fb_arch fb_url
+        fb_arch="$(docker_tar_fallback_arch)"
+        fb_url="$(docker_tar_fallback_tar_url napcat v4.18.42 "$fb_arch")"
+        if ! docker_tar_fallback "$NAPCAT_DOCKER_IMAGE" "$fb_url" "$fb_arch"; then
+            error "归档镜像兜底也失败，安装中止 喵"
+            return 1
+        fi
+        # 兜底已把目标镜像 tag 好，跳过下面的 mirror re-tag（避免给不存在的加速镜像打标签）
+        mirror_prefix=""
     fi
     if [[ -n "$mirror_prefix" ]]; then
         docker tag "$image_ref" "$NAPCAT_DOCKER_IMAGE" >/dev/null 2>&1 || true
@@ -5547,11 +5648,15 @@ snowluma_install_docker() {
     fi
     info "拉取镜像 ${image_ref} 喵"
     if ! docker pull "$image_ref"; then
-        error "拉取镜像失败，换个加速源再试"
-        warn "镜像若已下架，可用归档 tar 离线导入："
-        warn "  curl -fL -o snowluma-docker.tar https://github.com/XingYunStar/snowluma/releases/download/v2.4.2/SnowLuma-v2.4.2-docker-amd64.tar"
-        warn "  docker load -i snowluma-docker.tar，再把导入的镜像 tag 成 motricseven7/snowluma:latest"
-        return 1
+        warn "官方镜像拉取失败，自动尝试归档镜像包 喵"
+        local fb_arch fb_url
+        fb_arch="$(docker_tar_fallback_arch)"
+        fb_url="$(docker_tar_fallback_tar_url snowluma v2.4.2 "$fb_arch")"
+        if ! docker_tar_fallback "$SNOWLUMA_DOCKER_IMAGE" "$fb_url" "$fb_arch"; then
+            error "归档镜像兜底也失败，安装中止 喵"
+            return 1
+        fi
+        mirror_prefix=""
     fi
     if [[ -n "$mirror_prefix" ]]; then
         docker tag "$image_ref" "$SNOWLUMA_DOCKER_IMAGE" >/dev/null 2>&1 || true
@@ -16721,6 +16826,531 @@ menu_notrainmeow() {
     done
 }
 
+# ==================== NeroNet（野鸡框架，OneBot v11 实现端）====================
+# 实测基线：Debian 12 x64 + QQ 3.2.36 + NeroNet 2.2.2；Docker 与 Shell 两种装法都验证过。
+# 两种模式共用 5099/3000/3001/5900 端口，和 NotRainMeow 一致，同一时刻只能起一个框架。
+readonly NN_VERSION="2.2.2"
+readonly NN_DOCKER_NAME="neronet"
+readonly NN_DOCKER_IMAGE="neronet:${NN_VERSION}"
+readonly NN_SHELL_DIR="/opt/neronet"
+readonly NN_DOCKER_DIR="/opt/neronet-docker"
+readonly NN_MODE_FILE="${LOG_DIR}/neronet.mode"
+readonly NN_VER_FILE="${LOG_DIR}/neronet.version"
+readonly NN_CRED_FILE="${LOG_DIR}/neronet.cred"
+readonly NN_RUNTIME_LOG="${LOG_DIR}/neronet-runtime.log"
+readonly NN_INSTALL_LOG="${LOG_DIR}/neronet-install.log"
+readonly NN_WEBUI_PORT=5099
+readonly NN_HTTP_PORT=3000
+readonly NN_WS_PORT=3001
+readonly NN_VNC_PORT=5900
+readonly NN_DISPLAY=":99"
+readonly NN_RELEASE_API="https://api.github.com/repos/RinkaSK/NeroNet/releases/latest"
+readonly NN_RELEASE_BASE="https://github.com/RinkaSK/NeroNet/releases/download"
+readonly NN_QQ_MIRROR="https://mirrors.sdu.edu.cn/spark-store-repository/store/chat/linuxqq/"
+
+nn_get_mode() {
+    if [[ -f "$NN_MODE_FILE" ]]; then
+        tr -d '[:space:]' < "$NN_MODE_FILE" 2>/dev/null || true
+        return 0
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$NN_DOCKER_NAME"; then
+            printf '%s' 'docker'
+            return 0
+        fi
+    fi
+    if [[ -f "$NN_SHELL_DIR/start.sh" ]]; then
+        printf '%s' 'shell'
+    fi
+}
+
+nn_set_mode() {
+    mkdir -p "$LOG_DIR" 2>/dev/null || true
+    printf '%s' "$1" > "$NN_MODE_FILE"
+}
+
+nn_get_display_version() {
+    local v=""
+    [[ -f "$NN_VER_FILE" ]] && v="$(tr -d '[:space:]' < "$NN_VER_FILE" 2>/dev/null || true)"
+    # 老安装（直接用官方脚本装的，没有 mk 的版本文件）从容器镜像 tag 兜底读真实版本
+    if [[ -z "$v" && "$(nn_get_mode)" == "docker" ]] && command -v docker >/dev/null 2>&1; then
+        v="$(docker inspect --format '{{.Config.Image}}' "$NN_DOCKER_NAME" 2>/dev/null | sed 's/.*://' || true)"
+    fi
+    printf '%s' "${v:-$(nn_get_mode)}"
+}
+
+# 运行 NeroNet 的普通用户：NeroNet 明确拒绝 root（QQ 也会以同用户运行）。
+# 优先复用现有的 www（uid 1000），否则新建一个 neronet 用户。
+nn_run_user() {
+    if id www >/dev/null 2>&1; then
+        printf '%s' 'www'
+        return 0
+    fi
+    if id neronet >/dev/null 2>&1; then
+        printf '%s' 'neronet'
+        return 0
+    fi
+    if useradd -m -s /bin/bash neronet >/dev/null 2>&1; then
+        printf '%s' 'neronet'
+        return 0
+    fi
+    return 1
+}
+
+nn_latest_tag() {
+    local raw="" tag=""
+    command -v curl >/dev/null 2>&1 || return 1
+    raw="$(curl -fsSL --connect-timeout 10 --max-time 30 "$NN_RELEASE_API" 2>/dev/null || true)"
+    [[ -n "$raw" ]] || return 1
+    tag="$(printf '%s' "$raw" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -1 || true)"
+    [[ -n "$tag" ]] && printf '%s' "$tag"
+}
+
+nn_download() {
+    local url="$1" dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --retry 2 --connect-timeout 15 --max-time 900 --progress-bar -o "$dest" "$url" 2>&1 && return 0
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        wget -O "$dest" "$url" 2>&1 && return 0
+    fi
+    return 1
+}
+
+# 已装 QQ 版本号（去掉 -xxxx 构建号），用于判断是否够新：NeroNet 2.2.2 只认 3.2.35+。
+nn_qq_installed_ver() {
+    dpkg-query -W -f='${Version}' linuxqq 2>/dev/null | sed 's/-.*//' || true
+}
+
+nn_qq_supported() {
+    local v="$(nn_qq_installed_ver)"
+    [[ -n "$v" ]] && snowluma_ver_ge "$v" "3.2.35"
+}
+
+# 从国内镜像列出最新的 QQ deb 文件名（x64=amd64 / ARM64=arm64），避开 QQ 官网 403。
+nn_qq_deb_url() {
+    local arch="$(uname -m)" pat="" html="" name=""
+    if [[ "$arch" == "aarch64" || "$arch" == "arm64" ]]; then
+        pat='linuxqq_[0-9][0-9.]*-[0-9]+_arm64\.deb'
+    else
+        pat='linuxqq_[0-9][0-9.]*-[0-9]+_amd64\.deb'
+    fi
+    html="$(curl -fsSL --connect-timeout 10 --max-time 30 "$NN_QQ_MIRROR" 2>/dev/null || true)"
+    [[ -n "$html" ]] || return 1
+    name="$(printf '%s\n' "$html" | grep -oE "$pat" | sort -uV | tail -1 || true)"
+    [[ -n "$name" ]] || return 1
+    printf '%s%s' "$NN_QQ_MIRROR" "$name"
+}
+
+# 找到一个现成的 QQ deb（本地优先），供 Docker 安装的 --qq-deb 使用。
+# 多台机器可能有多个版本，必须选构建号最新的那个（NeroNet 2.2.2 只认 3.2.35+），
+# 否则会挑到旧包导致镜像构建时识别失败。
+nn_find_qq_deb() {
+    local f="" best="" bestv="" v=""
+    for f in /root/QQ_*.deb /root/linuxqq_*.deb /opt/QQ_*.deb "${MK_TMP}"/neronet-qq.deb; do
+        [[ -f "$f" ]] || continue
+        v="$(dpkg-deb -f "$f" Version 2>/dev/null || true)"
+        [[ -n "$v" ]] || continue
+        if [[ -z "$bestv" ]] || snowluma_ver_ge "$v" "$bestv"; then
+            bestv="$v"; best="$f"
+        fi
+    done
+    [[ -n "$best" ]] && { printf '%s' "$best"; return 0; }
+    return 1
+}
+
+nn_write_creds() {
+    local webui="$1" vnc="${2:-}"
+    mkdir -p "$LOG_DIR" 2>/dev/null || return 1
+    local tmp="${NN_CRED_FILE}.tmp.$$"
+    (
+        umask 077
+        { printf 'WEBUI_PASS=%s\n' "$webui"; printf 'VNC_PASS=%s\n' "$vnc"; } > "$tmp" || exit 1
+        chmod 600 "$tmp" 2>/dev/null || true
+        mv -f "$tmp" "$NN_CRED_FILE" || exit 1
+        chmod 600 "$NN_CRED_FILE" 2>/dev/null || true
+    )
+}
+
+nn_cred_get() {
+    local key="$1"
+    [[ -f "$NN_CRED_FILE" ]] || return 1
+    grep -m1 "^${key}=" "$NN_CRED_FILE" 2>/dev/null | cut -d= -f2- || true
+}
+
+nn_open_ports() {
+    local p=""
+    for p in "$NN_WEBUI_PORT" "$NN_HTTP_PORT" "$NN_WS_PORT" "$NN_VNC_PORT"; do
+        napcat_firewall_open_port "$p" || true
+    done
+    info "OneBot 默认只绑 127.0.0.1；要对外用，去 WebUI 把 host 改成 0.0.0.0 喵"
+}
+
+# 虚拟显示：必须带 +extension GLX +render，否则 QQ 的 GPU 进程崩溃退出（实测）。
+nn_ensure_xvfb() {
+    local user="$1"
+    if command -v Xvfb >/dev/null 2>&1; then
+        pgrep -f "^Xvfb ${NN_DISPLAY}" >/dev/null 2>&1 && return 0
+        su - "$user" -s /bin/bash -c \
+            "nohup Xvfb ${NN_DISPLAY} -screen 0 1280x720x24 +extension GLX +render -nolisten tcp >/tmp/neronet-xvfb.log 2>&1 &" \
+            >/dev/null 2>&1 || true
+        sleep 2
+        pgrep -f "^Xvfb ${NN_DISPLAY}" >/dev/null 2>&1
+    else
+        warn "没找到 Xvfb，Shell 模式需要图形环境（桌面会话或 Xvfb）喵"
+        return 1
+    fi
+}
+
+# ---- Shell 部署：装 QQ + Xvfb，以普通用户跑 with-node 包 ----
+nn_install_shell() {
+    local tag="${1:-}" ver="" user="" tmpdir="" tgz="" url="" arch=""
+    require_root || return 1
+    [[ -n "$tag" ]] || tag="$(nn_latest_tag || true)"
+    [[ -n "$tag" ]] || tag="$NN_VERSION"
+    ver="${tag#v}"
+    info "NeroNet Shell 版 ${ver} 开始安装 喵"
+
+    if ! nn_qq_supported; then
+        info "正在准备 Linux QQ（要 3.2.35+，NeroNet 2.2.2 才认）喵"
+        local qurl="" qdeb=""
+        qdeb="$(nn_find_qq_deb || true)"
+        if [[ -z "$qdeb" ]]; then
+            qurl="$(nn_qq_deb_url || true)"
+            [[ -n "$qurl" ]] || { error "拿不到 QQ deb 下载链接，检查网络 喵"; return 1; }
+            mkdir -p "$MK_TMP" || return 1
+            qdeb="${MK_TMP}/neronet-qq-${ver}.deb"
+            info "从国内镜像下载 Linux QQ（约 180MB，慢网要几分钟）..."
+            nn_download "$qurl" "$qdeb" || { error "QQ 下载失败 喵"; return 1; }
+        fi
+        info "安装 Linux QQ 及依赖..."
+        dpkg -i "$qdeb" >/dev/null 2>&1 || true
+        # QQ 依赖 libnotify4 / xdg-utils / libsecret-1-0，dpkg 直装会缺依赖，用 fix-broken 一次补齐
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get --fix-broken install -y >/dev/null 2>&1 || true
+        if ! nn_qq_supported; then
+            error "Linux QQ 没装好或版本过低（要 3.2.35+），用「mk 8 QQ文件下载」确认 喵"
+            return 1
+        fi
+    fi
+    if ! command -v Xvfb >/dev/null 2>&1; then
+        info "安装 Xvfb 虚拟显示 ..."
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get install -y -qq xvfb >/dev/null 2>&1 || { error "Xvfb 安装失败 喵"; return 1; }
+    fi
+
+    user="$(nn_run_user)" || { error "找不到可用的普通用户来运行 NeroNet 喵"; return 1; }
+    nn_ensure_xvfb "$user" || return 1
+
+    mkdir -p "$NN_SHELL_DIR" "$LOG_DIR" "$MK_TMP" || return 1
+    tmpdir="${MK_TMP}/neronet-shell.$$"
+    mkdir -p "$tmpdir" || return 1
+    case "$(uname -m)" in
+        x86_64) pkg="NeroNet-${tag}-linux-x64-with-node.tar.gz"; inner="NeroNet-${tag}-linux-x64-with-node" ;;
+        aarch64|arm64) pkg="NeroNet-${tag}-linux-arm64-with-node.tar.gz"; inner="NeroNet-${tag}-linux-arm64-with-node" ;;
+        *) error "不支持的架构 $(uname -m) 喵"; rm -rf "$tmpdir"; return 1 ;;
+    esac
+    info "下载 NeroNet ${tag} 完整版（约 49MB）..."
+    url="${NN_RELEASE_BASE}/v${tag}/${pkg}"
+    nn_download "$url" "${tmpdir}/${pkg}" || { error "NeroNet 包下载失败 喵"; rm -rf "$tmpdir"; return 1; }
+
+    info "解压到 ${NN_SHELL_DIR} ..."
+    nn_stop >/dev/null 2>&1 || true
+    pkill -x qq 2>/dev/null || true
+    sleep 2
+    tar -xzf "${tmpdir}/${pkg}" -C "$tmpdir" || { error "解压失败 喵"; rm -rf "$tmpdir"; return 1; }
+    rm -rf "${NN_SHELL_DIR}"/* 2>/dev/null || true
+    cp -a "${tmpdir}/${inner}"/. "$NN_SHELL_DIR"/ || { error "复制文件失败 喵"; rm -rf "$tmpdir"; return 1; }
+    chown -R "${user}:${user}" "$NN_SHELL_DIR" 2>/dev/null || true
+    chmod -R u+x "$NN_SHELL_DIR"/native "$NN_SHELL_DIR"/node "$NN_SHELL_DIR"/*.sh 2>/dev/null || true
+
+    printf '%s' "$ver" > "$NN_VER_FILE"
+    nn_set_mode shell
+    if [[ ! -f "$NN_CRED_FILE" ]]; then
+        webui="$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 16)"
+        nn_write_creds "$webui" ""
+    fi
+    nn_open_ports
+    rm -rf "$tmpdir" 2>/dev/null || true
+    info "NeroNet ${ver} Shell 版装好了。菜单 [4] 启动，然后按提示扫码登录机器人 QQ 喵"
+}
+
+# Docker 安装：直接调用官方 install-docker.sh，关键参数 --no-astrbot / --no-login / --qq-deb。
+nn_install_docker() {
+    local owner="" deb="" script="${MK_TMP}/neronet-install-docker.sh"
+    require_root || return 1
+    if ! docker_is_installed; then error "没找到 docker，先到主菜单 Docker 操作安装 喵"; return 1; fi
+    if ! docker_daemon_ok; then error "Docker 守护进程没起来 喵"; return 1; fi
+    mkdir -p "$MK_TMP" "$LOG_DIR" || return 1
+
+    # 注意：install-docker.sh 要求它的 --dir（默认 /opt/neronet-docker）是它自己建的空目录，
+    # 里面不能预先放别的文件。所以脚本本身放到临时目录，不能放到 NN_DOCKER_DIR。
+    info "下载官方 Docker 安装脚本 ..."
+    nn_download "${NN_RELEASE_BASE}/v${NN_VERSION}/install-docker.sh" "$script" \
+        || { error "安装脚本下载失败 喵"; return 1; }
+    chmod +x "$script" 2>/dev/null || true
+
+    # 上次失败可能在 --dir 留下非脚本创建的文件，清掉才能让脚本接受该目录
+    if [[ -d "$NN_DOCKER_DIR" ]] && ! docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$NN_DOCKER_NAME"; then
+        rm -rf "$NN_DOCKER_DIR" 2>/dev/null || true
+    fi
+
+    deb="$(nn_find_qq_deb || true)"
+    # 找到的 deb 版本不够新（要 3.2.35+）就当作没有，去镜像下最新的
+    if [[ -n "$deb" ]]; then
+        local dv="$(dpkg-deb -f "$deb" Version 2>/dev/null | sed 's/-.*//' || true)"
+        if [[ -z "$dv" ]] || ! snowluma_ver_ge "$dv" "3.2.35"; then
+            deb=""
+        fi
+    fi
+    if [[ -z "$deb" ]]; then
+        info "没找到够新的 QQ deb（要 3.2.35+），从镜像下载（约 181MB，慢）..."
+        deb="${MK_TMP}/neronet-qq.deb"
+        local url="$(nn_qq_deb_url || true)"
+        [[ -n "$url" ]] || { error "拿不到 QQ 下载地址 喵"; return 1; }
+        nn_download "$url" "$deb" || { error "QQ 下载失败，可手动放一个 deb 到 /root 再重试 喵"; return 1; }
+    fi
+    info "用 QQ 安装包: ${deb}"
+
+    read -r -p "管理员 QQ 号（用来在 QQ 里管理机器人，回车跳过）: " owner || true
+    local -a args=(--no-astrbot --no-login --qq-deb "$deb")
+    [[ -n "$owner" ]] && args+=(--owner "$owner")
+
+    info "开始构建镜像并启动容器（要下载 NeroNet 包 + 构建，慢网约 10 分钟）..."
+    if ! bash "$script" "${args[@]}"; then
+        error "Docker 安装失败，日志见 ${NN_DOCKER_DIR}/install.log 喵"
+        return 1
+    fi
+    printf '%s' "$NN_VERSION" > "$NN_VER_FILE"
+    nn_set_mode docker
+    # 把初始密码从容器里抠出来存到凭据文件，菜单 [10] 直接显示
+    local wp=""
+    wp="$(docker exec "$NN_DOCKER_NAME" cat /data/bot/webui-initial-password.txt 2>/dev/null | head -1 || true)"
+    [[ -n "$wp" ]] && nn_write_creds "$wp" ""
+    nn_open_ports
+    info "NeroNet ${NN_VERSION} Docker 版装好了。菜单 [4] 启动/登录 喵"
+}
+
+nn_do_install() {
+    local choice=""
+    title "NeroNet - 选择安装方式"
+    show_nav_hint
+    echo "  [2] Docker 部署（推荐：自带 QQ + VNC，服务器无图形也能用）"
+    echo "  [3] Shell 部署（本机装 Linux QQ + Xvfb，直接用包运行）"
+    echo
+    read_choice choice || return 1
+    local rc=0
+    case "$choice" in
+        2) nn_install_docker || rc=1 ;;
+        3) nn_install_shell || rc=1 ;;
+        0|1) return 0 ;;
+        *) warn "无法识别该选项 喵"; return 1 ;;
+    esac
+    (( rc == 0 )) || true
+    return "$rc"
+}
+
+nn_start() {
+    local mode="$(nn_get_mode)" user=""
+    case "$mode" in
+        docker)
+            if ! docker start "$NN_DOCKER_NAME" >/dev/null 2>&1; then
+                error "Docker 容器启动失败，用菜单看日志 喵"; return 1
+            fi
+            info "NeroNet 容器已启动 喵"
+            ;;
+        shell)
+            user="$(nn_run_user)" || { error "找不到运行用户 喵"; return 1; }
+            if pgrep -f "index.mjs start" >/dev/null 2>&1; then
+                info "NeroNet 已经在跑了 喵"; return 0
+            fi
+            nn_ensure_xvfb "$user" || return 1
+            # 运行日志必须写到 NeroNet 目录（属主是运行用户），不能写 /var/log/mk-tools（root 755，普通用户写不了）
+            local shell_log="${NN_SHELL_DIR}/mk-runtime.log"
+            su - "$user" -s /bin/bash -c \
+                "cd '$NN_SHELL_DIR' && export DISPLAY='$NN_DISPLAY' && nohup ./start.sh >> '$shell_log' 2>&1 &" \
+                >/dev/null 2>&1 || true
+            sleep 4
+            if pgrep -f "index.mjs start" >/dev/null 2>&1; then
+                info "NeroNet 已启动，去管理界面看登录状态 喵"
+            else
+                warn "进程没起来，用菜单看日志 喵"
+            fi
+            ;;
+        *) error "还没装 NeroNet，先安装 喵"; return 1 ;;
+    esac
+}
+
+nn_stop() {
+    local mode="$(nn_get_mode)"
+    case "$mode" in
+        docker)
+            docker stop "$NN_DOCKER_NAME" >/dev/null 2>&1 || true
+            info "NeroNet 容器已停止 喵"
+            ;;
+        shell)
+            local user="$(nn_run_user || true)"
+            [[ -n "$user" ]] && su - "$user" -s /bin/bash -c "cd '$NN_SHELL_DIR' && ./stop.sh" >/dev/null 2>&1 || true
+            pkill -f "index.mjs start" 2>/dev/null || true
+            pkill -f "index.mjs supervisor" 2>/dev/null || true
+            info "NeroNet 已停止 喵"
+            ;;
+        *) info "NeroNet 没在运行 喵" ;;
+    esac
+}
+
+nn_restart() { nn_stop || true; nn_start; }
+
+nn_show_status() {
+    local mode="$(nn_get_mode)" st=""
+    echo "  版本:   $(nn_get_display_version)"
+    echo "  模式:   ${mode:-未安装}"
+    echo "  WebUI:  http://127.0.0.1:${NN_WEBUI_PORT}（只绑本机，公网请用 SSH 端口转发）"
+    echo "  OneBot: HTTP :${NN_HTTP_PORT} / WS :${NN_WS_PORT}（默认只绑 127.0.0.1）"
+    case "$mode" in
+        docker)
+            if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NN_DOCKER_NAME"; then
+                st="$(docker inspect --format '{{.State.Health.Status}}' "$NN_DOCKER_NAME" 2>/dev/null || true)"
+                echo -e "  ${GREEN}* 容器正在运行（健康: ${st:-unknown}）${NC}"
+            else
+                echo -e "  ${YELLOW}* 容器已停止${NC}"
+            fi
+            ;;
+        shell)
+            if [[ -f "$NN_SHELL_DIR/data/startup-result.json" ]]; then
+                st="$(grep -m1 '"state"' "$NN_SHELL_DIR/data/startup-result.json" 2>/dev/null | sed 's/.*"state"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)"
+            fi
+            if pgrep -f "index.mjs start" >/dev/null 2>&1; then
+                echo -e "  ${GREEN}* 进程正在运行（状态: ${st:-未知}）${NC}"
+                [[ "$st" == "login-wait" ]] && echo -e "  ${YELLOW}* 等待扫码登录：用菜单里的登录命令扫码 喵${NC}"
+            else
+                echo -e "  ${YELLOW}* 进程未运行${NC}"
+            fi
+            ;;
+    esac
+}
+
+nn_show_logs() {
+    local mode="$(nn_get_mode)"
+    if [[ -f "$NN_INSTALL_LOG" ]]; then
+        echo "  ---- 安装日志: ${NN_INSTALL_LOG} ----"
+        tail -n 60 "$NN_INSTALL_LOG" 2>/dev/null || true
+        echo
+    fi
+    if [[ "$mode" == "docker" ]]; then
+        docker logs --tail 200 "$NN_DOCKER_NAME" 2>&1 || true
+    else
+        local shell_log="${NN_SHELL_DIR}/mk-runtime.log"
+        if [[ -f "$shell_log" ]]; then
+            echo "  ---- 运行日志: ${shell_log} ----"
+            tail -n 200 "$shell_log" 2>/dev/null || true
+        else
+            warn "还没有运行日志 喵"
+        fi
+    fi
+}
+
+nn_show_login_info() {
+    local mode="$(nn_get_mode)" ip="" wp=""
+    ip="$(mk_lan_ipv4_best 2>/dev/null | cut -f1 2>/dev/null || true)"
+    [[ -n "$ip" ]] || ip="<服务器IP>"
+    wp="$(nn_cred_get WEBUI_PASS || true)"
+    if [[ "$mode" == "docker" && -z "$wp" ]]; then
+        wp="$(docker exec "$NN_DOCKER_NAME" cat /data/bot/webui-initial-password.txt 2>/dev/null | head -1 || true)"
+    elif [[ "$mode" == "shell" && -z "$wp" ]]; then
+        wp="$(cat "$NN_SHELL_DIR/data/webui-initial-password.txt" 2>/dev/null | head -1 || true)"
+    fi
+    echo "  WebUI:      http://127.0.0.1:${NN_WEBUI_PORT}（只绑本机，不能直接公网访问）"
+    echo "  SSH 转发:   ssh -L ${NN_WEBUI_PORT}:127.0.0.1:${NN_WEBUI_PORT} root@${ip}"
+    echo "  WebUI 密码: ${wp:-未记录（登录后再看）}"
+    echo "  OneBot HTTP: http://127.0.0.1:${NN_HTTP_PORT}  WS: ws://127.0.0.1:${NN_WS_PORT}"
+    if [[ "$mode" == "docker" ]]; then
+        echo "  扫码登录:   docker exec -it ${NN_DOCKER_NAME} neronet-login-qr"
+        echo "  远程桌面:   VNC 127.0.0.1:${NN_VNC_PORT}（密码 docker exec ${NN_DOCKER_NAME} cat /data/vnc-password.txt）"
+    elif [[ "$mode" == "shell" ]]; then
+        local user="$(nn_run_user || true)"
+        echo "  扫码登录:   su - ${user} -c 'cd ${NN_SHELL_DIR} && DISPLAY=${NN_DISPLAY} ./login-qr.sh'"
+    fi
+    echo "  提醒: OneBot 默认只绑 127.0.0.1，要对外用请在 WebUI 把 host 改成 0.0.0.0 喵"
+}
+
+nn_do_uninstall() {
+    local mode="$(nn_get_mode)" answer=""
+    [[ -n "$mode" ]] || { info "NeroNet 没装 喵"; return 0; }
+    require_root || return 1
+    echo "  警告：这会删除 NeroNet 的程序、容器和数据，不可恢复 喵"
+    read -r -p "确定要卸载 NeroNet? [y/N]: " answer || true
+    [[ "$answer" =~ ^[Yy]$ ]] || { info "取消卸载 喵"; return 0; }
+    nn_stop >/dev/null 2>&1 || true
+    if [[ "$mode" == "docker" ]]; then
+        local script="${MK_TMP}/neronet-install-docker.sh"
+        if [[ -f "$script" ]]; then
+            bash "$script" --uninstall >/dev/null 2>&1 || true
+        else
+            docker rm -f "$NN_DOCKER_NAME" >/dev/null 2>&1 || true
+            docker rmi "$NN_DOCKER_IMAGE" >/dev/null 2>&1 || true
+        fi
+        rm -rf "$NN_DOCKER_DIR" 2>/dev/null || true
+        # 官方卸载脚本不删命名数据卷/网络，这里补掉，避免留下痕迹
+        docker volume rm "$NN_DOCKER_NAME-data" >/dev/null 2>&1 || true
+        docker network rm "$NN_DOCKER_NAME" >/dev/null 2>&1 || true
+    else
+        rm -rf "$NN_SHELL_DIR" 2>/dev/null || true
+        pkill -x qq 2>/dev/null || true
+        # 只杀 NeroNet 自己拉起的 Xvfb（命令行带 GLX/render），不要误伤 snowLuma/NapCat 的虚拟屏
+        pkill -f "^Xvfb ${NN_DISPLAY} -screen 0 1280x720x24 \+extension GLX \+render -nolisten tcp" 2>/dev/null || true
+        rm -f /tmp/neronet-xvfb.log 2>/dev/null || true
+    fi
+    rm -f "$NN_MODE_FILE" "$NN_VER_FILE" "$NN_CRED_FILE" "$NN_RUNTIME_LOG" "$NN_INSTALL_LOG" 2>/dev/null || true
+    rm -f "${MK_TMP}/neronet-install-docker.sh" "${MK_TMP}"/neronet-qq*.deb "${MK_TMP}"/neronet-shell.* 2>/dev/null || true
+    info "NeroNet 已卸载 喵"
+}
+
+menu_neronet() {
+    while true; do
+        local mode="" ver=""
+        mode="$(nn_get_mode)"
+        ver="$(nn_get_display_version)"
+        title "NeroNet 操作 ----- ${ver}"
+        show_nav_hint
+        echo "  [2] 安装 / 重装（Docker 或 Shell）"
+        echo "  [3] 卸载"
+        echo "  [4] 启动"
+        echo "  [5] 停止"
+        echo "  [6] 重启"
+        echo "  [7] 查看状态 / 登录状态"
+        echo "  [8] 查看日志"
+        echo "  [9] 查看 WebUI 地址与登录命令"
+        echo "  [10] 放行端口（5099/3000/3001/5900）"
+        echo
+        if [[ -n "$mode" ]]; then
+            echo -e "  ${CYAN}* 当前模式: ${mode}${NC}"
+        else
+            echo -e "  ${YELLOW}* 还没装 NeroNet${NC}"
+        fi
+        echo -e "  ${YELLOW}* 注意: 与 NotRainMeow 共用端口，同一时刻只能起一个${NC}"
+        echo
+
+        local choice=""
+        read_choice choice
+        case "$choice" in
+            0|1) return 0 ;;
+            2) nn_do_install || true
+               if mk_nav_bubble_up; then MK_GO_HOME=0; return 0; fi
+               press_enter ;;
+            3) nn_do_uninstall; press_enter ;;
+            4) nn_start; press_enter ;;
+            5) nn_stop; press_enter ;;
+            6) nn_restart; press_enter ;;
+            7) nn_show_status; press_enter ;;
+            8) nn_show_logs; press_enter ;;
+            9) nn_show_login_info; press_enter ;;
+            10) nn_open_ports; press_enter ;;
+            *) warn "无法识别该选项，请重新输入 喵" ;;
+        esac
+    done
+}
+
 menu_main() {
     # mk <序号> 直达：首轮跳过菜单显示，直接进对应子菜单；从子菜单返回后照常回到主菜单
     local direct="${MK_DIRECT_CHOICE:-}"
@@ -16738,21 +17368,22 @@ menu_main() {
             echo "  [ 1] NapCat操作       (仅服务器)"
             echo "  [ 2] snowLuma操作     (仅服务器)"
             echo "  [ 3] NotRainMeow操作  (仅服务器)"
+            echo "  [ 4] NeroNet操作      (仅服务器)"
             echo "  ── 应用 ──────────────────────"
-            echo "  [ 4] 咔咔珂操作"
-            echo "  [ 5] 宝塔操作         (仅服务器)"
+            echo "  [ 5] 咔咔珂操作"
+            echo "  [ 6] 宝塔操作         (仅服务器)"
             echo "  ── 环境与依赖 ───────────────"
-            echo "  [ 6] Docker操作       (仅服务器)"
-            echo "  [ 7] 字体包操作       (手机仅检测)"
-            echo "  [ 8] QQ文件下载       (仅服务器)"
+            echo "  [ 7] Docker操作       (仅服务器)"
+            echo "  [ 8] 字体包操作       (手机仅检测)"
+            echo "  [ 9] QQ文件下载       (仅服务器)"
             echo "  ── 检测 ──────────────────────"
-            echo "  [ 9] 端口验证"
-            echo "  [10] 性能体检"
+            echo "  [10] 端口验证"
+            echo "  [11] 性能体检"
             echo "  ── 维护 ──────────────────────"
-            echo "  [11] 开机自启         (Termux:Boot)"
-            echo "  [12] 检查脚本更新"
-            echo "  [13] 构建 MK 源码"
-            echo "  [14] 卸载 mk 工具"
+            echo "  [12] 开机自启         (Termux:Boot)"
+            echo "  [13] 检查脚本更新"
+            echo "  [14] 构建 MK 源码"
+            echo "  [15] 卸载 mk 工具"
             echo "  ──────────────────────────────"
             echo "  [ 0] 退出"
             echo
@@ -16762,21 +17393,22 @@ menu_main() {
             echo "  [ 1] NapCat操作"
             echo "  [ 2] snowLuma操作"
             echo "  [ 3] NotRainMeow操作"
+            echo "  [ 4] NeroNet操作"
             echo "  ── 应用 ──────────────────────"
-            echo "  [ 4] 咔咔珂操作"
-            echo "  [ 5] 宝塔操作"
+            echo "  [ 5] 咔咔珂操作"
+            echo "  [ 6] 宝塔操作"
             echo "  ── 环境与依赖 ───────────────"
-            echo "  [ 6] Docker操作"
-            echo "  [ 7] 字体包操作"
-            echo "  [ 8] QQ文件下载"
+            echo "  [ 7] Docker操作"
+            echo "  [ 8] 字体包操作"
+            echo "  [ 9] QQ文件下载"
             echo "  ── 检测 ──────────────────────"
-            echo "  [ 9] 端口验证"
-            echo "  [10] 性能体检"
+            echo "  [10] 端口验证"
+            echo "  [11] 性能体检"
             echo "  ── 维护 ──────────────────────"
-            echo "  [11] 开机自启"
-            echo "  [12] 检查脚本更新"
-            echo "  [13] 构建 MK 源码"
-            echo "  [14] 卸载 mk 工具"
+            echo "  [12] 开机自启"
+            echo "  [13] 检查脚本更新"
+            echo "  [14] 构建 MK 源码"
+            echo "  [15] 卸载 mk 工具"
             echo "  ──────────────────────────────"
             echo "  [ 0] 退出"
         fi
@@ -16801,22 +17433,29 @@ menu_main() {
                    continue
                fi
                ;;
-            4) menu_kakake || true
+            4) mk_require_server "NeroNet 依赖 Linux QQNT 与图形环境，安卓上无法安装" || continue
+               menu_neronet || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            5) mk_require_server "宝塔面板需要 root 与系统级服务，安卓上无法安装" || continue
+            5) menu_kakake || true
+               if mk_nav_bubble_up; then
+                   MK_GO_HOME=0
+                   continue
+               fi
+               ;;
+            6) mk_require_server "宝塔面板需要 root 与系统级服务，安卓上无法安装" || continue
                menu_baota ;;
-            6) mk_require_server "Docker 依赖内核特性与 root，安卓 Termux 上无法安装" || continue
+            7) mk_require_server "Docker 依赖内核特性与 root，安卓 Termux 上无法安装" || continue
                menu_docker || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            7) if mk_is_termux; then
+            8) if mk_is_termux; then
                    menu_fonts_termux || true
                else
                    menu_fonts || true
@@ -16826,39 +17465,39 @@ menu_main() {
                    continue
                fi
                ;;
-            8) mk_require_server "QQ 的安装包只有 x86_64/arm64 Linux 能用，而且要存到 /root 下，手机上没有" || continue
+            9) mk_require_server "QQ 的安装包只有 x86_64/arm64 Linux 能用，而且要存到 /root 下，手机上没有" || continue
                menu_qq_download || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            9) menu_port_verify || true
+            10) menu_port_verify || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            10) menu_perf_check || true
+            11) menu_perf_check || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            11) menu_autostart || true
+            12) menu_autostart || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            12) menu_self_update || true ;;
-            13) menu_mkbot_build || true
+            13) menu_self_update || true ;;
+            14) menu_mkbot_build || true
                if mk_nav_bubble_up; then
                    MK_GO_HOME=0
                    continue
                fi
                ;;
-            14) menu_uninstall ;;
+            15) menu_uninstall ;;
             0) info "再见 喵"; exit 0 ;;
             *) warn "无法识别该选项，请重新输入 喵" ;;
         esac
@@ -16887,7 +17526,7 @@ main() {
         --help|-h)
             echo "用法:"
             echo "  mk / MK / Mk / mK  打开交互菜单（字母大小写均可）"
-            echo "  mk <1-14>          直达对应序号的子菜单（如 mk 4 打开咔咔珂操作）"
+            echo "  mk <1-15>          直达对应序号的子菜单（如 mk 4 打开 NeroNet，mk 5 打开咔咔珂）"
             if mk_is_termux; then
                 echo "  bash mk           首次安装/更新（Termux 免 sudo）"
             else
@@ -16901,7 +17540,7 @@ main() {
             echo "当前平台: $(mk_platform_label)"
             if mk_is_termux; then
                 echo "手机可用: 咔咔珂操作 / 端口验证 / 构建 MK 源码 / 开机自启(Termux:Boot)"
-                echo "手机不可用: 宝塔 / NapCat / snowLuma / NotRainMeow / 字体包（需 root 或图形环境）"
+                echo "手机不可用: 宝塔 / NapCat / snowLuma / NotRainMeow / NeroNet / 字体包（需 root 或图形环境）"
             fi
             ;;
         "")
@@ -16916,14 +17555,14 @@ main() {
             if (( $1 == 0 )); then
                 info "再见 喵"
                 exit 0
-            elif (( $1 >= 1 && $1 <= 14 )); then
+            elif (( $1 >= 1 && $1 <= 15 )); then
                 MK_DIRECT_CHOICE="$1"
                 if [[ "$SELF_PATH" != "${INSTALL_DIR}/${SCRIPT_FILE}" ]]; then
                     auto_install_if_needed
                 fi
                 menu_main
             else
-                error "序号超出范围: $1（可用 1-14）"
+                error "序号超出范围: $1（可用 1-15）"
                 exit 1
             fi
             ;;

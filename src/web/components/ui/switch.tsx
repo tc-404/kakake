@@ -1,10 +1,24 @@
 ﻿import * as React from 'react';
 import * as SwitchPrimitives from '@radix-ui/react-switch';
+import { Switch as GlisseSwitch } from 'glisse';
 import { cn } from '@/lib/utils';
+import { useFullEffects } from '@/components/glisse-surface';
 
-const Switch = React.forwardRef<
+/**
+ * 控制台统一的开关切换按钮。
+ *
+ * - 完整特效档：渲染 glisse <Switch>，按下时拇指抬升为清水玻璃透镜（真实折射）；
+ *   开启色走 --lg-on，已在 styles/glisse.css 桥接到设置页的组件色。
+ * - 低配档 / 老 WebView：保留原 Radix 开关，零改动、零新增样式负担。
+ *
+ * 两档共用同一套受控 API（checked / defaultChecked / onCheckedChange / disabled /
+ * id / aria-label / className / ref / data-* 等），调用方无需感知档位差异。
+ */
+type SwitchProps = React.ComponentPropsWithoutRef<typeof SwitchPrimitives.Root>;
+
+const RadixSwitch = React.forwardRef<
   React.ElementRef<typeof SwitchPrimitives.Root>,
-  React.ComponentPropsWithoutRef<typeof SwitchPrimitives.Root>
+  SwitchProps
 >(({ className, ...props }, ref) => (
   <SwitchPrimitives.Root
     className={cn(
@@ -27,6 +41,19 @@ const Switch = React.forwardRef<
     />
   </SwitchPrimitives.Root>
 ));
-Switch.displayName = SwitchPrimitives.Root.displayName;
+RadixSwitch.displayName = `Radix${SwitchPrimitives.Root.displayName}`;
+
+const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
+  ({ className, ...props }, ref) => {
+    const fullEffects = useFullEffects();
+    if (fullEffects) {
+      // glisse 自带尺寸与材质，这里只透传 className（调用方传的是 shrink-0 之类，
+      // 不覆盖 .lg-switch 的尺寸；未分层样式本身也压过 Tailwind utilities）。
+      return <GlisseSwitch ref={ref} className={className} {...props} />;
+    }
+    return <RadixSwitch ref={ref} className={className} {...props} />;
+  },
+);
+Switch.displayName = 'Switch';
 
 export { Switch };

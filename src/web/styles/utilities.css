@@ -121,6 +121,16 @@ html[data-kk-bg-preset='waves'] {
     background: transparent;
   }
 
+  /* 插件市场「我要上传」：跟随界面组件的配色，不再是写死的白底 */
+  .kk-store-upload-btn {
+    border-color: rgb(var(--kk-comp-rgb) / 0.35);
+    background-color: rgb(var(--kk-comp-rgb) / 0.16);
+    color: hsl(var(--foreground));
+  }
+  .kk-store-upload-btn:hover {
+    background-color: rgb(var(--kk-comp-rgb) / 0.26);
+  }
+
   /* JSON/XML 行号栏：底色/模糊/阴影全部读外观设置那一组变量，滑块实时生效 */
   .kk-jsonxml-gutter {
     background-color: rgb(var(--kk-glass-base) / min(1, calc(var(--kk-card-alpha) * 1.15)));
@@ -323,7 +333,7 @@ html[data-kk-bg-preset='waves'] {
   }
   .kk-count-num {
     display: inline-block;
-    animation: kk-count-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    animation: kk-count-pop calc(0.45s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   

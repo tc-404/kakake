@@ -1,10 +1,22 @@
 ﻿import * as React from 'react';
 import { cn } from '@/lib/utils';
+import { GlassSurface, useFullEffects } from '@/components/glisse-surface';
 
 const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('kk-card text-card-foreground', className)} {...props} />
-  ),
+  ({ className, children, ...props }, ref) => {
+    const fullEffects = useFullEffects();
+    return (
+      <div
+        ref={ref}
+        className={cn('kk-card text-card-foreground', fullEffects && 'kk-glisse-host', className)}
+        {...props}
+      >
+        {/* 完整特效档：glisse 玻璃铺满卡片；低配档不渲染，原 .kk-card 材质照旧 */}
+        <GlassSurface />
+        {children}
+      </div>
+    );
+  },
 );
 Card.displayName = 'Card';
 

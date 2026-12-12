@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { GlassSurface, useFullEffects } from '@/components/glisse-surface';
 
 export type StatTone = 'sky' | 'emerald' | 'violet' | 'amber' | 'slate';
 
@@ -54,14 +55,17 @@ export function StatCard({
   tourId?: string;
 }) {
   const t = TONE[tone];
+  const fullEffects = useFullEffects();
   return (
     <div
       data-tour={tourId}
       className={cn(
         'kk-card flex flex-col items-center gap-1.5 p-2.5 text-center sm:items-start sm:gap-3 sm:p-5 sm:text-left',
+        fullEffects && 'kk-glisse-host',
         className,
       )}
     >
+      <GlassSurface />
       <div className={cn('flex h-8 w-8 items-center justify-center rounded-xl sm:h-11 sm:w-11 sm:rounded-2xl', t.icon)}>
         <Icon className="h-3.5 w-3.5 sm:h-5 sm:w-5" />
       </div>

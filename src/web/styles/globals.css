@@ -13,3 +13,5 @@
 @import './sponsors.css';
 /* 必须最后导入：未分层兜底规则要压过上面所有 Tailwind utilities 层的 dvh 声明 */
 @import './viewport-fallback.css';
+/* glisse 玻璃令牌桥接：必须在项目令牌之后，把 --lg-* 公开令牌接到 --kk-* 上 */
+@import './glisse.css';

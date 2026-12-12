@@ -47,6 +47,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { AppMenu, type MenuEntry, type TriggerSize } from '@/components/glisse-menu';
+import { useFullEffects } from '@/components/glisse-surface';
 
 const MOBILE_QUERY = '(max-width: 767px)';
 
@@ -381,6 +383,7 @@ export default function PluginStorePage() {
   const [origin, setOrigin] = useState<StoreOrigin>('github');
   const [customIndexUrl, setCustomIndexUrl] = useState('');
   const [resources, setResources] = useState<StoreResource[]>([]);
+  const fullEffects = useFullEffects();
   const [pinnedIds, setPinnedIds] = useState<Set<number>>(new Set());
   const [installed, setInstalled] = useState<PluginItem[]>([]);
   const [currentVersion, setCurrentVersion] = useState('');
@@ -693,11 +696,14 @@ export default function PluginStorePage() {
   /** 顶栏操作按钮：与页面内搜索框同高，但只放图标 */
   const headerBtnClass =
     'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-white/35 disabled:opacity-50';
+  /** glisse 触发器尺寸：完整档只借它的材质 + 生长动画，尺寸沿用上面的 h-8 图标钮 / h-8 px-2 分类 chip */
+  const iconTriggerSize: TriggerSize = { width: '2rem', height: '2rem', radius: '0.5rem', fontSize: '0.875rem' };
+  const chipTriggerSize: TriggerSize = { width: 'auto', height: '2rem', paddingX: '0.5rem', radius: '0.5rem', fontSize: '0.75rem' };
   /** 分类选中态：按钮里要放两个字，所以不能锁死 w-8 */
   const headerChipClass =
     'inline-flex h-8 shrink-0 items-center justify-center rounded-lg px-2 text-xs font-semibold transition-colors hover:bg-white/60';
   const headerTextBtnClass =
-    'inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-white/40 bg-white/25 px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-white/45';
+    'kk-store-upload-btn inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors';
 
   const openDetail = async (item: StoreResource) => {
     setDetail(item);
@@ -826,39 +832,51 @@ export default function PluginStorePage() {
     && compareVersion(currentVersion, detail.min_kakake) < 0
   );
 
-  const categoryMenu = (
-    <>
-      {STORE_CATEGORIES.map((c) => (
-        <DropdownMenuItem
-          key={c.id}
-          // 再点一次已选中的分类 = 取消筛选（回到全部）
-          onSelect={() => setCategory((cur) => (cur === c.id ? null : c.id))}
-          data-tour="store-category-item"
-          data-tour-cat={c.id}
-          className={cn(category === c.id && 'bg-white/45 font-medium')}
-        >
-          <Check className={cn('h-4 w-4', category === c.id ? 'opacity-100' : 'opacity-0')} />
-          <span className={cn(category === c.id && c.textClass)}>{t(`plugin-store.cat-${c.id}`)}</span>
-        </DropdownMenuItem>
-      ))}
-    </>
-  );
+  // 分类 / 排序菜单项：两档共用同一份数据。glisse 档由 AppMenu 渲染成玻璃菜单项，
+  // 低配档渲染成 Radix DropdownMenuItem。data-tour / data-tour-cat 供导览按 id 定位。
+  const categoryItems: MenuEntry[] = STORE_CATEGORIES.map((c) => ({
+    label: (
+      <span className={cn(category === c.id && c.textClass)}>{t(`plugin-store.cat-${c.id}`)}</span>
+    ),
+    // 再点一次已选中的分类 = 取消筛选（回到全部）
+    onSelect: () => setCategory((cur) => (cur === c.id ? null : c.id)),
+    icon: <Check className={cn('h-4 w-4', category === c.id ? 'opacity-100' : 'opacity-0')} />,
+    tour: 'store-category-item',
+    tourCat: c.id,
+  }));
 
-  const sortMenu = (
-    <>
-      {sortOptions.map((opt) => (
-        <DropdownMenuItem
-          key={opt.id}
-          onSelect={() => setSortMode(opt.id)}
-          data-tour="store-sort-item"
-          className={cn(sortMode === opt.id && 'bg-white/45 font-medium text-teal-800')}
-        >
-          <Check className={cn('h-4 w-4', sortMode === opt.id ? 'opacity-100' : 'opacity-0')} />
-          {t(`plugin-store.sort-${opt.id}`)}
-        </DropdownMenuItem>
-      ))}
-    </>
-  );
+  const sortItems: MenuEntry[] = sortOptions.map((opt) => ({
+    label: <span className={cn(sortMode === opt.id && 'font-medium text-teal-800')}>{t(`plugin-store.sort-${opt.id}`)}</span>,
+    onSelect: () => setSortMode(opt.id),
+    icon: <Check className={cn('h-4 w-4', sortMode === opt.id ? 'opacity-100' : 'opacity-0')} />,
+    tour: 'store-sort-item',
+  }));
+
+  // 低配档保留原 Radix 菜单项（样式与导览路径完全不变）
+  const categoryMenuRadix = STORE_CATEGORIES.map((c) => (
+    <DropdownMenuItem
+      key={c.id}
+      onSelect={() => setCategory((cur) => (cur === c.id ? null : c.id))}
+      data-tour="store-category-item"
+      data-tour-cat={c.id}
+      className={cn(category === c.id && 'bg-white/45 font-medium')}
+    >
+      <Check className={cn('h-4 w-4', category === c.id ? 'opacity-100' : 'opacity-0')} />
+      <span className={cn(category === c.id && c.textClass)}>{t(`plugin-store.cat-${c.id}`)}</span>
+    </DropdownMenuItem>
+  ));
+
+  const sortMenuRadix = sortOptions.map((opt) => (
+    <DropdownMenuItem
+      key={opt.id}
+      onSelect={() => setSortMode(opt.id)}
+      data-tour="store-sort-item"
+      className={cn(sortMode === opt.id && 'bg-white/45 font-medium text-teal-800')}
+    >
+      <Check className={cn('h-4 w-4', sortMode === opt.id ? 'opacity-100' : 'opacity-0')} />
+      {t(`plugin-store.sort-${opt.id}`)}
+    </DropdownMenuItem>
+  ));
 
   // 界面标题由顶栏显示；排序 / 刷新 / 源站入口一并移到顶栏，页面里只留搜索框
   usePageHeader(
@@ -891,63 +909,126 @@ export default function PluginStorePage() {
             </QuietExternal>
           ) : null}
           {isMobile ? (
-            <DropdownMenu onOpenChange={(open) => { if (!open) setMobilePane('root'); }}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  title={t('btn.more')}
-                  aria-label={t('btn.more')}
-                  data-tour="store-more"
-                  className={headerBtnClass}
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" data-tour="store-more-menu" className="w-[13rem]">
-                {mobilePane === 'root' ? (
-                  <>
-                    <DropdownMenuItem onSelect={handleDownloadGuide} data-tour="store-upload-guide">
-                      <Upload className="h-4 w-4" />
-                      <span>{t('plugin-store.wantUpload')}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setMobilePane('category'); }}>
-                      <Tags className="h-4 w-4" />
-                      <span>{t('plugin-store.category')}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setMobilePane('sort'); }}>
-                      <ArrowUpDown className="h-4 w-4" />
-                      <span>{t('plugin-store.sort')}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => window.open(customIndexUrl || PLUGIN_STORE_GITHUB_URL, '_blank', 'noopener,noreferrer')}>
-                      <ExternalLink className="h-4 w-4" />
-                      <span>{t('plugin-store.source')}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => window.dispatchEvent(new Event(OPEN_GLOBAL_UPDATE_EVENT))}>
-                      <DownloadCloud className="h-4 w-4" />
-                      <span>{t('btn.update')}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => { void handleRefresh(); }}
-                      disabled={loading || refreshing}
-                    >
-                      <RefreshCw className={cn('h-4 w-4', (loading || refreshing) && 'animate-spin')} />
-                      <span>{t('btn.refresh')}</span>
-                    </DropdownMenuItem>
-                  </>
-                ) : (
-                  <>
-                    <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setMobilePane('root'); }}>
-                      <ArrowLeft className="h-4 w-4" />
-                      <span>{t('btn.back')}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    {mobilePane === 'category' ? categoryMenu : sortMenu}
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            fullEffects ? (
+              <AppMenu
+                bare
+                triggerSize={iconTriggerSize}
+                aria-label={t('btn.more')}
+                align="end"
+                trigger={<MoreHorizontal className="h-4 w-4" />}
+                triggerTour="store-more"
+                contentTour="store-more-menu"
+                maxHeightClass="max-h-[70vh]"
+                items={[
+                  { label: t('plugin-store.wantUpload'), icon: <Upload className="h-4 w-4" />, onSelect: handleDownloadGuide, tour: 'store-upload-guide' },
+                  { label: t('plugin-store.category'), disabled: true },
+                  ...categoryItems,
+                  'separator',
+                  { label: t('plugin-store.sort'), disabled: true },
+                  ...sortItems,
+                  'separator',
+                  { label: t('plugin-store.source'), icon: <ExternalLink className="h-4 w-4" />, onSelect: () => window.open(customIndexUrl || PLUGIN_STORE_GITHUB_URL, '_blank', 'noopener,noreferrer') },
+                  { label: t('btn.update'), icon: <DownloadCloud className="h-4 w-4" />, onSelect: () => window.dispatchEvent(new Event(OPEN_GLOBAL_UPDATE_EVENT)) },
+                  'separator',
+                  { label: t('btn.refresh'), icon: <RefreshCw className={cn('h-4 w-4', (loading || refreshing) && 'animate-spin')} />, disabled: loading || refreshing, onSelect: () => { void handleRefresh(); } },
+                ]}
+              />
+            ) : (
+              <DropdownMenu onOpenChange={(open) => { if (!open) setMobilePane('root'); }}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    title={t('btn.more')}
+                    aria-label={t('btn.more')}
+                    data-tour="store-more"
+                    className={headerBtnClass}
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" data-tour="store-more-menu" className="w-[13rem]">
+                  {mobilePane === 'root' ? (
+                    <>
+                      <DropdownMenuItem onSelect={handleDownloadGuide} data-tour="store-upload-guide">
+                        <Upload className="h-4 w-4" />
+                        <span>{t('plugin-store.wantUpload')}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setMobilePane('category'); }}>
+                        <Tags className="h-4 w-4" />
+                        <span>{t('plugin-store.category')}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setMobilePane('sort'); }}>
+                        <ArrowUpDown className="h-4 w-4" />
+                        <span>{t('plugin-store.sort')}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => window.open(customIndexUrl || PLUGIN_STORE_GITHUB_URL, '_blank', 'noopener,noreferrer')}>
+                        <ExternalLink className="h-4 w-4" />
+                        <span>{t('plugin-store.source')}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => window.dispatchEvent(new Event(OPEN_GLOBAL_UPDATE_EVENT))}>
+                        <DownloadCloud className="h-4 w-4" />
+                        <span>{t('btn.update')}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onSelect={() => { void handleRefresh(); }}
+                        disabled={loading || refreshing}
+                      >
+                        <RefreshCw className={cn('h-4 w-4', (loading || refreshing) && 'animate-spin')} />
+                        <span>{t('btn.refresh')}</span>
+                      </DropdownMenuItem>
+                    </>
+                  ) : (
+                    <>
+                      <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setMobilePane('root'); }}>
+                        <ArrowLeft className="h-4 w-4" />
+                        <span>{t('btn.back')}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      {mobilePane === 'category' ? categoryMenuRadix : sortMenuRadix}
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )
+          ) : fullEffects ? (
+            <>
+              <AppMenu
+                bare
+                triggerSize={activeCategory ? chipTriggerSize : iconTriggerSize}
+                aria-label={activeCategory ? `${t('plugin-store.category')}：${t(`plugin-store.cat-${activeCategory.id}`)}` : t('plugin-store.filterByCategory')}
+                trigger={activeCategory
+                  ? <span className={activeCategory.chipClass}>{t(`plugin-store.cat-${activeCategory.id}`)}</span>
+                  : <Tags className="h-4 w-4" />}
+                triggerTour="store-category"
+                // 当前选中的分类 id（未筛选为空串）：导览靠它判断/切换/取消筛选，
+                // 不读按钮文字——按钮上显示的是当前语言的分类名，英文模式下对不上
+                triggerTourCat={category ?? ''}
+                contentTour="store-category-menu"
+                items={categoryItems}
+              />
+              <AppMenu
+                bare
+                triggerSize={iconTriggerSize}
+                aria-label={`${t('plugin-store.sort')}：${sortLabel}`}
+                trigger={<ArrowUpDown className="h-4 w-4" />}
+                triggerTour="store-sort"
+                contentTour="store-sort-menu"
+                items={sortItems}
+              />
+              <button
+                type="button"
+                disabled={loading || refreshing}
+                onClick={() => { void handleRefresh(); }}
+                title={t('btn.refresh')}
+                aria-label={t('btn.refresh')}
+                data-tour="store-refresh"
+                className={headerBtnClass}
+              >
+                {loading || refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              </button>
+            </>
           ) : (
             <>
               <DropdownMenu>
@@ -957,17 +1038,14 @@ export default function PluginStorePage() {
                     title={activeCategory ? `${t('plugin-store.category')}：${t(`plugin-store.cat-${activeCategory.id}`)}（${t('plugin-store.clickAgainToCancel')}）` : t('plugin-store.filterByCategory')}
                     aria-label={activeCategory ? `${t('plugin-store.category')}：${t(`plugin-store.cat-${activeCategory.id}`)}` : t('plugin-store.filterByCategory')}
                     data-tour="store-category"
-                    // 当前选中的分类 id（未筛选为空串）：导览靠它判断/切换/取消筛选，
-                    // 不读按钮文字——按钮上显示的是当前语言的分类名，英文模式下对不上
                     data-tour-cat={category ?? ''}
                     className={activeCategory ? cn(headerChipClass, activeCategory.chipClass) : headerBtnClass}
                   >
-                    {/* 文字包 span：button 里的裸文本节点染不上全局字体渐变（同排序菜单） */}
                     {activeCategory ? <span>{t(`plugin-store.cat-${activeCategory.id}`)}</span> : <Tags className="h-4 w-4" />}
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" data-tour="store-category-menu" className="min-w-[9rem]">
-                  {categoryMenu}
+                  {categoryMenuRadix}
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
@@ -983,7 +1061,7 @@ export default function PluginStorePage() {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" data-tour="store-sort-menu" className="min-w-[11rem]">
-                  {sortMenu}
+                  {sortMenuRadix}
                 </DropdownMenuContent>
               </DropdownMenu>
               <button

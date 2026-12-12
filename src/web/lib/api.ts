@@ -91,6 +91,21 @@ export function getApiTimeoutMs(): number {
   return apiTimeoutMs;
 }
 
+/**
+ * 给 fetch 用的超时信号。老浏览器内核（如部分安卓自带浏览器 / WebView / QQ·UC 内核）
+ * 没有 AbortSignal.timeout，登录页直接调它会抛
+ * 「TypeError: AbortSignal.timeout is not a function」，请求根本发不出去。
+ * 这里统一降级到 AbortController + setTimeout，行为与原生一致。
+ */
+export function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
 export const UPLOAD_TIMEOUT_MS = 30 * 60_000;
 
 /**
@@ -136,7 +151,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
       ...authHeaders(),
       ...(init?.headers as Record<string, string>),
     },
-    signal: init?.signal ?? AbortSignal.timeout(apiTimeoutMs),
+    signal: init?.signal ?? timeoutSignal(apiTimeoutMs),
   });
   /**
    * 带 Retry-After 的 401 是**限流/封禁**，不是会话失效。
@@ -654,6 +669,8 @@ export const api = {
         totalBytes: number;
         freeBytes: number;
         path: string;
+        /** 咔咔珂在该卷上的占用（后台统计，首轮为 0） */
+        appBytes?: number;
       };
       disks?: {
         usedPercent: number;
@@ -661,7 +678,10 @@ export const api = {
         totalBytes: number;
         freeBytes: number;
         path: string;
+        appBytes?: number;
       }[];
+      /** 咔咔珂自身总占用（异步低频统计） */
+      appFootprint?: { bytes: number; ready: boolean };
     }>('/api/system/metrics'),
 
   /** 高频实时 CPU/内存（面积图用，毫秒级轮询）；比 systemMetrics 轻得多，不含磁盘与主机信息 */
@@ -834,15 +854,59 @@ export const api = {
       request<{ ok: boolean; appearance: AppearanceState }>('/api/appearance/reset', {
         method: 'POST',
       }),
-    uploadBackground: (orientation: BackgroundOrientation, file: File) => {
-      // 走 multipart 直传，10MB 图不必先转 base64（会膨胀到 13MB+ 撞 JSON 限制）
-      const form = new FormData();
-      form.append('file', file, file.name);
-      return request<{ ok: boolean; message?: string; appearance?: AppearanceState }>(
-        `/api/appearance/background/${orientation}`,
-        { method: 'POST', body: form, signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) },
-      );
-    },
+    /**
+     * 背景图上传。用 XHR 而不是 fetch：只有 XHR 的 upload.onprogress
+     * 能拿到「已发送字节 / 总字节」，设置页背景卡的进度条靠它。
+     * 走 multipart 直传，10MB 图不必先转 base64（会膨胀到 13MB+ 撞 JSON 限制）。
+     */
+    uploadBackground: (
+      orientation: BackgroundOrientation,
+      file: File,
+      onProgress?: (loaded: number, total: number) => void,
+    ) =>
+      new Promise<{ ok: boolean; message?: string; appearance?: AppearanceState }>((resolve, reject) => {
+        const form = new FormData();
+        form.append('file', file, file.name);
+        const url = `/api/appearance/background/${orientation}`;
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        xhr.timeout = UPLOAD_TIMEOUT_MS;
+        xhr.withCredentials = true;
+        for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
+        xhr.upload.onprogress = (e) => {
+          // 个别代理不带 Content-Length，lengthComputable 为 false，用文件本身大小兜底
+          const total = e.lengthComputable ? e.total : file.size;
+          if (total > 0) onProgress?.(e.loaded, total);
+        };
+        xhr.onload = () => {
+          let data: { ok?: boolean; message?: string; appearance?: AppearanceState } | null = null;
+          try {
+            data = JSON.parse(xhr.responseText) as typeof data;
+          } catch {
+            /* 非 JSON 响应按 HTTP 状态处理 */
+          }
+          // 与 request() 同一套语义：带 Retry-After 的 401 是限流，不是会话失效
+          const throttled = xhr.status === 401 && Number(xhr.getResponseHeader('retry-after') || 0) > 0;
+          const unauthenticated = xhr.status === 401 && !throttled;
+          if (unauthenticated) handleUnauthorized();
+          if (xhr.status >= 200 && xhr.status < 300) {
+            if (data) resolve(data as { ok: boolean; message?: string; appearance?: AppearanceState });
+            else reject(new Error(`HTTP ${xhr.status}`));
+          } else {
+            const msg = (data as { message?: string } | null)?.message;
+            reject(new Error(msg || (
+              unauthenticated
+                ? '登录状态已失效，正在跳转登录页'
+                : throttled
+                  ? '登录防护已临时限流，请稍后再试（不要反复重试）'
+                  : `HTTP ${xhr.status}`
+            )));
+          }
+        };
+        xhr.onerror = () => reject(new Error('网络连接失败，上传中断'));
+        xhr.ontimeout = () => reject(new Error('上传超时'));
+        xhr.send(form);
+      }),
     deleteBackground: (orientation: BackgroundOrientation) =>
       request<{ ok: boolean; message?: string; appearance?: AppearanceState }>(
         `/api/appearance/background/${orientation}`,
@@ -1291,7 +1355,7 @@ export const api = {
         credentials: 'include',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ pluginId, provider, mode, accounts, taskId: taskId || undefined }),
-        signal: AbortSignal.timeout(ms),
+        signal: timeoutSignal(ms),
       }).catch((e: unknown) => {
         const name = e instanceof Error ? e.name : '';
         if (name === 'TimeoutError' || name === 'AbortError') throw new Error('上传超时');
@@ -1308,7 +1372,7 @@ export const api = {
         credentials: 'include',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, taskId: taskId || undefined }),
-        signal: AbortSignal.timeout(ms),
+        signal: timeoutSignal(ms),
       }).catch((e: unknown) => {
         const name = e instanceof Error ? e.name : '';
         if (name === 'TimeoutError' || name === 'AbortError') throw new Error('下载超时');
@@ -1381,7 +1445,7 @@ export const api = {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ customIndexUrl }),
-          signal: AbortSignal.timeout(getApiTimeoutMs() + 5000),
+          signal: timeoutSignal(getApiTimeoutMs() + 5000),
         },
       ),
     list: (refresh = false, origin?: 'github' | 'custom') => {
@@ -1503,7 +1567,7 @@ export const api = {
       const res = await fetch(`/api/logs/download?${q}`, {
         credentials: 'include',
         headers: authHeaders(),
-        signal: AbortSignal.timeout(apiTimeoutMs),
+        signal: timeoutSignal(apiTimeoutMs),
       });
       await downloadBlob(res, `kakake-runtime-${Date.now()}.log`);
     },

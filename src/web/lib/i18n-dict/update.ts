@@ -31,6 +31,8 @@ registerMessages({
   // 产品约定：正式版统一打 LTS 标；BETA / RC / ALPHA 为非正式发布。
   // 标签本身用拉丁字母（跨语言通用），这里只提供悬浮说明与中文全称。
   'uc.channelStable': { zh: '正式版（稳定版）', en: 'Stable release' },
+  // 版本列表里正式版标签的短文案（与 BETA / RC / ALPHA 同级）
+  'uc.channelStableTag': { zh: '正式', en: 'Stable' },
   'uc.channelBeta': { zh: '公测版', en: 'Beta' },
   'uc.channelRc': { zh: '候选发布版', en: 'Release candidate' },
   'uc.channelAlpha': { zh: '内测版', en: 'Alpha' },

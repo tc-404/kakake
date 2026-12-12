@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ChevronDown, ChevronRight, Copy, Download, Pause, RefreshCw, Search, Trash2,
+  Check, ChevronDown, ChevronRight, Copy, Download, Pause, RefreshCw, Search, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
@@ -21,6 +21,8 @@ import {
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { AppCombobox } from '@/components/glisse-combobox';
+import { useFullEffects } from '@/components/glisse-surface';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -561,6 +563,7 @@ function previewText(entry: LogEntry): string {
 
 export default function LogsPage() {
   const t = useT();
+  const fullEffects = useFullEffects();
   const [logs, setLogs] = useState<UiLog[]>([]);
   const [level, setLevel] = useState<string>('all');
   const [category, setCategory] = useState<string>('all');
@@ -691,6 +694,12 @@ export default function LogsPage() {
     void load();
   }, [load]);
 
+  // 完整特效档的文件菜单用 glisse Menu，它没有 onOpenChange：
+  // 挂载时预取一次文件列表，保证首次点开菜单就能看到文件（低配档仍在打开时刷新）。
+  useEffect(() => {
+    if (fullEffects) void loadFileList();
+  }, [fullEffects, loadFileList]);
+
   useEffect(() => {
     if (!autoScroll) return;
     scrollToBottom(instantScrollRef.current ? 'auto' : 'smooth');
@@ -787,109 +796,153 @@ export default function LogsPage() {
           />
         </div>
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-          <Select value={category} onValueChange={setCategory}>
-            <SelectTrigger data-tour="logs-cat" className={COMPACT_TRIGGER}>
-              <SelectValue placeholder={t('logs.catShort')}>
-                {category === 'all'
-                  ? <TriggerLabel short={t('logs.catShort')} full={t('logs.catAll')} />
-                  : categoryLabel(category, t)}
-              </SelectValue>
-            </SelectTrigger>
-            {/* 手机端触发器被压到 76px，弹层不能跟着变窄，否则文件名/分类名挤成一团 */}
-            <SelectContent className="min-w-[12rem]">
-              <SelectItem value="all">{t('logs.catAll')}</SelectItem>
-              {CATEGORY_ORDER.map((k) => (
-                <SelectItem key={k} value={k}>
-                  {categoryLabel(k, t)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={level} onValueChange={setLevel}>
-            <SelectTrigger data-tour="logs-level" className={cn(COMPACT_TRIGGER, 'sm:w-[7.5rem]')}>
-              <SelectValue placeholder={t('logs.levelShort')}>
-                {level === 'all'
-                  ? <TriggerLabel short={t('logs.levelShort')} full={t('logs.levelAll')} />
-                  : t(LEVEL_SELECT_KEY[level as LogLevel] ?? 'logs.levelError')}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent className="min-w-[12rem]">
-              <SelectItem value="all">{t('logs.levelAll')}</SelectItem>
-              {(['debug', 'info', 'warn', 'error'] as const).map((v) => (
-                <SelectItem key={v} value={v}>
-                  {t(LEVEL_SELECT_KEY[v])}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DropdownMenu
-            onOpenChange={(open) => {
-              if (!open) return;
-              setExpandedGroup(null);
-              void loadFileList();
-            }}
-          >
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
+          {fullEffects ? (
+            <>
+              {/* 完整特效档：三个选择器统一用 glisse Menu（玻璃材质 + iOS 生长动画 + 弹簧） */}
+              <AppCombobox
+                aria-label={t('logs.catShort')}
+                data-tour="logs-cat"
+                value={category}
+                onValueChange={setCategory}
+                items={[
+                  { value: 'all', label: t('logs.catAll') },
+                  ...CATEGORY_ORDER.map((k) => ({ value: k, label: categoryLabel(k, t) })),
+                ]}
+              />
+              <AppCombobox
+                aria-label={t('logs.levelShort')}
+                data-tour="logs-level"
+                value={level}
+                onValueChange={setLevel}
+                items={[
+                  { value: 'all', label: t('logs.levelAll') },
+                  ...(['debug', 'info', 'warn', 'error'] as const).map((v) => ({ value: v, label: t(LEVEL_SELECT_KEY[v]) })),
+                ]}
+              />
+              {/* 文件选择器：列表平铺（分组写进 label），Combobox 自带搜索 / 滚动 */}
+              <AppCombobox
+                aria-label={t('logs.live')}
                 data-tour="logs-file"
-                className={cn(SELECT_TRIGGER_CLASS, COMPACT_TRIGGER, 'sm:w-[9.5rem]')}
+                className="kk-log-combobox-file"
+                value={viewingFile && viewingFile !== LIVE_LOG ? viewingFile : LIVE_LOG}
+                onValueChange={(v) => void pickLogFile(v)}
+                items={[
+                  { value: LIVE_LOG, label: t('logs.live') },
+                  ...(groupedLogFiles.length === 0
+                    ? [{ value: '__no_log_files__', label: t('logs.noLogFiles'), disabled: true }]
+                    : groupedLogFiles.flatMap(([group, files]) => files.map((f) => ({
+                        value: f.name,
+                        label: group ? `${group} / ${f.name.slice(group.length + 1)}` : f.name,
+                      })))),
+                ]}
+              />
+            </>
+          ) : (
+            <>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger data-tour="logs-cat" className={COMPACT_TRIGGER}>
+                  <SelectValue placeholder={t('logs.catShort')}>
+                    {category === 'all'
+                      ? <TriggerLabel short={t('logs.catShort')} full={t('logs.catAll')} />
+                      : categoryLabel(category, t)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent className="min-w-[12rem]">
+                  <SelectItem value="all">{t('logs.catAll')}</SelectItem>
+                  {CATEGORY_ORDER.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      {categoryLabel(k, t)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={level} onValueChange={setLevel}>
+                <SelectTrigger data-tour="logs-level" className={cn(COMPACT_TRIGGER, 'sm:w-[7.5rem]')}>
+                  <SelectValue placeholder={t('logs.levelShort')}>
+                    {level === 'all'
+                      ? <TriggerLabel short={t('logs.levelShort')} full={t('logs.levelAll')} />
+                      : t(LEVEL_SELECT_KEY[level as LogLevel] ?? 'logs.levelError')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent className="min-w-[12rem]">
+                  <SelectItem value="all">{t('logs.levelAll')}</SelectItem>
+                  {(['debug', 'info', 'warn', 'error'] as const).map((v) => (
+                    <SelectItem key={v} value={v}>
+                      {t(LEVEL_SELECT_KEY[v])}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <DropdownMenu
+                onOpenChange={(open) => {
+                  if (!open) return;
+                  setExpandedGroup(null);
+                  void loadFileList();
+                }}
               >
-                <span className="min-w-0 truncate">
-                  {viewingFile === LIVE_LOG || !viewingFile
-                    ? <TriggerLabel short={t('logs.liveShort')} full={t('logs.live')} />
-                    : viewingFile}
-                </span>
-                <ChevronDown className="shrink-0 opacity-50" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="kk-scroll max-h-96 min-w-[12rem] overflow-y-auto">
-              <DropdownMenuItem onSelect={() => void pickLogFile(LIVE_LOG)}>
-                {t('logs.live')}
-              </DropdownMenuItem>
-              {groupedLogFiles.length === 0 ? (
-                <DropdownMenuItem disabled>{t('logs.noLogFiles')}</DropdownMenuItem>
-              ) : (
-                groupedLogFiles.flatMap(([group, files]) => {
-                  if (!group) {
-                    return files.map((f) => (
-                      <DropdownMenuItem key={f.name} onSelect={() => void pickLogFile(f.name)}>
-                        {f.name}
-                      </DropdownMenuItem>
-                    ));
-                  }
-                  const expanded = expandedGroup === group;
-                  return [
-                    <DropdownMenuItem
-                      key={`__group__${group}`}
-                      onSelect={(event) => {
-                        event.preventDefault();
-                        setExpandedGroup(expanded ? null : group);
-                      }}
-                      className="cursor-pointer justify-between font-medium"
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        {expanded ? <ChevronDown /> : <ChevronRight />}
-                        <span className="truncate">{group}</span>
-                      </span>
-                      <span className="shrink-0 text-xs opacity-60">{files.length}</span>
-                    </DropdownMenuItem>,
-                    ...(expanded
-                      ? files.map((f) => (
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-tour="logs-file"
+                    className={cn(SELECT_TRIGGER_CLASS, COMPACT_TRIGGER, 'sm:w-[9.5rem]')}
+                  >
+                    <span className="min-w-0 truncate">
+                      {viewingFile === LIVE_LOG || !viewingFile
+                        ? <TriggerLabel short={t('logs.liveShort')} full={t('logs.live')} />
+                        : viewingFile}
+                    </span>
+                    <ChevronDown className="shrink-0 opacity-50" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="kk-scroll max-h-96 min-w-[12rem] overflow-y-auto">
+                  <DropdownMenuItem onSelect={() => void pickLogFile(LIVE_LOG)}>
+                    {t('logs.live')}
+                  </DropdownMenuItem>
+                  {groupedLogFiles.length === 0 ? (
+                    <DropdownMenuItem disabled>{t('logs.noLogFiles')}</DropdownMenuItem>
+                  ) : (
+                    groupedLogFiles.flatMap(([group, files]) => {
+                      if (!group) {
+                        return files.map((f) => (
+                          <DropdownMenuItem key={f.name} onSelect={() => void pickLogFile(f.name)}>
+                            {f.name}
+                          </DropdownMenuItem>
+                        ));
+                      }
+                      const expanded = expandedGroup === group;
+                      return [
                         <DropdownMenuItem
-                          key={f.name}
-                          onSelect={() => void pickLogFile(f.name)}
-                          className="pl-7 text-xs"
+                          key={`__group__${group}`}
+                          onSelect={(event) => {
+                            event.preventDefault();
+                            setExpandedGroup(expanded ? null : group);
+                          }}
+                          className="cursor-pointer justify-between font-medium"
                         >
-                          {f.name.slice(group.length + 1)}
-                        </DropdownMenuItem>
-                      ))
-                      : []),
-                  ];
-                })
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            {expanded ? <ChevronDown /> : <ChevronRight />}
+                            <span className="truncate">{group}</span>
+                          </span>
+                          <span className="shrink-0 text-xs opacity-60">{files.length}</span>
+                        </DropdownMenuItem>,
+                        ...(expanded
+                          ? files.map((f) => (
+                            <DropdownMenuItem
+                              key={f.name}
+                              onSelect={() => void pickLogFile(f.name)}
+                              className="pl-7 text-xs"
+                            >
+                              {f.name.slice(group.length + 1)}
+                            </DropdownMenuItem>
+                          ))
+                          : []),
+                      ];
+                    })
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
         </div>
       </div>
 

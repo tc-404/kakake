@@ -16,6 +16,8 @@ import { cn } from '@/lib/utils';
 import { pluginHostConsolePath } from '@/lib/plugin-host-paths';
 import { isKakakeAndroid } from '@/lib/android-download';
 import { useLiquidIndicator } from '@/hooks/use-liquid-indicator';
+import { useLiquidTabsDrag } from '@/hooks/use-liquid-tabs-drag';
+import { useFullEffects } from '@/components/glisse-surface';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { PluginDocsDialog } from '@/components/plugin-docs-dialog';
@@ -285,6 +287,26 @@ export default function PluginsPage() {
   // lang 也要进 key：中英切换会改变标签宽度/换行，指示条必须重测
   const layoutKey = `${lang}-${counts.all}-${counts.kakake}-${counts.gf}-${counts.wx}-${counts.ss}-${counts.tg}-${counts.sssx}-${counts.kz}`;
   const { navRef, setItemRef, box } = useLiquidIndicator(filterIndex, filterTabs.length, layoutKey);
+  // 长按拖动切换分类：与侧栏同源的液态手势，横向版。
+  const fullEffects = useFullEffects();
+  const liquidRef = useRef<HTMLDivElement>(null);
+  const tailRef = useRef<HTMLDivElement>(null);
+  const flowRef = useRef<HTMLSpanElement>(null);
+  const restBoxRef = useRef(box);
+  restBoxRef.current = box;
+  const { dragging, hoverIndex, fx, bindItem } = useLiquidTabsDrag({
+    navRef: navRef as RefObject<HTMLElement | null>,
+    liquidRef,
+    tailRef,
+    flowRef,
+    restBoxRef,
+    itemCount: filterTabs.length,
+    fullEffects,
+    onCommit: (index) => {
+      const tab = filterTabs[index];
+      if (tab) setFilter(tab.id);
+    },
+  });
   // 六格是中英文手机端都不挤的上限；出现第七格（扩展）时改为换行排布，避免互相压字
   const tabsWrapped = lang === 'en' || filterTabs.length > 6;
 
@@ -669,25 +691,49 @@ export default function PluginsPage() {
             // 中文出现第七格（扩展）时同样换行：每行 4 个，sm+ 恢复单行
             'relative flex items-stretch gap-1 rounded-[1.15rem] p-1 sm:gap-1.5 sm:p-1.5',
             tabsWrapped ? 'flex-wrap sm:flex-nowrap' : 'flex-nowrap',
+            dragging && 'kk-nav--dragging',
             GLASS_CTRL,
           )}
         >
-          <div
-            aria-hidden
-            className={cn('kk-nav-liquid !rounded-xl', box.ready && 'kk-nav-liquid-ready')}
-            style={{
-              transform: `translate3d(${box.left}px, ${box.top}px, 0)`,
-              width: box.width,
-              height: box.height,
-            }}
-          />
+          {/* 水花 / 湿痕 / 拖尾 / 流纹：与侧栏同源，长按拖动时「拎起一坨水」的观感 */}
+          <div className="kk-nav-water" aria-hidden="true">
+            {fx.map((f) => (
+              <span
+                key={f.id}
+                aria-hidden
+                className={f.kind === 'wet' ? 'kk-nav-wet' : 'kk-nav-ripple'}
+                style={f.kind === 'wet'
+                  // 湿痕在侧栏是满宽条，这里改成以落点为中心的一小段，避免横向 tabs 里拉成全宽
+                  ? { left: f.x - 18 + f.dir * 7, right: 'auto', width: 36, top: f.y }
+                  : { left: f.x + f.dir * 7, top: f.y }}
+              />
+            ))}
+            <div
+              ref={tailRef}
+              aria-hidden
+              className={cn('kk-nav-liquid-tail', dragging && 'kk-nav-liquid-tail--on')}
+            />
+            <div
+              ref={liquidRef}
+              aria-hidden
+              className={cn('kk-nav-liquid !rounded-xl', box.ready && 'kk-nav-liquid-ready', dragging && 'kk-nav-liquid--drag')}
+              style={{
+                transform: `translate3d(${box.left}px, ${box.top}px, 0)`,
+                width: box.width,
+                height: box.height,
+              }}
+            >
+              <span ref={flowRef} className="kk-nav-liquid-flow" />
+            </div>
+          </div>
           {filterTabs.map((t, index) => {
             const active = activeFilter === t.id;
             return (
               <button
                 key={t.id}
-                ref={(el) => setItemRef(index, el)}
+                ref={(el) => { setItemRef(index, el); bindItem(index, el); }}
                 type="button"
+                data-tab-index={index}
                 onClick={() => setFilter(t.id)}
                 className={cn(
                   // 中文：basis-0 + flex-1 等宽均分，宽度与文字长短无关；whitespace-nowrap 保证单行
@@ -703,6 +749,7 @@ export default function PluginsPage() {
                   active
                     ? 'border border-transparent text-teal-700'
                     : 'border border-transparent bg-transparent text-slate-500 hover:bg-white/20 hover:text-slate-700',
+                  dragging && hoverIndex === index && 'kk-nav-item--drop',
                 )}
               >
                 {t.label}

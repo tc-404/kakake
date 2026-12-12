@@ -54,6 +54,8 @@ def test_api_primary_path_extracts_tag() -> None:
     """API 主路径必须从 tag_name JSON 字段提取出 v0.15.0。"""
     script = f"""
 set -uo pipefail
+NRM_HOST="example.invalid"
+NRM_HOST_LEGACY="legacy.example.invalid"
 NRM_RELEASE_API="https://example.invalid/api"
 NRM_RELEASE_BASE="https://example.invalid/dl"
 curl() {{
@@ -70,6 +72,8 @@ def test_fallback_tag_strips_asset_prefix() -> None:
     """备用路径解析资产名必须得到 v0.15.0，而不是 NotRainMeow-v0.15.0。"""
     script = f"""
 set -uo pipefail
+NRM_HOST="example.invalid"
+NRM_HOST_LEGACY="legacy.example.invalid"
 NRM_RELEASE_API="https://example.invalid/api"
 NRM_RELEASE_BASE="https://example.invalid/dl"
 curl() {{
@@ -89,6 +93,7 @@ def test_docker_install_defaults_to_release_tag() -> None:
 set -uo pipefail
 NRM_INSTALL_DIR="{tmp}/opt"
 NRM_VER_FILE="{tmp}/log/version"
+NRM_HOST="registry.example"
 NRM_DOCKER_IMAGE="registry.example/notrainmeow"
 NRM_DOCKER_NAME="notrainmeow"
 NRM_VNC_PASSWD="change-me"

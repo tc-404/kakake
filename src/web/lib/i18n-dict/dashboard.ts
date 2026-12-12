@@ -67,4 +67,7 @@ registerMessages({
   'dashboard.totalCapacity': { zh: '总容量', en: 'Total Capacity' },
   'dashboard.mountedAt': { zh: '挂载于 {path}', en: 'Mounted at {path}' },
   'dashboard.projectVolume': { zh: '项目所在卷', en: 'Project volume' },
+  'dashboard.freeSpace': { zh: '未使用', en: 'Free' },
+  'dashboard.kakakeFootprint': { zh: '咔咔珂占用', en: 'Kakake' },
+  'dashboard.kakakeFootprintPending': { zh: '咔咔珂占用 · 统计中', en: 'Kakake · counting' },
 });

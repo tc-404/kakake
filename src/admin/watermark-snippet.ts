@@ -12,7 +12,11 @@
  * - 不依赖任何 CSS 类 / 自定义属性，整段是内联样式 + 内联 SVG，
  *   页面只加载自己的样式表也不会漏样式；
  * - 文字宽度按字符类型估算（服务端没有 canvas）。宁可格子算大一点，
- *   也不能算小 —— 算小了相邻两枚水印会叠字。
+ *   也不能算小 —— 算小了相邻两枚水印会叠字；
+ * - 被 kakake 控制台以 iframe 嵌入时，注入层会自动移除：父页面那层
+ *   position:fixed 水印本来就盖在 iframe 上方，两层图案（宽度算法与相位都不同）
+ *   叠加会出现从左上到右下的错位重叠纹路。直接访问插件 HTML 时没有父页面，
+ *   注入层照常显示，「8787 下全部界面」的承诺不变。
  */
 
 /** 与前端组件共用同一套字号 / 字体族 */
@@ -78,9 +82,10 @@ export function buildWatermarkSnippet(options: WatermarkRenderOptions): string {
   const cx = Math.round(tileW / 2);
   const cy = Math.round(tileH / 2);
   const id = `kk-wm-${Math.random().toString(36).slice(2, 10)}`;
+  const layerId = `kk-wm-layer-${Math.random().toString(36).slice(2, 10)}`;
 
   return (
-    '<div aria-hidden="true" data-kk-watermark="1" style="position:fixed;top:0;right:0;bottom:0;left:0;'
+    `<div id="${layerId}" aria-hidden="true" data-kk-watermark="1" style="position:fixed;top:0;right:0;bottom:0;left:0;`
     + 'z-index:2147483000;pointer-events:none;user-select:none;-webkit-user-select:none;'
     + 'color:inherit;opacity:.15">'
     + `<svg width="100%" height="100%" style="display:block;width:100%;height:100%">`
@@ -94,6 +99,15 @@ export function buildWatermarkSnippet(options: WatermarkRenderOptions): string {
     + '</defs>'
     + `<rect width="100%" height="100%" fill="url(#${id})"/>`
     + '</svg></div>'
+    /*
+     * 被 kakake 控制台同源 iframe 嵌入时移除本层：父页面已有水印层盖在 iframe 上方，
+     * 两层叠加会出现错位纹路。直接访问或跨域嵌入时拿不到父文档，保留本层。
+     */
+    + `<script>(function(){try{`
+    + `if(window.parent!==window&&window.parent.document&&`
+    + `window.parent.document.querySelector('[data-kk-watermark]')){`
+    + `var n=document.getElementById('${layerId}');if(n&&n.parentNode)n.parentNode.removeChild(n);`
+    + `}}catch(e){}})();</script>`
   );
 }
 

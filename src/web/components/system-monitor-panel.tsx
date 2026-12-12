@@ -394,7 +394,11 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
         </div>
       </section>
 
-      <DiskCard disk={metrics?.disk ?? null} disks={metrics?.disks} />
+      <DiskCard
+        disk={metrics?.disk ?? null}
+        disks={metrics?.disks}
+        appFootprint={metrics?.appFootprint}
+      />
 
       <SystemInfoCards metrics={metrics} />
     </div>

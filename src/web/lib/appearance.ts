@@ -74,7 +74,7 @@ export interface AppearanceSettings {
   card2Blur: number;
   /**
    * 卡片边缘扩散阴影的浓度（阴影自身的不透明度，0–CARD_SHADOW_MAX）。
-   * 设置里按百分比显示：0% = 关闭，100% = CARD_SHADOW_MAX（0.2）。
+   * 设置里按百分比显示：0% = 关闭，100% = CARD_SHADOW_MAX（0.35）。
    */
   cardShadow: number;
   backgroundBlur: number;
@@ -329,9 +329,11 @@ export const APPEARANCE_RANGES: Record<
   { min: number; max: number; step: number }
 > = {
   uiSpeed: { min: 0.5, max: 2.5, step: 0.1 },
-  cardOpacity: { min: 0.05, max: 0.85, step: 0.01 },
+  // 透明度下限 0 = 完全透明；与后端 appearance.service.ts 的 RANGES 必须一致，
+  // 否则「拖到 0 → 保存 → 被后端夹回 5%」，表现为滑块自己跳回去。
+  cardOpacity: { min: 0, max: 0.85, step: 0.01 },
   cardBlur: { min: 0, max: 40, step: 1 },
-  card2Opacity: { min: 0.05, max: 0.85, step: 0.01 },
+  card2Opacity: { min: 0, max: 0.85, step: 0.01 },
   card2Blur: { min: 0, max: 40, step: 1 },
   // 阴影：0–CARD_SHADOW_MAX，步长取满格的 1/100，滑块正好是 0–100% 一百档
   cardShadow: { min: 0, max: CARD_SHADOW_MAX, step: CARD_SHADOW_MAX / 100 },
@@ -933,12 +935,45 @@ function gradientWithAlpha(stops: readonly GradientStop[], alpha: number): strin
   return parts.length >= 2 ? `linear-gradient(90deg, ${parts.join(', ')})` : '';
 }
 
+/**
+ * 计算模糊防露白的等比外扩倍率。
+ *
+ * 不用 inset 负值外扩：给宽高加同样的绝对像素会改变容器宽高比，cover 的缩放依据
+ * 随之改变，百分比 background-position 跟着漂——表现为「调模糊时背景先左移」。
+ * 等比 scale 以元素中心为锚点，cover 与定位的计算基准不变，只放大渲染结果。
+ *
+ * 每边需外扩约 2×blur 才盖住模糊扩散；scale 以视口短边为基准，宽高两向都够用。
+ * contain 铺法的底布模糊固定 44px，另加 48px 余量，故单独一个倍率。
+ */
+export function updateBackgroundOverscan(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const style = document.documentElement.style;
+  const blur = Number.parseFloat(style.getPropertyValue('--kk-bg-blur')) || 0;
+  const base = Math.max(1, Math.min(window.innerWidth, window.innerHeight));
+  style.setProperty('--kk-bg-overscan', String(1 + (4 * blur) / base));
+  style.setProperty('--kk-bg-overscan-soft', String(1 + (2 * (48 + 2 * blur)) / base));
+}
+
+let overscanListenerReady = false;
+
+function ensureOverscanListener(): void {
+  if (overscanListenerReady || typeof window === 'undefined') return;
+  overscanListenerReady = true;
+  window.addEventListener('resize', updateBackgroundOverscan, { passive: true });
+}
+
 /** 数值类外观：动效速度、卡片透明度、组件模糊、两套配色。登录页也可安全应用 */
 export function applyAppearanceTokens(state: AppearanceState): void {
   if (typeof document === 'undefined') return;
   const { style } = document.documentElement;
   const settings = state;
   const dark = isDarkPreset(state);
+  /*
+   * glisse 玻璃的深/浅取值读 data-theme（不再是 prefers-color-scheme）。
+   * 本项目的深浅由背景预设决定：波浪 = 暗，其余 = 浅。同步到这里，
+   * 玻璃组件就跟项目主题走同一根线，不跟系统设置跳。
+   */
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   const speed = clamp('uiSpeed', settings.uiSpeed);
   // 速度是倍率，时长要取倒数：2× 速度 = 一半时长
   style.setProperty('--kk-motion', String(Math.round((1 / speed) * 1000) / 1000));
@@ -946,8 +981,18 @@ export function applyAppearanceTokens(state: AppearanceState): void {
   style.setProperty('--kk-blur', `${clamp('cardBlur', settings.cardBlur)}px`);
   style.setProperty('--kk-card2-alpha', String(clamp('card2Opacity', settings.card2Opacity)));
   style.setProperty('--kk-blur2', `${clamp('card2Blur', settings.card2Blur)}px`);
-  style.setProperty('--kk-shadow-alpha', String(clamp('cardShadow', settings.cardShadow)));
+  const shadow = clamp('cardShadow', settings.cardShadow);
+  /*
+   * 阴影透明度完全由「阴影透明度」滑块控制，不再随卡片透明度衰减。
+   * 之前这里按 cardOpacity / 出厂 alpha 做线性衰减：卡片透明度下限放宽到 0
+   * 后，一旦把卡片透明度调到 0，衰减系数就是 0，阴影被乘成 0，阴影滑块
+   * 怎么拖都看不见——两个本应独立的外观维度被隐式耦合，等于配置失效。
+   * 阴影自带 0 档（关闭），不想要阴影时把滑块拖到 0 即可，无需间接联动。
+   */
+  style.setProperty('--kk-shadow-alpha', String(shadow));
   style.setProperty('--kk-bg-blur', `${clamp('backgroundBlur', settings.backgroundBlur)}px`);
+  updateBackgroundOverscan();
+  ensureOverscanListener();
 
   // 三个角色各一组 HSV，换算到 HSL 后下发；色阶与硬编码色都由这些变量派生
   for (const role of COLOR_ROLES) {

@@ -1,131 +1,55 @@
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
-import { Plus, Check, ArrowUpDown } from 'lucide-react';
-import { api } from '@/lib/api';
+import { Check, ChevronDown } from 'lucide-react';
+import { AppMenu, type MenuEntry, type TriggerSize } from '@/components/glisse-menu';
+import { setPerfMode } from '@/lib/device-tier';
 import { applyAppearanceTokens, DEFAULT_APPEARANCE_STATE } from '@/lib/appearance';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
-} from '@/components/ui/dropdown-menu';
-import DashboardPage from '@/pages/DashboardPage';
-// 样式走 packages/web/dist 已构建好的 CSS（探针不重复跑 Tailwind，见 index.html 的 app.css）
 import '@/lib/i18n';
 import '@/lib/i18n-dict/register';
 
-/* 启用「全局字体」渐变：浅紫 → 粉，最容易看出哪些字没跟上 */
-applyAppearanceTokens({
-  ...DEFAULT_APPEARANCE_STATE,
-  inkGradient: 'linear-gradient(90deg, #8b5cf6 0%, #ec4899 100%)',
-});
+try { localStorage.setItem('kk-perf-mode', 'normal'); } catch { /* noop */ }
+setPerfMode('normal');
+applyAppearanceTokens(DEFAULT_APPEARANCE_STATE);
 
-// —— 假数据：让总览页有内容可看 ——
-const conns = [
-  {
-    id: 'c1', name: '主连接 · 正向 WS', type: 'onebot', mode: 'forward',
-    enable: true, connected: true, listenUrl: 'ws://127.0.0.1:6700',
-    modeLabel: '正向 WebSocket', typeLabel: 'OneBot', reconnectAttempts: 0,
-  },
-  {
-    id: 'c2', name: '备用 · 反向 WS', type: 'onebot', mode: 'reverse',
-    enable: true, connected: false, listenUrl: 'ws://127.0.0.1:6701',
-    modeLabel: '反向 WebSocket', typeLabel: 'OneBot', reconnectAttempts: 3,
-    lastError: '连接失败',
-  },
-];
+const versionItems: MenuEntry[] = [
+  { version: '1.9.4', channel: 'stable', name: 'v1.9.4-release', date: '2026-12-01', active: true },
+  { version: '2.0.0-beta.3', channel: 'beta', name: 'v2.0.0-beta.3', date: '2026-12-08', active: false },
+  { version: '2.0.0-alpha.1', channel: 'alpha', name: '预览通道', date: '2026-11-20', active: false },
+  { version: '1.9.3', channel: 'stable', name: '', date: '2026-10-12', active: false },
+].map((v) => ({
+  label: (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span title={`v${v.version}`} className="min-w-0 break-all text-xs font-semibold tabular-nums text-slate-700">v{v.version}</span>
+          {v.channel !== 'stable' ? <span className="inline-flex shrink-0 items-center rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none text-amber-700">{v.channel}</span> : null}
+          {v.active ? <span className="shrink-0 rounded bg-white/45 px-1 py-px text-[10px] font-semibold leading-none text-slate-600">当前</span> : null}
+        </span>
+        {v.name ? <span className="block truncate text-[11px] text-slate-500">{v.name}</span> : null}
+      </span>
+      <span className="ml-auto shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">{v.date}</span>
+    </span>
+  ),
+  icon: <Check className={`h-4 w-4 ${v.active ? 'opacity-100' : 'opacity-0'}`} />,
+}));
 
-const metrics = {
-  time: Date.now(),
-  uptimeSec: 3600,
-  systemUptimeSec: 72000,
-  frameworkVersion: '0.7.1-beta.2',
-  host: {
-    hostname: 'KAKAKE-PC', platform: 'win32', platformLabel: 'Windows', runtime: 'windows',
-    release: '10.0.26100', arch: 'x64', type: 'Windows_NT', nodeVersion: 'v22.22.2',
-  },
-  cpu: {
-    processPercent: 3.2, systemPercent: 27.5, perCore: [30, 22, 41, 18, 26, 33, 20, 25],
-    cores: 8, coresOnline: 8, model: 'Intel Core i7', speedMHz: 3200,
-  },
-  memory: {
-    processPercent: 4.1, processRssBytes: 200 * 1024 * 1024, processHeapUsedBytes: 90 * 1024 * 1024,
-    nodeRssBytes: 210 * 1024 * 1024, nodePercent: 4.3, nodeHeapUsedBytes: 95 * 1024 * 1024,
-    systemUsedBytes: 12 * 1024 ** 3, systemTotalBytes: 32 * 1024 ** 3, systemPercent: 37.5,
-  },
-  disk: {
-    usedPercent: 62, usedBytes: 620 * 1024 ** 3, totalBytes: 1024 * 1024 ** 3,
-    freeBytes: 404 * 1024 ** 3, path: 'C:\\',
-  },
-  disks: [
-    { usedPercent: 62, usedBytes: 620 * 1024 ** 3, totalBytes: 1024 * 1024 ** 3, freeBytes: 404 * 1024 ** 3, path: 'C:\\' },
-    { usedPercent: 41, usedBytes: 410 * 1024 ** 3, totalBytes: 1024 * 1024 ** 3, freeBytes: 614 * 1024 ** 3, path: 'D:\\' },
-  ],
-};
+const linkSize: TriggerSize = { width: 'auto', height: 'auto', paddingX: '0.25rem', radius: '0.375rem', fontSize: '0.75rem', gap: '0.25rem' };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const a = api as any;
-a.status = async () => ({
-  framework: 'kakake', version: '0.7.1-beta.2',
-  connections: conns,
-  plugins: [{ id: 'p1', loaded: true, enable: true }, { id: 'p2', loaded: false, enable: true }],
-});
-a.systemMetrics = async () => metrics;
-a.systemMetricsLive = async () => ({
-  time: Date.now(),
-  cpu: { systemPercent: 27.5, processPercent: 3.2 },
-  memory: { systemPercent: 37.5, systemUsedBytes: metrics.memory.systemUsedBytes, systemTotalBytes: metrics.memory.systemTotalBytes, nodePercent: 4.3, nodeRssBytes: metrics.memory.nodeRssBytes, nodeHeapUsedBytes: metrics.memory.nodeHeapUsedBytes },
-});
-
-const SORTS = [
-  { id: 'default', label: '默认排序' },
-  { id: 'updated', label: '最近更新' },
-  { id: 'downloads', label: '下载次数' },
-  { id: 'views', label: '浏览最多' },
-];
-
-function Probe() {
+function App() {
   return (
-    <div className="kk-ambient" style={{ minHeight: '100vh', padding: 24 }}>
-      <MemoryRouter>
-        {/* ① 总览界面 */}
-        <section data-probe="overview">
-          <DashboardPage />
-        </section>
-
-        {/* ② 插件市场的排序下拉 */}
-        <section data-probe="store-sort" style={{ marginTop: 32 }}>
-          <p className="mb-2 text-xs font-semibold">② 插件市场 · 排序方式</p>
-          <DropdownMenu open>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600">
-                <ArrowUpDown className="h-4 w-4" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="min-w-[11rem]">
-              {SORTS.map((opt, i) => (
-                <DropdownMenuItem key={opt.id} className={i === 1 ? 'bg-white/45 font-medium text-teal-800' : ''}>
-                  <Check className={i === 1 ? 'h-4 w-4 opacity-100' : 'h-4 w-4 opacity-0'} />
-                  {opt.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </section>
-
-        {/* ③ 开发平台「添加账号」按钮 */}
-        <section data-probe="op-add" style={{ marginTop: 220 }}>
-          <p className="mb-2 text-xs font-semibold">③ 开发平台 · 添加账号</p>
-          <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm">
-              <Plus className="h-4 w-4" /> 添加账号
-            </Button>
-            <Button size="sm">
-              <Plus className="h-4 w-4" /> 登记 / 接入账号
-            </Button>
-          </div>
-        </section>
-      </MemoryRouter>
+    <div style={{ padding: 40, background: 'linear-gradient(135deg,#dbeafe,#fae8ff)', minHeight: '100vh' }}>
+      <div
+        className="kk-update-surface no-scrollbar"
+        style={{ position: 'fixed', top: 120, left: 120, width: 340, maxHeight: 'min(80dvh, 40rem)', overflowY: 'auto', borderRadius: 16, padding: 16, border: '1px solid rgba(255,255,255,.5)', background: 'rgba(255,255,255,.55)', backdropFilter: 'blur(20px)' }}
+      >
+        <div style={{ fontSize: 13, marginBottom: 30 }}>检查更新 · 版本对比区占位</div>
+        <div style={{ display: 'flex', gap: 12, borderTop: '1px solid rgba(255,255,255,.5)', paddingTop: 10 }}>
+          <span style={{ fontSize: 12, color: '#0f766e' }}>查看发布说明</span>
+          <AppMenu bare triggerSize={linkSize} aria-label="选择其他版本" className="kk-uc-version-menu" contentClassName="w-[300px]" trigger={<><span style={{ fontSize: 12, color: '#475569' }}>选择其他版本</span><ChevronDown className="h-3 w-3" /></>} items={versionItems} maxHeightClass="max-h-[320px]" />
+        </div>
+        <div style={{ height: 260 }} />
+      </div>
     </div>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Probe />);
+createRoot(document.getElementById('root')!).render(<App />);

@@ -52,7 +52,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { AppearancePanel } from '@/components/appearance-panel';
 import { BackgroundPresetPanel } from '@/components/background-preset-panel';
-import type { BackgroundPreview } from '@/components/background-picker';
+import type { BackgroundPreview, BackgroundUploadProgress } from '@/components/background-picker';
 import { ColorPanel } from '@/components/color-panel';
 import { CursorPanel } from '@/components/cursor-panel';
 import { useTestFeatureEnabled } from '@/hooks/use-test-feature';
@@ -730,6 +730,16 @@ function AppearanceSection() {
   const appearanceCacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 还在上传中的背景方向：其本地预览不能被其他外观提交回收 */
   const pendingUploads = useRef(new Set<BackgroundOrientation>());
+  /** 各方向的真实上传进度（XHR upload.onprogress），null = 没在传 */
+  const [bgUploads, setBgUploads] = useState<Record<BackgroundOrientation, BackgroundUploadProgress | null>>(() => ({
+    portrait: null,
+    landscape: null,
+  }));
+  /** 上一样本的时间与字节，用来把累计字节换成瞬时速度 */
+  const uploadSampleRef = useRef<Record<BackgroundOrientation, { loaded: number; at: number } | null>>({
+    portrait: null,
+    landscape: null,
+  });
 
   useEffect(() => {
     api.appearance
@@ -857,14 +867,40 @@ function AppearanceSection() {
       return { ...prev, [orientation]: { file, remove: false, url: URL.createObjectURL(file) } };
     });
     pendingUploads.current.add(orientation);
+    uploadSampleRef.current[orientation] = { loaded: 0, at: performance.now() };
+    setBgUploads((prev) => ({
+      ...prev,
+      [orientation]: { loaded: 0, total: file.size, percent: 0, speed: 0 },
+    }));
     void (async () => {
       try {
-        const r = await api.appearance.uploadBackground(orientation, file);
+        const r = await api.appearance.uploadBackground(orientation, file, (loaded, total) => {
+          const now = performance.now();
+          const sample = uploadSampleRef.current[orientation];
+          // 速度 = 相邻两次 progress 的字节增量 / 时间差；首帧没有样本，先显示 0
+          const speed = sample && now > sample.at
+            ? Math.max(0, ((loaded - sample.loaded) * 1000) / (now - sample.at))
+            : 0;
+          uploadSampleRef.current[orientation] = { loaded, at: now };
+          setBgUploads((prev) => ({
+            ...prev,
+            [orientation]: {
+              loaded,
+              total,
+              percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0,
+              speed,
+            },
+          }));
+        });
         if (!r.ok) throw new Error(r.message || '背景图上传失败');
         pendingUploads.current.delete(orientation);
+        uploadSampleRef.current[orientation] = null;
+        setBgUploads((prev) => ({ ...prev, [orientation]: null }));
         if (r.appearance) commitAppearance(r.appearance);
       } catch (e) {
         pendingUploads.current.delete(orientation);
+        uploadSampleRef.current[orientation] = null;
+        setBgUploads((prev) => ({ ...prev, [orientation]: null }));
         toast.error(errText(e) || t('settings.bgUploadFailed'));
         // 只清失败这一个方向（另一个方向可能还在上传），并回收它的预览 URL
         setBgDrafts((prev) => {
@@ -1023,6 +1059,7 @@ function AppearanceSection() {
           onChange={pushAppearance}
           onPickBackground={pickBackground}
           onClearBackground={clearBackground}
+          uploadProgress={bgUploads}
           bgFit={appearance.bgFit}
           onChangeBgFit={changeBackgroundFit}
         />

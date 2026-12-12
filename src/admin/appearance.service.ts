@@ -439,9 +439,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
 /** [最小值, 最大值, 保留小数位]，与前端滑动条区间保持一致 */
 const RANGES: Record<keyof AppearanceSettings, [number, number, number]> = {
   uiSpeed: [0.5, 2.5, 2],
-  cardOpacity: [0.05, 0.85, 2],
+  // 透明度下限 0（与前端 APPEARANCE_RANGES 一致）：完全透明，不再夹回 5%
+  cardOpacity: [0, 0.85, 2],
   cardBlur: [0, 40, 0],
-  card2Opacity: [0.05, 0.85, 2],
+  card2Opacity: [0, 0.85, 2],
   card2Blur: [0, 40, 0],
   // 上限 0.35 = 前端 CARD_SHADOW_MAX（设置里的 100%）：0.4 太浓、0.2 太淡，折中
   cardShadow: [0, 0.35, 3],

@@ -1,4 +1,5 @@
 import os from 'node:os';
+import path from 'node:path';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import { PATHS } from '../paths.js';
@@ -13,6 +14,7 @@ import {
   getPhysicalCpuCount,
   getRuntimeKind,
   IS_ANDROID,
+  IS_TERMUX,
 } from './runtime-env.js';
 import { collectProcessTreeMemory } from './process-tree.js';
 
@@ -86,22 +88,29 @@ export type SystemMetrics = {
     systemTotalBytes: number;
     systemPercent: number;
   };
-  disk: {
-    /** 项目所在卷已用百分比 */
-    usedPercent: number;
-    usedBytes: number;
-    totalBytes: number;
-    freeBytes: number;
-    path: string;
-  };
+  disk: DiskUsage;
   /** 机器上枚举到的所有卷（Windows 为各盘符；其它平台通常仅项目所在卷） */
-  disks: {
-    usedPercent: number;
-    usedBytes: number;
-    totalBytes: number;
-    freeBytes: number;
-    path: string;
-  }[];
+  disks: DiskUsage[];
+  /**
+   * 咔咔珂自身占用的磁盘空间（源码版整个项目目录 / EXE 版程序+数据目录 /
+   * Android 版另含 /storage/emulated/0/kakake 共享存储）。
+   * 异步低频计算，首轮或计算失败时为 0；这是后台增量数据，不阻塞指标轮询。
+   */
+  appFootprint: {
+    bytes: number;
+    /** 计算是否完成（false 表示仍在后台统计，bytes 暂为 0） */
+    ready: boolean;
+  };
+};
+
+/** 单个卷的用量；appBytes 是咔咔珂在该卷上占用的字节数（总占用按挂载点分摊） */
+export type DiskUsage = {
+  usedPercent: number;
+  usedBytes: number;
+  totalBytes: number;
+  freeBytes: number;
+  path: string;
+  appBytes: number;
 };
 
 let prevCpu: number | NodeJS.CpuUsage = process.cpuUsage();
@@ -231,7 +240,7 @@ function sampledPerCorePercent(): number[] {
   return out;
 }
 
-async function sampleDiskAt(rootPath: string): Promise<SystemMetrics['disk'] | null> {
+async function sampleDiskAt(rootPath: string): Promise<DiskUsage | null> {
   try {
     const s = await fs.statfs(rootPath);
     const bsize = Number(s.bsize || 0);
@@ -242,16 +251,16 @@ async function sampleDiskAt(rootPath: string): Promise<SystemMetrics['disk'] | n
     const freeBytes = bavail * bsize;
     const usedBytes = Math.max(0, totalBytes - freeBytes);
     const usedPercent = clampPercent((usedBytes / totalBytes) * 100);
-    return { usedPercent, usedBytes, totalBytes, freeBytes, path: rootPath };
+    return { usedPercent, usedBytes, totalBytes, freeBytes, path: rootPath, appBytes: 0 };
   } catch {
     return null;
   }
 }
 
-async function sampleDisk(rootPath: string): Promise<SystemMetrics['disk']> {
+async function sampleDisk(rootPath: string): Promise<DiskUsage> {
   const d = await sampleDiskAt(rootPath);
   if (d) return d;
-  return { usedPercent: 0, usedBytes: 0, totalBytes: 0, freeBytes: 0, path: rootPath };
+  return { usedPercent: 0, usedBytes: 0, totalBytes: 0, freeBytes: 0, path: rootPath, appBytes: 0 };
 }
 
 /**
@@ -259,7 +268,7 @@ async function sampleDisk(rootPath: string): Promise<SystemMetrics['disk']> {
  * 排除 tmpfs/proc/sysfs/overlay/cgroup 等伪文件系统与 snap 只读镜像。
  * 同一设备的多个挂载点（bind / 子卷）只保留挂载点最短的那个，避免重复计量。
  */
-async function sampleLinuxDisks(): Promise<SystemMetrics['disk'][]> {
+async function sampleLinuxDisks(): Promise<DiskUsage[]> {
   let raw: string;
   try {
     raw = await fs.readFile('/proc/mounts', 'utf-8');
@@ -287,7 +296,7 @@ async function sampleLinuxDisks(): Promise<SystemMetrics['disk'][]> {
   }
   const mountpoints = [...byDevice.values()];
   const sampled = await Promise.all(mountpoints.map((p) => sampleDiskAt(p)));
-  const disks = sampled.filter((d): d is SystemMetrics['disk'] => d != null && d.totalBytes > 0);
+  const disks = sampled.filter((d): d is DiskUsage => d != null && d.totalBytes > 0);
   // 根卷排最前，其余按挂载路径排序
   disks.sort((a, b) => {
     if (a.path === '/') return -1;
@@ -301,7 +310,7 @@ async function sampleLinuxDisks(): Promise<SystemMetrics['disk'][]> {
  * macOS：项目所在根卷 + /Volumes 下挂载的其它卷（外接盘 / 数据盘）。
  * APFS 同容器会给出相同容量，按「总量+可用」签名去重。
  */
-async function sampleMacDisks(rootPath: string): Promise<SystemMetrics['disk'][]> {
+async function sampleMacDisks(rootPath: string): Promise<DiskUsage[]> {
   const paths = new Set<string>(['/', rootPath]);
   try {
     for (const name of await fs.readdir('/Volumes')) paths.add(`/Volumes/${name}`);
@@ -309,9 +318,9 @@ async function sampleMacDisks(rootPath: string): Promise<SystemMetrics['disk'][]
     /* 没有 /Volumes 或读不到就只看根卷 */
   }
   const sampled = await Promise.all([...paths].map((p) => sampleDiskAt(p)));
-  const disks = sampled.filter((d): d is SystemMetrics['disk'] => d != null && d.totalBytes > 0);
+  const disks = sampled.filter((d): d is DiskUsage => d != null && d.totalBytes > 0);
   const seen = new Set<string>();
-  const unique: SystemMetrics['disk'][] = [];
+  const unique: DiskUsage[] = [];
   for (const d of disks) {
     const sig = `${d.totalBytes}:${d.freeBytes}`;
     if (seen.has(sig)) continue;
@@ -338,14 +347,14 @@ async function sampleMacDisks(rootPath: string): Promise<SystemMetrics['disk'][]
  * 避免指标轮询（前端 2s 一次）在 Windows 上每轮对全部盘符逐个 statfs。
  * 项目所在卷（sampleDisk）不走此缓存，保持实时。
  */
-let disksCache: { at: number; value: SystemMetrics['disk'][] } | null = null;
+let disksCache: { at: number; value: DiskUsage[] } | null = null;
 const DISKS_CACHE_TTL_MS = 10_000;
 
-async function sampleAllDisksUncached(platform: string, rootPath: string): Promise<SystemMetrics['disk'][]> {
+async function sampleAllDisksUncached(platform: string, rootPath: string): Promise<DiskUsage[]> {
   if (platform === 'win32') {
     const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
     const results = await Promise.all(letters.map((l) => sampleDiskAt(`${l}:\\`)));
-    const disks = results.filter((d): d is SystemMetrics['disk'] => d != null);
+    const disks = results.filter((d): d is DiskUsage => d != null);
     // 盘符排序，C: 在前
     disks.sort((a, b) => a.path.localeCompare(b.path));
     if (disks.length > 0) return disks;
@@ -360,12 +369,148 @@ async function sampleAllDisksUncached(platform: string, rootPath: string): Promi
   return [root];
 }
 
-async function sampleAllDisks(platform: string, rootPath: string): Promise<SystemMetrics['disk'][]> {
+async function sampleAllDisks(platform: string, rootPath: string): Promise<DiskUsage[]> {
   const now = Date.now();
   if (disksCache && now - disksCache.at < DISKS_CACHE_TTL_MS) return disksCache.value;
   const value = await sampleAllDisksUncached(platform, rootPath);
   disksCache = { at: now, value };
   return value;
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * 咔咔珂自身占用（app footprint）
+ *
+ * 这是「整个 kakake 属于自己」的磁盘占用，与系统盘的 used/free 是两套口径：
+ *  - 源码版：整个项目目录 PATHS.root（含 data / plugins / node_modules 等）。
+ *  - EXE 版：程序目录 ROOT_DIR + 数据目录 DATA_ROOT（exe 被启动时所在目录），
+ *    两者可能在不同盘，按盘分别统计后分摊。
+ *  - Android 版：程序目录 + 共享存储 /storage/emulated/0/kakake
+ *    （data 软链到共享存储、downloads、sharp 依赖等外部储存都算进来）。
+ *
+ * 递归 stat 整个 node_modules 极慢（实测 Git Bash 下数分钟），所以：
+ *  1) 只在后台低频计算一次，结果缓存 FOOTPRINT_TTL_MS（5 分钟）；
+ *  2) 首次未算完时返回 ready=false / bytes=0，绝不阻塞 system/metrics 轮询；
+ *  3) 单实例互斥（inflight），避免并发重复扫描；
+ *  4) 单个目录超时 / 权限错误都被吞掉，不影响主指标。
+ * ────────────────────────────────────────────────────────────────────────── */
+
+const FOOTPRINT_TTL_MS = 5 * 60 * 1000;
+/** 单棵目录树的扫描预算：超时即放弃该根目录（避免慢盘卡住后台） */
+const FOOTPRINT_SCAN_BUDGET_MS = 60 * 1000;
+
+type FootprintCache = {
+  ready: boolean;
+  bytes: number;
+  /** 归一化挂载点 -> 该盘上属于 kakake 的字节数 */
+  byMount: Map<string, number>;
+  at: number;
+};
+let footprintCache: FootprintCache = { ready: false, bytes: 0, byMount: new Map(), at: 0 };
+let footprintInflight: Promise<void> | null = null;
+
+/** 归一化盘符/挂载点，用于把占用分摊到 disks 里的对应卷 */
+function normalizeMount(p: string): string {
+  const r = path.resolve(p).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
+
+/** 两个路径是否同一目录或父子关系（用于去除重复的根目录） */
+function isSameOrInside(child: string, parent: string): boolean {
+  const c = normalizeMount(child);
+  const p = normalizeMount(parent);
+  return c === p || c.startsWith(`${p}/`) || c.startsWith(`${p}\\`);
+}
+
+/** 收集需要统计的根目录，去掉被其它根包含的子目录，避免重复计量 */
+function footprintRoots(): string[] {
+  const roots = [PATHS.root];
+  // EXE 版：数据目录可能与程序目录不同盘，单独计入
+  if (PATHS.dataRoot && !isSameOrInside(PATHS.dataRoot, PATHS.root)) roots.push(PATHS.dataRoot);
+  // Android：共享存储里的 kakake 目录（data 软链目标 / downloads / 外部依赖）
+  if (IS_ANDROID || IS_TERMUX) {
+    const shared = '/storage/emulated/0/kakake';
+    if (fsSync.existsSync(shared) && !roots.some((r) => isSameOrInside(shared, r))) roots.push(shared);
+  }
+  // 去掉被更上层根目录包含的项（例如 dataRoot 就在 root 内）
+  return roots.filter((r, i) => !roots.some((other, j) => j !== i && isSameOrInside(r, other)));
+}
+
+/** 递归累加目录字节数；符号链接不跟随（Android data 软链指向共享存储，跟了会重复计量） */
+async function walkDirBytes(dir: string, deadline: number): Promise<number> {
+  if (Date.now() > deadline) return 0;
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let sum = 0;
+  for (const e of entries) {
+    if (Date.now() > deadline) break;
+    const full = path.join(dir, e.name);
+    try {
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) {
+        sum += await walkDirBytes(full, deadline);
+      } else if (e.isFile()) {
+        const st = await fs.stat(full);
+        sum += Number(st.size) || 0;
+      }
+    } catch {
+      /* 权限 / 竞态：跳过该条目 */
+    }
+  }
+  return sum;
+}
+
+/** 把一个根目录的占用归到它所在的挂载点 */
+function mountForPath(root: string, disks: DiskUsage[]): string | null {
+  const norm = normalizeMount(root);
+  let best: string | null = null;
+  let bestLen = -1;
+  for (const d of disks) {
+    const mp = normalizeMount(d.path);
+    // 取最长匹配挂载点（例如 / 与 /data 同时命中时归到 /data）
+    if ((norm === mp || norm.startsWith(`${mp}/`) || norm.startsWith(`${mp}\\`)) && mp.length > bestLen) {
+      best = mp;
+      bestLen = mp.length;
+    }
+  }
+  return best;
+}
+
+/** 后台重算 footprint（互斥 + 缓存），不 await 也能工作 */
+function scheduleFootprint(disks: DiskUsage[]): void {
+  const now = Date.now();
+  if (footprintInflight || (footprintCache.ready && now - footprintCache.at < FOOTPRINT_TTL_MS)) return;
+  const roots = footprintRoots();
+  footprintInflight = (async () => {
+    const byMount = new Map<string, number>();
+    let bytes = 0;
+    for (const root of roots) {
+      const size = await walkDirBytes(root, Date.now() + FOOTPRINT_SCAN_BUDGET_MS);
+      bytes += size;
+      const mp = mountForPath(root, disks);
+      if (mp) byMount.set(mp, (byMount.get(mp) ?? 0) + size);
+    }
+    footprintCache = { ready: true, bytes, byMount, at: Date.now() };
+  })()
+    .catch(() => {
+      /* 后台统计失败：保持 ready=false，下次轮询再试 */
+    })
+    .finally(() => {
+      footprintInflight = null;
+    });
+}
+
+/** 把缓存里的 footprint 分摊到本轮的 disks/disk 上（同步，无 IO） */
+function applyFootprint(disk: DiskUsage, disks: DiskUsage[]): SystemMetrics['appFootprint'] {
+  scheduleFootprint(disks);
+  for (const d of [disk, ...disks]) {
+    const mp = normalizeMount(d.path);
+    d.appBytes = footprintCache.byMount.get(mp) ?? 0;
+  }
+  return { ready: footprintCache.ready, bytes: footprintCache.bytes };
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -498,6 +643,7 @@ export async function collectSystemMetrics(): Promise<SystemMetrics> {
 
   const disk = await sampleDisk(PATHS.root);
   const disks = await sampleAllDisks(platform, PATHS.root);
+  const appFootprint = applyFootprint(disk, disks);
 
   return {
     time: Date.now(),
@@ -540,5 +686,6 @@ export async function collectSystemMetrics(): Promise<SystemMetrics> {
     },
     disk,
     disks,
+    appFootprint,
   };
 }

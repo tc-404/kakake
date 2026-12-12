@@ -18,6 +18,21 @@ const ORIENTATION_LABEL_KEY: Record<BackgroundOrientation, string> = {
   landscape: 'settings.bgLandscape',
 };
 
+/** 一次上传的实时进度；speed 单位是字节/秒，null 表示没在传 */
+export interface BackgroundUploadProgress {
+  loaded: number;
+  total: number;
+  /** 0–100 */
+  percent: number;
+  speed: number;
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${Math.max(0, Math.round(n))} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
 /** 选择器卡片里正在展示的那份预览：本地草稿或已保存资源 */
 export interface BackgroundPreview {
   url: string;
@@ -35,6 +50,7 @@ function BackgroundCard({
   preview,
   disabled,
   selected,
+  progress,
   onPick,
   onClear,
   onLongPress,
@@ -43,6 +59,7 @@ function BackgroundCard({
   preview: BackgroundPreview | null;
   disabled?: boolean;
   selected?: boolean;
+  progress: BackgroundUploadProgress | null;
   onPick: (file: File) => void;
   onClear: () => void;
   onLongPress?: (orientation: BackgroundOrientation) => void;
@@ -64,7 +81,7 @@ function BackgroundCard({
   };
 
   const startPress = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (disabled || !preview || !onLongPress) return;
+    if (disabled || progress || !preview || !onLongPress) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     clearPress();
     longPressAt.current = 0;
@@ -99,7 +116,8 @@ function BackgroundCard({
   }, []);
 
   const accept = (file: File | undefined | null) => {
-    if (!file) return;
+    // 上传中不接受第二次选择：同一方向并发两路上传会让进度和结果互相覆盖
+    if (!file || progress) return;
     if (!isSupportedBackgroundFile(file)) {
       toast.error(t('settings.bgUnsupported'));
       return;
@@ -113,7 +131,7 @@ function BackgroundCard({
   };
 
   const openPicker = () => {
-    if (disabled) return;
+    if (disabled || progress) return;
     inputRef.current?.click();
   };
 
@@ -122,7 +140,8 @@ function BackgroundCard({
       role="button"
       tabIndex={disabled ? -1 : 0}
       aria-label={label}
-      aria-disabled={disabled || undefined}
+      aria-disabled={disabled || !!progress || undefined}
+      aria-busy={!!progress || undefined}
       className={cn(
         'kk-bg-card h-[9.5rem] sm:h-[11.5rem]',
         SHAPE[orientation],
@@ -130,6 +149,7 @@ function BackgroundCard({
         dragOver && 'kk-bg-card--drop',
         selected && 'kk-bg-card--selected',
         arming && 'kk-bg-card--arming',
+        progress && 'kk-bg-card--uploading',
         disabled && 'pointer-events-none opacity-60',
       )}
       onClick={() => {
@@ -151,10 +171,11 @@ function BackgroundCard({
       }}
       onDragEnter={(e) => {
         e.preventDefault();
-        setDragOver(true);
+        if (!progress) setDragOver(true);
       }}
       onDragOver={(e) => {
         e.preventDefault();
+        if (progress) return;
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
         setDragOver(true);
       }}
@@ -189,7 +210,7 @@ function BackgroundCard({
         <Plus className="h-6 w-6" strokeWidth={2.4} />
       </span>
 
-      {preview ? (
+      {preview && !progress ? (
         <button
           type="button"
           aria-label={t('settings.bgRemoveAria', { label })}
@@ -202,6 +223,45 @@ function BackgroundCard({
         >
           <X className="h-3.5 w-3.5" />
         </button>
+      ) : null}
+
+      {progress ? (
+        <div
+          className="kk-bg-card__upload"
+          role="progressbar"
+          aria-label={t('settings.bgUploading')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress.percent}
+        >
+          <span className="kk-bg-card__upload-label">{t('settings.bgUploading')}</span>
+          {/* 竖屏卡只有约 85px 宽，百分比 / 速度 / 大小一律纵向堆叠，不并排 */}
+          <span className="kk-bg-card__upload-pct">{progress.percent}%</span>
+          {progress.percent >= 100 ? (
+            // 字节全发完了但服务端还在落盘：别让界面停在「100% + 上一次的速度」，
+            // 那看着就像卡死——这正是没有反馈时用户以为上传失败的场景。
+            <span className="kk-bg-card__upload-detail">{t('settings.bgProcessing')}</span>
+          ) : (
+            <>
+              <span className="kk-bg-card__upload-detail">
+                {progress.speed > 0
+                  ? progress.speed >= 1048576
+                    ? `${(progress.speed / 1048576).toFixed(1)} MB/s`
+                    : `${Math.max(1, Math.round(progress.speed / 1024))} KB/s`
+                  : t('settings.bgSpeedWait')}
+              </span>
+              <span className="kk-bg-card__upload-detail">
+                {formatBytes(progress.loaded)} / {formatBytes(progress.total)}
+              </span>
+            </>
+          )}
+          <span className="kk-bg-card__upload-track">
+            <span
+              className="kk-bg-card__upload-fill"
+              style={{ width: `${progress.percent}%` }}
+            />
+          </span>
+        </div>
       ) : null}
 
       <input
@@ -229,6 +289,7 @@ export function BackgroundPicker({
   previews,
   disabled,
   selected,
+  progress,
   onPick,
   onClear,
   onLongPress,
@@ -236,6 +297,7 @@ export function BackgroundPicker({
   previews: Record<BackgroundOrientation, BackgroundPreview | null>;
   disabled?: boolean;
   selected?: BackgroundOrientation | null;
+  progress: Record<BackgroundOrientation, BackgroundUploadProgress | null>;
   onPick: (orientation: BackgroundOrientation, file: File) => void;
   onClear: (orientation: BackgroundOrientation) => void;
   onLongPress?: (orientation: BackgroundOrientation) => void;
@@ -247,6 +309,7 @@ export function BackgroundPicker({
         preview={previews.portrait}
         disabled={disabled}
         selected={selected === 'portrait'}
+        progress={progress.portrait}
         onLongPress={onLongPress}
         onPick={(file) => onPick('portrait', file)}
         onClear={() => onClear('portrait')}
@@ -256,6 +319,7 @@ export function BackgroundPicker({
         preview={previews.landscape}
         disabled={disabled}
         selected={selected === 'landscape'}
+        progress={progress.landscape}
         onLongPress={onLongPress}
         onPick={(file) => onPick('landscape', file)}
         onClear={() => onClear('landscape')}

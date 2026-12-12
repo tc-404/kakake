@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { getPortalRoot } from '@/lib/portal-root';
 import {
+  Check,
   ChevronDown,
   DownloadCloud,
   ExternalLink,
@@ -21,6 +22,7 @@ import {
   Settings2,
   Zap,
 } from 'lucide-react';
+import { AppMenu, type MenuEntry, type TriggerSize } from '@/components/glisse-menu';
 import { toast } from 'sonner';
 import { api, type UpdateChannel, type UpdateStateResp, type UpdateVersionInfo } from '@/lib/api';
 import { openExternalUrl } from '@/lib/external-link';
@@ -333,10 +335,22 @@ function channelMeta(channel: UpdateChannel) {
   return CHANNEL_META[channel] ?? CHANNEL_META.unknown;
 }
 
-/** 正式版不打标签：没有标签就是正式版，BETA / RC / ALPHA 才需要提醒 */
-function ChannelTag({ channel, className }: { channel: UpdateChannel; className?: string }) {
+/**
+ * 通道标签。默认沿用旧约定：正式版不打标签（没标签即正式版），BETA / RC / ALPHA 提醒。
+ * 版本下拉列表传 showStable，给正式版也挂一个「正式」标，让每行通道一目了然——
+ * 列表里若只有预发布有标签，正式版反而像缺了信息。
+ */
+function ChannelTag({
+  channel,
+  className,
+  showStable = false,
+}: {
+  channel: UpdateChannel;
+  className?: string;
+  showStable?: boolean;
+}) {
   const t = useT();
-  if (channel === 'stable') return null;
+  if (channel === 'stable' && !showStable) return null;
   const meta = channelMeta(channel);
   return (
     <span
@@ -347,7 +361,7 @@ function ChannelTag({ channel, className }: { channel: UpdateChannel; className?
         className,
       )}
     >
-      {meta.label}
+      {channel === 'stable' ? t('uc.channelStableTag') : meta.label}
     </span>
   );
 }
@@ -512,88 +526,6 @@ function FloatingSelect({
   );
 }
 
-/** 版本选择浮层：从比较行的目标版本号、或底部「选择其他版本」打开 */
-function VersionPicker({
-  anchor,
-  versions,
-  current,
-  selectedTag,
-  onSelect,
-  onClose,
-}: {
-  anchor: HTMLElement;
-  versions: UpdateVersionInfo[];
-  current: string;
-  selectedTag: string;
-  onSelect: (tag: string) => void;
-  onClose: () => void;
-}) {
-  const t = useT();
-
-  return (
-    <NestedPanel anchor={anchor} onClose={onClose} width={300} label={t('uc.installVersion')}>
-      <div className="px-2 pb-1 pt-0.5 text-[11px] font-semibold text-slate-500">
-        {t('uc.installVersion')}
-      </div>
-      {versions.length === 0 ? (
-        <p className="px-2.5 py-3 text-center text-xs text-slate-500">{t('uc.noVersionHint')}</p>
-      ) : (
-        <div className="flex flex-col gap-1">
-          {versions.map((v) => {
-            const active = v.tag === selectedTag;
-            return (
-              <div key={v.tag}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => onSelect(v.tag)}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors',
-                    active ? 'bg-teal-500/15' : 'hover:bg-white/40',
-                  )}
-                >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'h-3 w-3 shrink-0 rounded-full border-2',
-                      active ? 'border-teal-500 bg-teal-500' : 'border-slate-300',
-                    )}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        title={`v${v.version}`}
-                        className="min-w-0 break-all text-xs font-semibold tabular-nums text-slate-700"
-                      >
-                        v{v.version}
-                      </span>
-                      <ChannelTag channel={v.channel} />
-                      {compareReleaseVersions(v.version, current) === 0 ? (
-                        <span className="shrink-0 rounded bg-white/45 px-1 py-px text-[10px] font-semibold leading-none text-slate-600">
-                          {t('uc.currentBadge')}
-                        </span>
-                      ) : null}
-                    </span>
-                    {v.name && v.name !== v.tag ? (
-                      <span className="block truncate text-[11px] text-slate-500">{v.name}</span>
-                    ) : null}
-                  </span>
-                  {fmtDate(v.publishedAt) ? (
-                    <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">
-                      {fmtDate(v.publishedAt)}
-                    </span>
-                  ) : null}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </NestedPanel>
-  );
-}
-
 /** 下载进度的字节数：只在安装进度块里用，避免为一个格式化再拉依赖 */
 function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0 B';
@@ -723,25 +655,59 @@ function UpdatePopover({
   const showInstall = !!selVersion && (hasUpdate || explicitVersion);
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
-
-  const closePicker = useCallback(() => {
-    const el = pickerAnchor;
-    setPickerAnchor(null);
-    requestAnimationFrame(() => el?.focus({ preventScroll: true }));
-  }, [pickerAnchor]);
-
-  const pickVersion = useCallback(
-    (tag: string) => {
-      setSelectedVersion(tag);
-      closePicker();
-    },
-    [closePicker],
-  );
 
   const resetTarget = useCallback(() => {
     setSelectedVersion('');
   }, []);
+
+  /*
+   * 版本列表：与插件市场「分类 / 排序」折叠菜单走同一套 AppMenu——
+   * 完整特效档渲染 glisse <Menu>（玻璃材质 + 生长动画 + 勾选态），低配档保留 Radix。
+   * 选中即由 glisse/Radix 自行关闭，这里只更新目标版本。
+   */
+  const versionItems: MenuEntry[] = versions.map((v) => {
+    const active = v.tag === selVersion?.tag;
+    const isCur = compareReleaseVersions(v.version, current) === 0;
+    const date = fmtDate(v.publishedAt);
+    return {
+      label: (
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span
+                title={`v${v.version}`}
+                className="min-w-0 break-all text-xs font-semibold tabular-nums text-slate-700"
+              >
+                v{v.version}
+              </span>
+              <ChannelTag channel={v.channel} showStable />
+              {isCur ? (
+                <span className="shrink-0 rounded bg-white/45 px-1 py-px text-[10px] font-semibold leading-none text-slate-600">
+                  {t('uc.currentBadge')}
+                </span>
+              ) : null}
+            </span>
+            {v.name && v.name !== v.tag ? (
+              <span className="block truncate text-[11px] text-slate-500">{v.name}</span>
+            ) : null}
+          </span>
+          {date ? (
+            <span className="ml-auto shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">{date}</span>
+          ) : null}
+        </span>
+      ),
+      icon: <Check className={cn('h-4 w-4', active ? 'opacity-100' : 'opacity-0')} />,
+      onSelect: () => setSelectedVersion(v.tag),
+    };
+  });
+  const versionTriggerSize: TriggerSize = {
+    width: 'auto', height: 'auto', paddingX: '0.25rem', radius: '0.375rem',
+    fontSize: '0.875rem', gap: '0.25rem',
+  };
+  const versionLinkTriggerSize: TriggerSize = {
+    width: 'auto', height: 'auto', paddingX: '0.25rem', radius: '0.375rem',
+    fontSize: '0.75rem', gap: '0.25rem',
+  };
 
   /* ---------- 在线安装（共享全局状态；就绪/风险弹窗由 UpdateInstallOverlay 负责） ---------- */
   const install = useInstallState();
@@ -934,20 +900,25 @@ function UpdatePopover({
               </div>
               <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
                 <span className="shrink-0 text-slate-400">→</span>
-                <button
-                  type="button"
-                  onClick={(e) => setPickerAnchor(e.currentTarget)}
-                  aria-haspopup="listbox"
-                  aria-expanded={!!pickerAnchor}
-                  title={`v${selVersion.version} · ${t('uc.chooseVersion')}`}
-                  className="-mx-1 inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-white/40 active:scale-[0.98]"
-                >
-                  <span className={cn('min-w-0 break-all font-bold', isDowngrade ? 'text-amber-700' : 'text-teal-700')}>
-                    v{selVersion.version}
-                  </span>
-                  <ChannelTag channel={selVersion.channel} />
-                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                </button>
+                <AppMenu
+                  bare
+                  escapeOverflow
+                  triggerSize={versionTriggerSize}
+                  aria-label={`v${selVersion.version} · ${t('uc.chooseVersion')}`}
+                  className="kk-uc-version-menu"
+                  contentClassName="w-[300px]"
+                  trigger={
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap">
+                      <span className={cn('min-w-0 break-all font-bold', isDowngrade ? 'text-amber-700' : 'text-teal-700')}>
+                        v{selVersion.version}
+                      </span>
+                      <ChannelTag channel={selVersion.channel} />
+                      <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                    </span>
+                  }
+                  items={versionItems}
+                  maxHeightClass="max-h-[320px]"
+                />
                 {isCustomTarget && !isReinstall ? (
                   <span
                     className={cn(
@@ -1125,18 +1096,22 @@ function UpdatePopover({
                   {t('uc.restoreRecommended')}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  disabled={versions.length === 0}
-                  onClick={(e) => setPickerAnchor(e.currentTarget)}
-                  aria-haspopup="listbox"
-                  aria-expanded={!!pickerAnchor}
-                  title={versions.length === 0 ? t('uc.noVersionData') : t('uc.chooseVersion')}
-                  className="inline-flex items-center gap-1 rounded px-1 py-1 text-[12px] font-medium text-slate-600 transition-colors hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {t('uc.chooseVersion')}
-                  <ChevronDown className="h-3 w-3" />
-                </button>
+                <AppMenu
+                  bare
+                  escapeOverflow
+                  triggerSize={versionLinkTriggerSize}
+                  aria-label={t('uc.chooseVersion')}
+                  className="kk-uc-version-menu"
+                  contentClassName="w-[300px]"
+                  trigger={
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                      {t('uc.chooseVersion')}
+                      <ChevronDown className="h-3 w-3 shrink-0" />
+                    </span>
+                  }
+                  items={versionItems.length ? versionItems : [{ label: t('uc.noVersionHint'), disabled: true }]}
+                  maxHeightClass="max-h-[320px]"
+                />
               )}
             </div>
           </div>
@@ -1310,17 +1285,6 @@ function UpdatePopover({
         </div>
         ) : null}
       </div>
-
-      {pickerAnchor ? (
-        <VersionPicker
-          anchor={pickerAnchor}
-          versions={versions}
-          current={current}
-          selectedTag={selVersion?.tag || ''}
-          onSelect={pickVersion}
-          onClose={closePicker}
-        />
-      ) : null}
     </>,
     getPortalRoot(),
   );

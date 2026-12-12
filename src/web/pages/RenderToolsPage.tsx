@@ -26,6 +26,7 @@ import { copyToClipboard } from '@/lib/clipboard';
 import { errText, svcText } from '@/lib/server-error';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 
 const UPDATE_MIRROR_KEY = 'kakake_update_mirror';
 function currentUpdateMirror(): string {
@@ -715,30 +716,17 @@ function BrowserCard({
               <p className="mb-1.5 text-xs font-medium">{t('render.mode.label')}</p>
               <ModeSelect value={setting.mode} onChange={(m) => onSetting({ mode: m })} t={t} />
               <p className="mt-1 text-[11px] text-slate-500">{modeDesc}</p>
-              {/* 无头模式归入「启动方式」组：紧凑整行开关条，消除原先与端口并排的空余 */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={setting.headless}
-                onClick={() => onSetting({ headless: !setting.headless })}
-                className="mt-2 flex w-full items-center gap-2 rounded-lg bg-black/5 px-3 py-2 text-left transition-colors hover:bg-black/10 motion-reduce:transition-none dark:bg-white/10 dark:hover:bg-white/15"
-              >
+              {/* 无头模式归入「启动方式」组：紧凑整行开关条，消除原先与端口并排的空余。
+                  用 label 包裹以保留整行点击，开关本体交给统一 Switch（完整特效档为 glisse 材质）。 */}
+              <label className="mt-2 flex w-full cursor-pointer items-center gap-2 rounded-lg bg-black/5 px-3 py-2 text-left transition-colors hover:bg-black/10 motion-reduce:transition-none dark:bg-white/10 dark:hover:bg-white/15">
                 <MonitorOff aria-hidden className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-300" />
                 <span className="min-w-0 flex-1 text-xs text-slate-600 dark:text-slate-200">{t('render.mode.headless')}</span>
-                <span
-                  className={cn(
-                    'relative h-5 w-9 shrink-0 rounded-full transition-colors motion-reduce:transition-none',
-                    setting.headless ? 'bg-[rgb(var(--kk-comp-rgb))]' : 'bg-slate-400/60',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform motion-reduce:transition-none',
-                      setting.headless ? 'translate-x-[18px]' : 'translate-x-0.5',
-                    )}
-                  />
-                </span>
-              </button>
+                <Switch
+                  checked={setting.headless}
+                  onCheckedChange={(v) => onSetting({ headless: v })}
+                  aria-label={t('render.mode.headless')}
+                />
+              </label>
             </div>
 
             {setting.mode === 'idle' ? (
@@ -968,8 +956,10 @@ export default function RenderToolsPage() {
     finally { setBusy(false); setStartingId(''); }
   };
 
+  // 根容器加横向留白：卡片 w-full 若贴着 overflow 容器的 padding box，
+  // 左右阴影会被齐根裁掉（渲染不完整）。px 留出扩散空间，纵向滚动不受影响。
   return (
-    <div className="no-scrollbar flex h-full min-h-0 w-full flex-col gap-6 overflow-auto pt-1 lg:gap-8">
+    <div className="no-scrollbar flex h-full min-h-0 w-full flex-col gap-6 overflow-auto px-3 pt-1 sm:px-4 lg:gap-8">
       <section>
         <SectionTitle title={t('render.section.image')} desc={t('render.section.image.desc')} />
         <SharpCard />

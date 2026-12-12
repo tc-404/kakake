@@ -1,0 +1,126 @@
+/*
+ * KnobValueBubble —— 按住滑动条时从圆球里浮起的那一滴。
+ *
+ * 只有一个圆形气泡（对齐用户要求：不要额外的「颈部」形状）。
+ * 位移 / 缩放 / 透明度由 knob-value-bubble.tsx 每帧写 transform，
+ * 这里只负责静态外观和初始隐藏；不设 transition，避免和弹簧打架。
+ *
+ * 宿主滑动条需要 position:relative，气泡 absolute 挂在里面；
+ * top 由组件按「圆球中心水平线」内联给出，left 固定 0，靠 translateX 定位。
+ */
+
+.kk-knob-bubble {
+  position: absolute;
+  left: 0;
+  /* 圆心落在 (0, top)：top 即圆球中心水平线，再用 -50% 把自身居中 */
+  margin-left: -19px;
+  margin-top: -19px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  /* 出厂隐藏：等弹簧把 lift 抬起来后再由 JS 写 opacity */
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+  transform-origin: 50% 100%;
+  will-change: transform, opacity;
+
+  color: rgb(var(--kk-glass-base));
+  background:
+    var(--kk-comp-gradient-strong, linear-gradient(135deg, rgb(var(--kk-comp-rgb) / 0.95), rgb(var(--kk-comp-alt-rgb, var(--kk-comp-rgb)) / 0.9)));
+  background-origin: border-box;
+  border: 1px solid rgb(var(--kk-hi-base) / 0.7);
+  box-shadow:
+    0 6px 16px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 1.1)),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
+}
+
+/* —— 自绘轨道（原生 Slider 的丝滑模式）——
+ * 原生 thumb 按 step 瞬移，一咔一咔。开启 showValueBubble 后原生轨道/拇指隐藏，
+ * 由这里的一层自绘轨道接手：fill 与 knob 由同一条弹簧每帧写宽度/位移，
+ * 跟指针连续走，而 value 仍按 step 离散提交。
+ */
+.kk-goo-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0.5rem;
+  margin-top: -0.25rem;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--kk-hi-base) / 0.6);
+  background: rgb(var(--kk-hi-base) / 0.38);
+  box-shadow: inset 0 1px 2px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.57));
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.kk-goo-track__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: inherit;
+  background:
+    var(--kk-comp-gradient-strong, linear-gradient(90deg, rgb(var(--kk-comp-rgb) / 0.9), rgb(var(--kk-comp-alt-rgb, var(--kk-comp-rgb)) / 0.85)));
+  will-change: width;
+}
+
+.kk-goo-track__knob {
+  position: absolute;
+  left: -9px;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: -0.575rem;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--kk-hi-base) / 0.85);
+  background: rgb(var(--kk-glass-base) / 0.92);
+  box-shadow:
+    0 2px 6px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.9)),
+    inset 0 1px 0 rgb(var(--kk-hi-base) / calc(var(--kk-shadow-alpha) * 6.43));
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* goo 模式下把原生 range 的轨道与拇指藏起来，但保留 input 本体接收指针/键盘 */
+.kk-slider.kk-slider--goo::-webkit-slider-runnable-track {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kk-slider.kk-slider--goo::-webkit-slider-thumb {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kk-slider.kk-slider--goo::-moz-range-track,
+.kk-slider.kk-slider--goo::-moz-range-progress {
+  background: transparent;
+  border-color: transparent;
+}
+
+.kk-slider.kk-slider--goo::-moz-range-thumb {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kk-knob-bubble__num {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  /* 数值始终清晰，不受气泡缩放时模糊影响 */
+  backface-visibility: hidden;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kk-knob-bubble {
+    /* 减少动效时组件直接给终态，这里只需保证没有残留位移 */
+    transition: none;
+  }
+}

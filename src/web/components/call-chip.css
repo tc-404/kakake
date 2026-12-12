@@ -44,7 +44,7 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  transition: transform 160ms var(--cc-ease-out);
+  transition: transform calc(160ms * var(--kk-motion)) var(--cc-ease-out);
 }
 
 .call-chip[data-status='error'] {
@@ -92,25 +92,25 @@
 
 /* 有外部实时进度时，每次更新只需一小段线性过渡把两段值接上，不要整体斜坡 */
 .call-chip[data-live][data-status='running'] .call-chip__fill {
-  transition: transform 140ms linear;
+  transition: transform calc(140ms * var(--kk-motion)) linear;
 }
 
 .call-chip[data-status='done'] .call-chip__fill {
   background-color: var(--cc-done);
   opacity: var(--cc-wash-opacity);
-  animation: cc-wash 420ms var(--cc-ease-out) 120ms both;
+  animation: cc-wash calc(420ms * var(--kk-motion)) var(--cc-ease-out) calc(120ms * var(--kk-motion)) both;
   transition:
-    transform 200ms var(--cc-ease-out),
-    background-color 120ms ease,
-    opacity 120ms ease;
+    transform calc(200ms * var(--kk-motion)) var(--cc-ease-out),
+    background-color calc(120ms * var(--kk-motion)) ease,
+    opacity calc(120ms * var(--kk-motion)) ease;
 }
 
 .call-chip[data-status='error'] .call-chip__fill {
   background-color: var(--cc-error);
   opacity: var(--cc-wash-opacity);
   transition:
-    background-color 200ms ease,
-    opacity 200ms ease;
+    background-color calc(200ms * var(--kk-motion)) ease,
+    opacity calc(200ms * var(--kk-motion)) ease;
 }
 
 /* 完成水波：从底部升起铺满整颗胶囊 */
@@ -148,17 +148,17 @@
   transform: none;
   filter: blur(0);
   transition:
-    opacity 240ms var(--cc-ease-out),
-    transform 240ms var(--cc-ease-out),
-    filter 240ms var(--cc-ease-out);
+    opacity calc(240ms * var(--kk-motion)) var(--cc-ease-out),
+    transform calc(240ms * var(--kk-motion)) var(--cc-ease-out),
+    filter calc(240ms * var(--kk-motion)) var(--cc-ease-out);
 }
 
 .call-chip__glyph[data-state='out'] {
   transform: translateY(-70%);
   transition:
-    opacity 160ms var(--cc-ease-out),
-    transform 160ms var(--cc-ease-out),
-    filter 160ms var(--cc-ease-out);
+    opacity calc(160ms * var(--kk-motion)) var(--cc-ease-out),
+    transform calc(160ms * var(--kk-motion)) var(--cc-ease-out),
+    filter calc(160ms * var(--kk-motion)) var(--cc-ease-out);
 }
 
 .call-chip[data-status='done'] .call-chip__glyph[data-state='in'] {

@@ -1,0 +1,475 @@
+/*
+ * Glisse（Apple Liquid Glass）× 咔咔珂外观令牌的桥接层。
+ *
+ * 背景：设置页的可视化调色 / 模糊 / 阴影 / 深浅主题，项目一直写在 --kk-* 令牌上，
+ * 由 tailwind.config.ts 与 globals.css 派生。glisse 有自己独立的 --lg-* 令牌，
+ * 默认读系统 prefers-color-scheme，跟本项目的「波浪 = 暗色、其余 = 浅色」不一致，
+ * 也不跟设置页的卡片透明度 / 模糊滑块联动。
+ *
+ * 这里把 --lg-* 的公开令牌接到 --kk-* 上，于是：
+ *   - 用户改「组件颜色 / 全局字体色 / 卡片透明度 / 卡片模糊度」时，glisse 玻璃同步；
+ *   - 波浪预设（html[data-kk-bg-preset='waves']）下 glisse 也走深玻璃；
+ *   - 只有 --lg-* 的公开 API 被赋值（见 glisse theming 文档），内部令牌不碰。
+ *
+ * 作用域：只在「完整特效」档生效。低配档 html.kk-lowtier 下这些玻璃组件不会被
+ * 渲染（见 glisse-surface.tsx），因此这里也用 :not(.kk-lowtier) 收口，双保险。
+ * 宿主判定用显式的 .kk-glisse-host 类（由 React 按设备档写入），不用 :has()：
+ * 本项目要兼容 Chromium 103–107 的旧 WebView（见 viewport-fallback.css），
+ * 而 :has() 到 105 才支持；若用它做「清掉旧背景」的开关，旧 WebView 上
+ * 会出现「glisse 玻璃已渲染、旧背景没清掉」的双层背景。显式类没有这个风险。
+ *
+ * 本文件必须在 globals.css 之后导入：glisse 自带样式由 JS 注入到 <head> 最前面，
+ * 项目样式天然压得住它；这里再用未分层规则写一次公开令牌，确保覆盖 glisse
+ * 的 :where(:root) 默认值（:where 特异性为 0）。
+ */
+
+:root:not(.kk-lowtier) {
+  /* —— 颜色：跟随外观面板的组件色 / 字体色 —— */
+  --lg-fill: rgb(var(--kk-comp-rgb));
+  --lg-on: rgb(var(--kk-comp-rgb));
+  --lg-destructive: hsl(var(--destructive));
+  --lg-foreground: hsl(var(--foreground));
+
+  /* —— 玻璃材质：跟随卡片透明度 / 模糊度 ——
+     --kk-glass-base 在波浪预设下由 theme-waves-dark.css 翻成近黑，
+     因此浅 / 深两套底色都只写一次，随预设自动切换。 */
+  --lg-glass: rgb(var(--kk-glass-base) / var(--kk-card-alpha));
+  --lg-sidebar-glass: rgb(var(--kk-glass-base) / min(1, calc(var(--kk-card-alpha) * 1.25)));
+  --lg-glass-active: rgb(var(--kk-glass-base) / min(1, calc(var(--kk-card-alpha) * 1.6)));
+  --lg-blur: var(--kk-blur);
+  --lg-rim-shine: 0.3;
+  /*
+   * 玻璃层自带的 0.5px 内描边（.lg-glass { box-shadow: inset 0 0 0 0.5px
+   * var(--lg-edge) }）——也就是侧栏 / 顶栏那层「大背景框」四周的边框。
+   * 完整特效档下宿主自身的 border 被 .kk-glisse-host 清成透明，用户看到的
+   * 边框全部靠这一条画，因此必须接阴影透明度滑块，不能写死 0.08。
+   * 倍率按出厂 --kk-shadow-alpha=0.14 反推原来的 0.08（0.08/0.14≈0.5714），
+   * 出厂观感不变，滑块一动边框跟着浓淡。
+   */
+  --lg-edge: rgb(0 0 0 / calc(var(--kk-shadow-alpha) * 0.5714));
+
+  /* —— 投影：跟随设置页「阴影透明度」——
+     glisse 的默认 --lg-drop / --lg-shadow 是写死的 rgba，不随外观变化，
+     于是完整特效档下侧栏 / 顶栏 / 统计卡 / 组合框的阴影滑块管不到。
+     倍率按出厂 --kk-shadow-alpha=0.14 反推 glisse 默认浓度（drop .06 / shadow .12），
+     保证出厂观感不变，滑块一动就同步。深色底沿用项目惯例改用纯黑。 */
+  --lg-drop: rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.43));
+  --lg-shadow: rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.86));
+
+  /* 折射强度：项目固有的是「淡玻璃 + 轻色散」，不要 glisse 默认的强凸透镜感 */
+  --lg-glass-bend: 0.7;
+  --lg-glass-dispersion: 0.6;
+
+  /* 侧栏宽度交给项目原有的两根滑杆派生量（手机 / 电脑各一档），不写死 240px */
+  --lg-sidebar-width: var(--kk-sidebar-w-pc);
+  --lg-sidebar-selection: rgb(var(--kk-comp-rgb) / 0.18);
+}
+
+/* 波浪预设 = 深玻璃：glisse 内部按 data-theme 取深/浅两套默认值，
+   这里显式对齐，避免它的 --lg-glass 与项目 --kk-glass-base 各走一套。 */
+html[data-kk-bg-preset='waves']:not(.kk-lowtier) {
+  --lg-rim-shine: 0.22;
+  /* 深底上偏蓝墨色会泛灰蓝，跟项目 --glass-shadow 深色版一样改用纯黑 */
+  --lg-drop: rgb(0 0 0 / calc(var(--kk-shadow-alpha) * 0.43));
+  --lg-shadow: rgb(0 0 0 / calc(var(--kk-shadow-alpha) * 0.86));
+  /* 深玻璃的边框是白边（glisse 深色默认 rgb(255 255 255 / 0.08)），
+     同样接上阴影透明度，倍率与浅色一致，出厂观感不变。 */
+  --lg-edge: rgb(255 255 255 / calc(var(--kk-shadow-alpha) * 0.5714));
+}
+
+/* 减少动效：按压拉伸属于装饰性形变，跟全站 --kk-motion 一起收掉 */
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.kk-lowtier) {
+    --lg-press-stretch: none;
+  }
+}
+
+/* ======================================================================
+ * glisse 动效时长接「动效速度」（--kk-motion）。
+ *
+ * glisse 只公开 --lg-ease（缓动曲线），所有 transition/animation 的时长
+ * 都写死在它的样式里（.2s / .22s / .16s / .3s …）。于是界面外观的
+ * 「动效速度」滑块（写 --kk-motion = 1/uiSpeed）管得到项目自身的动画，
+ * 却管不到 glisse 的菜单 / Combobox / 按钮 / 侧栏遮罩——表现为「展开折叠
+ * 一类的按钮硬编码速度」。
+ *
+ * 这里按 glisse 选择器逐条重声明，把时长换成 calc(原值 * var(--kk-motion))，
+ * 缓动 / 属性 / 触发条件一律不动。项目 CSS 在 glisse 注入样式之后加载，
+ * 同特异性即可覆盖；下面统一加 :root 前缀抬高特异性，稳过 glisse 默认值。
+ * 只接「交互反馈」类时长；indeterminate 进度条 / spinner 这类
+ * 循环动画保留 glisse 原速（那是加载指示，不该跟着 UI 速度变快变慢）。
+ * ====================================================================== */
+:root:not(.kk-lowtier) .lg-glass::after {
+  transition-duration: calc(220ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-glass[data-interactive],
+:root:not(.kk-lowtier) .lg-button,
+:root:not(.kk-lowtier) .lg-select.lg-glass {
+  transition-duration: calc(200ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-tab-bar-glass::before {
+  transition-duration: calc(160ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-tab {
+  transition-duration: calc(200ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-segmented-thumb,
+:root:not(.kk-lowtier) .lg-tab-lens::before,
+:root:not(.kk-lowtier) .lg-tab-bar[data-light] .lg-tab-lens.lg-glass {
+  transition-duration: calc(140ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-menu-card::after {
+  transition-duration: calc(120ms * var(--kk-motion));
+}
+/* 菜单 / Combobox 展开：箭头旋转 + plate 高光 + 卡片淡入，
+   这正是插件市场折叠按钮与日志三个选择器感受到的"展开速度"。 */
+:root:not(.kk-lowtier) .lg-combobox-toggle > svg {
+  transition-duration: calc(200ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-menu-plate {
+  /* glisse 原值：transform 100ms + opacity 80ms，两条都按同一倍率缩放 */
+  transition-duration: calc(100ms * var(--kk-motion)), calc(80ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-menu-card,
+:root:not(.kk-lowtier) .lg-combobox-card {
+  animation-duration: calc(100ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-sidebar-scrim {
+  transition-duration: calc(300ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-sidebar-tooltip.lg-glass {
+  animation-duration: calc(150ms * var(--kk-motion));
+}
+:root:not(.kk-lowtier) .lg-progress-fill:not([data-indeterminate]) {
+  transition-duration: calc(200ms * var(--kk-motion));
+}
+/*
+ * 侧栏开合（glisse Sidebar 组件）的时长绑在 --lg-sidebar-open/close 上，
+ * 但它把「时长 + 缓动」打包成同一个令牌（且 @supports linear() 分支用另一条曲线），
+ * 从外部只换时长会破坏曲线。咔咔珂本身没用 glisse Sidebar（侧栏是自绘的
+ * .kk-sidebar，动效已受 --kk-motion 管控），所以这里不动它，避免引入回归。
+ */
+
+/* reduced-motion 分支里 glisse 也写了固定 80ms / 100ms，同样接上 */
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.kk-lowtier) .lg-menu-plate {
+    /* reduced-motion 分支下 glisse 只给 plate 留了 opacity 80ms 一条 */
+    transition-duration: calc(80ms * var(--kk-motion));
+  }
+  :root:not(.kk-lowtier) .lg-menu-card,
+  :root:not(.kk-lowtier) .lg-combobox-card {
+    animation-duration: calc(100ms * var(--kk-motion));
+  }
+}
+
+/* ======================================================================
+ * 玻璃宿主：完整特效档下，侧栏 / 顶栏自身那层 CSS 玻璃要让位给 glisse。
+ *
+ * 只清「材质」（背景 / 描边 / 阴影 / 模糊），保留布局（宽高 / 定位 / 圆角 / 过渡）；
+ * 内嵌的 <GlassSurface /> 铺满宿主（absolute inset-0、圆角继承），于是
+ * 拖拽指示条 / 编辑模式 / 导览锚点等 DOM 与交互一行都不用改。
+ * 低配档（html.kk-lowtier）不渲染 glisse 层，这些规则自动失效，原样保留。
+ * ====================================================================== */
+html:not(.kk-lowtier) .kk-glisse-host {
+  background: transparent;
+  background-image: none;
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  /* 自成层叠上下文：内层 z-index:-1 的玻璃画在宿主背景之上、所有正常内容之下，
+     不必给每个子元素补 position/z-index（那样会破坏里面 position:absolute 的控件）。
+     .kk-sidebar 原本就有 isolation:isolate，卡片 / 顶栏在这里补上。 */
+  isolation: isolate;
+}
+
+/* 玻璃层用 -1：在 isolate 宿主里画在背景上、内容下；同时不盖住宿主外层的兄弟节点 */
+html:not(.kk-lowtier) .kk-glisse-host > .kk-glass-surface {
+  z-index: -1;
+}
+
+/* ======================================================================
+ * 「大背景框」的边框接阴影透明度。
+ *
+ * 完整特效档下侧栏 / 顶栏自身的 border / box-shadow 被上面的 .kk-glisse-host
+ * 清成透明（给 glisse 让位），用户看到的那一圈边框完全来自覆盖层
+ * <GlassSurface /> 的 .lg-glass：平时是 inset 0 0 0 .5px var(--lg-edge)，
+ * Chromium 下 glisse 会画 --lg-rim 折射位图并用 .lg-glass[data-rim] 把 inset
+ * 描边覆盖掉。两条路径的边框浓度都是写死的，跟阴影透明度滑块无关——
+ * 这就是「侧栏 / 顶栏边框不受阴影透明度管控」的根因。
+ *
+ * 这里按宿主原有的分层投影（见 components-glass-nav.css 的 .kk-sidebar /
+ * .kk-glass-nav）给玻璃层补一条同样接 --kk-shadow-alpha 的描边，写进
+ * box-shadow 与 glisse 的投影并存。因为是纯 CSS 变量，滑块一动立即生效，
+ * 不依赖 rim 位图重画。倍率 0.5714 让出厂 0.14 还原成原来 --lg-edge 的 0.08，
+ * 拉到 0 时边框消失，拉高时变浓。深色玻璃改白边，与 --lg-edge 深色一致。
+ * 选择器带 [data-rim] 是为了特异性压过 glisse 的 .lg-glass[data-rim]。
+ * ====================================================================== */
+html:not(.kk-lowtier) .kk-glass-surface,
+html:not(.kk-lowtier) .kk-glass-surface[data-rim] {
+  box-shadow:
+    inset 0 0 0 1px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.5714)),
+    0 1px 3px var(--lg-drop);
+}
+html[data-kk-bg-preset='waves']:not(.kk-lowtier) .kk-glass-surface,
+html[data-kk-bg-preset='waves']:not(.kk-lowtier) .kk-glass-surface[data-rim] {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / calc(var(--kk-shadow-alpha) * 0.5714)),
+    0 1px 3px var(--lg-drop);
+}
+
+/* glisse 的 [data-variant="regular"] 会把 --lg-blur 写死成 16px，压掉上面
+   :root 的 --lg-blur: var(--kk-blur) 映射，于是滑块一动侧栏/顶栏没反应。
+   这里按宿主各自原有的模糊比例接回「卡片模糊度」。 */
+html:not(.kk-lowtier) .kk-sidebar > .kk-glass-surface {
+  --lg-blur: calc(var(--kk-blur) * 1.27);
+}
+html:not(.kk-lowtier) .kk-glass-nav > .kk-glass-surface {
+  --lg-blur: calc(var(--kk-blur) * 0.6);
+}
+
+/* 侧栏的 ::before / ::after 是旧玻璃的高光与径向柔光，glisse 自带照亮边缘，
+   两套叠加会过曝；完整特效档收掉旧的那两套。 */
+html:not(.kk-lowtier) .kk-sidebar.kk-glisse-host::before,
+html:not(.kk-lowtier) .kk-sidebar.kk-glisse-host::after {
+  display: none;
+}
+
+/* glisse 折射背景层：铺满 .kk-ambient 内容盒、压在最底，不吃鼠标事件。
+   背景从 .kk-ambient 继承（渐变底）；自定义图片在 .kk-ambient::after 上，
+   Chromium 下由实时 backdrop 折射补足，不在 JS 里再读一次像素。 */
+.kk-glisse-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: inherit;
+  background-attachment: fixed;
+}
+
+/* glisse 玻璃卡片：形状由圆角决定，继承宿主圆角，避免默认外边距影响布局 */
+.kk-glass-card {
+  border-radius: inherit;
+}
+
+/* ======================================================================
+ * 开关（ui/switch）：借 glisse 的玻璃材质 / 透镜折射 / 弹簧动画，
+ * 但把几何改回改造前的 44×24（Tailwind h-6 w-11）+ 圆形拇指。
+ *
+ * glisse 原生是 62×26、拇指是 146×92 的横向胶囊。之前整块做非等比缩放
+ * （0.7097, 0.9231）虽然把外框压到了 44×24，却把拇指一起压成了椭圆；
+ * 所以这里不再缩放宿主，直接重排几何：
+ *   - 外框 44×24，轨道按 bed 的 inset 规则自动铺满外框，贴合无缝；
+ *   - 拇指换成未缩放 27.69px 的正圆。glisse 每帧写 transform:
+ *     translate(x,-50%) scale(0.65~0.9)，静止时 scale(0.65) 正好 18px
+ *     圆形，按住抬起时按弹簧等比放大，始终是正圆，不会变回椭圆。
+ *   - JS 的行程常量是 22.47px（原生 26/67 比例），left 取 -2.846px 后，
+ *     关闭时左缘留 2px、开启时右缘留约 1.5px，两端都贴住轨道。
+ * 低配档不渲染 glisse 开关，这条规则自动失效。
+ * ====================================================================== */
+html:not(.kk-lowtier) .lg-switch {
+  width: 44px;
+  height: 24px;
+}
+
+html:not(.kk-lowtier) .lg-switch-thumb {
+  left: -2.846px;
+  width: 27.692px;
+  height: 27.692px;
+  border-radius: 999px;
+}
+
+/* 拇指抬起时，透镜里显示的是 bed 内的另一条轨道；glisse 默认把它缩得
+   比真实轨道小一圈，会露出一圈缝。改成与 .lg-switch-track 同尺寸同位置。 */
+html:not(.kk-lowtier) .lg-switch-inset .lg-switch-track {
+  width: calc(100% - 24px);
+  height: calc(100% - 12px);
+}
+
+/* ======================================================================
+ * 统一菜单（AppMenu）：glisse 弹层默认 200px 宽、不设高度上限，
+ * 在窄屏 / 正方形窗口里长菜单会溢出视口，而且卡片的 touch-action:none
+ * 把触摸滚动也吃掉了。这里让所有菜单都能滚：
+ * 默认上限 70vh（给顶栏留出安全距离），调用方传了 max-h-* 时按它的值
+ * 收紧；滚动条沿用项目 .kk-scroll 的 8px 圆角胶囊 + 组件柔色，
+ * 而不是浏览器默认的方条。
+ * ====================================================================== */
+/* 卡片本身保留 glisse 的 touch-action:none：它靠 pointerup 判定「选中哪一项」，
+   改成 pan-y 后触摸会被浏览器接管，竖屏点选只收得到 pointercancel，菜单就不关。
+   滚动只放开内容区（见下一条 .lg-menu-content），触屏滑列表与点选互不冲突。 */
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card {
+  max-width: calc(100vw - 24px);
+}
+/* 更新中心版本列表：条目含版本号 / 通道 / 名称 / 日期，需要比默认 200px 更宽 */
+html:not(.kk-lowtier) .kk-uc-version-menu .lg-menu-card {
+  width: min(300px, calc(100vw - 24px));
+}
+/*
+ * 更新中心悬浮窗是 overflow-y-auto 的滚动容器，glisse 菜单卡片渲染在 `.lg-menu` 内、
+ * 会被它裁掉（旧 NestedPanel 用 portal 到 body 才能超出）。AppMenu 的 escapeOverflow
+ * 在菜单打开期间给宿主面板挂 .kk-menu-escape：此刻放开裁切，让卡片像原版一样溢出面板；
+ * 关闭即移除，面板自身过长时仍正常滚动。横向不出屏幕由 AppMenu 的 clamp 负责。
+ * 这里只放开面板对后代的裁切，不改变面板尺寸/圆角/玻璃材质。
+ */
+html:not(.kk-lowtier) .kk-update-surface.kk-menu-escape {
+  overflow: visible;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-content {
+  max-height: min(var(--kk-menu-max-h, 70vh), calc(100vh - 96px));
+  max-height: min(var(--kk-menu-max-h, 70vh), calc(100dvh - 96px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--kk-comp-soft-rgb) / 0.38) transparent;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-content::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-content::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: rgb(var(--kk-comp-soft-rgb) / 0.38);
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-content::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--kk-comp-soft-rgb) / 0.6);
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-content::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* glisse 给玻璃按钮默认留了一圈 0.5px 的 rim（外描边 + 左右 shade），
+   在顶栏那一排小图标上就是多余的轮廓；只留材质与轻投影。 */
+html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button {
+  box-shadow: 0 1px 3px var(--lg-drop);
+}
+
+/* 纯图标触发器：还原原版顶栏——没有方形玻璃底、没有描边，只有一个 logo。 */
+html:not(.kk-lowtier) .kk-app-menu[data-bare] > .lg-button {
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+html:not(.kk-lowtier) .kk-app-menu[data-bare] > .lg-button .lg-drawn {
+  display: none;
+}
+
+/* 统一菜单的触发器：只换材质与动画，尺寸保持「改造前」的控件比例。
+   --kk-trg-* 由 AppMenu 的 triggerSize 写入（含 --*-sm 的 ≥640px 覆盖）。
+   不套 glisse 的 40px 胶囊 + 16px padding——那会把带文字的按钮撑成横向胖条。 */
+html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button[data-icon='only'] {
+  width: var(--kk-trg-w);
+  height: var(--kk-trg-h);
+  padding: 0 var(--kk-trg-px, 0);
+  border-radius: var(--kk-trg-r);
+  font-size: var(--kk-trg-fs, inherit);
+  gap: var(--kk-trg-gap, 8px);
+  overflow: hidden;
+}
+html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button[data-icon='only'] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* glisse 把 svg 强制成 20px，图标按钮（h-8 w-8）里要还原成 16px */
+html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button[data-icon='only'] > svg {
+  width: 1rem;
+  height: 1rem;
+}
+@media (min-width: 640px) {
+  html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized][style*='--kk-trg-w-sm'] > .lg-button[data-icon='only'] {
+    width: var(--kk-trg-w-sm);
+    height: var(--kk-trg-h-sm);
+    padding-inline: var(--kk-trg-px-sm, 0);
+    font-size: var(--kk-trg-fs-sm, inherit);
+    gap: var(--kk-trg-gap-sm, 8px);
+  }
+  html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized][style*='--kk-trg-w-sm'] > .lg-button[data-icon='only'] > svg {
+    width: 1rem;
+    height: 1rem;
+  }
+}
+
+/* ======================================================================
+ * 日志页三个选择器：glisse Combobox。
+ * 列表是 portal 到 body 的，不挂在 .kk-app-combobox 下，所以滚动条样式
+ * 只能对 .lg-combobox-list 全局收口（完整档下所有 Combobox 统一使用）。
+ * 列表自带 max-height，这里补上窄屏宽度上限与咔咔珂专属滚动条。
+ * 输入框尺寸按改造前的 COMPACT_TRIGGER：手机 76×36 / 桌面 136×40，
+ * 文件选择器桌面再放宽到 152px。
+ * ====================================================================== */
+html:not(.kk-lowtier) .lg-combobox-card {
+  max-width: calc(100vw - 24px);
+}
+html:not(.kk-lowtier) .lg-combobox-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--kk-comp-soft-rgb) / 0.38) transparent;
+}
+html:not(.kk-lowtier) .lg-combobox-list::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html:not(.kk-lowtier) .lg-combobox-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+html:not(.kk-lowtier) .lg-combobox-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: rgb(var(--kk-comp-soft-rgb) / 0.38);
+}
+html:not(.kk-lowtier) .lg-combobox-list::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--kk-comp-soft-rgb) / 0.6);
+}
+html:not(.kk-lowtier) .lg-combobox-list::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html:not(.kk-lowtier) .kk-app-combobox {
+  width: 4.75rem;
+}
+
+/* 字段本身是 .lg-input，它把 --lg-glass 指向 glisse 写死的 --lg-field-glass
+   （浅 rgb(252 252 252/.5) / 深 rgb(110 110 110/.35)），跟设置页的「卡片透明度 /
+   玻璃底色」完全脱钩，看起来就是一块固定灰底。这里把 field 玻璃接回项目令牌，
+   滑块一动就跟着变；描边也换成组件色，跟站内其它控件一致。 */
+html:not(.kk-lowtier) .kk-app-combobox .lg-combobox-field {
+  --lg-field-glass: rgb(var(--kk-glass-base) / var(--kk-card-alpha));
+  --lg-field-glass-active: rgb(var(--kk-glass-base) / min(1, calc(var(--kk-card-alpha) * 1.6)));
+  --lg-field-outline: rgb(var(--kk-comp-rgb) / 0.24);
+  height: 2.25rem;
+  padding-inline: 0.375rem 1.5rem;
+  border-radius: 0.75rem;
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+/* 这三个是只读选择器：点整张卡片任意位置只展开列表，不进输入态。
+   - input 是原生文本框，readOnly 仍会被浏览器「拖选文字」高亮，这里连文本选中
+     和光标一起收掉，点起来就像点一张按钮卡片。
+   - 字段 padding 区域点不到内部 onClick，展开由组件的包装层程序化触发。 */
+html:not(.kk-lowtier) .kk-app-combobox .lg-combobox-field input {
+  caret-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (min-width: 640px) {
+  html:not(.kk-lowtier) .kk-app-combobox {
+    width: 8.5rem;
+  }
+  html:not(.kk-lowtier) .kk-app-combobox.kk-log-combobox-file {
+    width: 9.5rem;
+  }
+  html:not(.kk-lowtier) .kk-app-combobox .lg-combobox-field {
+    height: 2.5rem;
+    padding-inline: 0.875rem 2.25rem;
+    font-size: 0.875rem;
+  }
+}

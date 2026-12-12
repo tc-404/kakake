@@ -8,6 +8,7 @@ import {
   type CSSProperties,
 } from 'react';
 import './wake-slider.css';
+import { KnobValueBubble, formatPlainNumber } from '@/components/knob-value-bubble';
 
 /**
  * 尾迹滑动条（React Bits 的 WakeSlider，按本项目改造）。
@@ -72,6 +73,11 @@ export interface WakeSliderProps {
   disabled?: boolean;
   ariaLabel?: string;
   className?: string;
+  /**
+   * 按住时在当前值位置浮起数值气泡（goo-slider 手感）。默认关，
+   * 只在界面外观面板开启。
+   */
+  showValueBubble?: boolean;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -129,6 +135,7 @@ export function WakeSlider({
   disabled = false,
   ariaLabel = 'Value',
   className = '',
+  showValueBubble = false,
 }: WakeSliderProps) {
   const [inner, setInner] = useState(defaultValue);
   const value = clamp(valueProp ?? inner, min, max);
@@ -146,8 +153,27 @@ export function WakeSlider({
   const latest = useRef(value);
   latest.current = value;
 
+  /** 按住时浮起的数值气泡：抬起 / 收回由这里驱动 */
+  const [bubbleActive, setBubbleActive] = useState(false);
+  const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearBubbleTimer = () => {
+    if (bubbleTimer.current) {
+      clearTimeout(bubbleTimer.current);
+      bubbleTimer.current = null;
+    }
+  };
+  const pulseBubble = () => {
+    if (!showValueBubble || disabled) return;
+    setBubbleActive(true);
+    clearBubbleTimer();
+    bubbleTimer.current = setTimeout(() => setBubbleActive(false), 700);
+  };
+  useEffect(() => clearBubbleTimer, []);
+
   /** 两级弹簧的状态：head 追位置、speed 追 head 的速度 */
   const sim = useRef({ head: pct, headV: 0, speed: 0, speedV: 0, target: pct });
+  /** 气泡读的「连续进度」：直接跟着 head 弹簧走，和竖条完全同步 */
+  const livePct = useRef(pct);
   const raf = useRef(0);
   const lastT = useRef(0);
   const running = useRef(false);
@@ -198,7 +224,8 @@ export function WakeSlider({
     (force = false) => {
       const { count: n, rest: r0 } = geom.current;
       const s = sim.current;
-      const h = ((reduce ? s.target : s.head) / 100) * (n - 1);
+      livePct.current = reduce ? s.target : s.head;
+      const h = (livePct.current / 100) * (n - 1);
       const v = reduce ? 0 : s.speed;
       const amp = smoothstep(clamp((Math.abs(v) * sensitivity) / FULL_SPEED, 0, 1));
       const dir = Math.sign(v) || 1;
@@ -333,6 +360,10 @@ export function WakeSlider({
     handleRef.current?.focus({ preventScroll: true });
     wake();
     commitFromX(e.clientX);
+    if (showValueBubble && !disabled) {
+      clearBubbleTimer();
+      setBubbleActive(true);
+    }
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId === pointerId.current) commitFromX(e.clientX);
@@ -343,6 +374,11 @@ export function WakeSlider({
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch { /* ignore */ }
     pointerId.current = null;
+    if (showValueBubble) {
+      clearBubbleTimer();
+      // 松手后让气泡「滴」回去，留一点点余韵
+      bubbleTimer.current = setTimeout(() => setBubbleActive(false), 180);
+    }
   };
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
@@ -362,6 +398,7 @@ export function WakeSlider({
     rootRef.current?.setAttribute('data-instant', 'true');
     jumpTo(toPct(clean, min, max));
     commit(clean);
+    pulseBubble();
     // 跳档是瞬时的，别让它残留到下一次拖动
     requestAnimationFrame(() => rootRef.current?.removeAttribute('data-instant'));
   };
@@ -402,6 +439,7 @@ export function WakeSlider({
           '--ws-height': `${height}px`,
           '--ws-gap': `${gap}px`,
           '--ws-rest': rest,
+          ...(showValueBubble ? { position: 'relative' as const } : {}),
         } as CSSProperties
       }
     >
@@ -435,6 +473,17 @@ export function WakeSlider({
         <span className="wake-slider__value" aria-hidden="true">
           {format(value)}
         </span>
+      ) : null}
+      {showValueBubble ? (
+        <KnobValueBubble
+          active={!disabled && bubbleActive}
+          value={value}
+          format={formatPlainNumber}
+          livePct={livePct}
+          measureRef={trackRef}
+          centerY={height / 2}
+          thumbInset={0}
+        />
       ) : null}
     </div>
   );

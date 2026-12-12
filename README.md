@@ -1,6 +1,6 @@
 # 咔咔珂（kakake）
 
-[![version](https://img.shields.io/badge/version-0.7.1--beta.2-2dd4bf?style=flat-square)](https://github.com/tc-404/kakake/releases)
+[![version](https://img.shields.io/badge/version-0.7.1-2dd4bf?style=flat-square)](https://github.com/tc-404/kakake/releases)
 [![license](https://img.shields.io/badge/license-MIT-2dd4bf?style=flat-square)](./LICENSE)
 [![release](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Releases-0ea5e9?style=flat-square&logo=github&logoColor=white)](https://github.com/tc-404/kakake/releases/latest)
 

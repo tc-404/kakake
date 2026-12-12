@@ -70,13 +70,21 @@
     --kk-blur2: 24px;
     /*
      * 卡片阴影浓度，即设置里的「阴影透明度」：0–100% 刻度（0% = 关，100% = 墨色
-     * CARD_SHADOW_MAX = 0.2）。上限比老刻度淡一半，拉满也只是淡淡一层，
-     * 不会糊成一圈黑边。存的就是墨色不透明度本身（0–0.2），百分比由前端换算显示；
-     * 性能模式下被强制归零。
+     * CARD_SHADOW_MAX = 0.35）。0.35 是浓淡折中：0.4 太浓（糊成一圈黑边）、
+     * 0.2 又淡到几乎看不见。存的就是墨色不透明度本身（0–0.35），百分比由前端
+     * 换算显示；该值完全由阴影滑块控制，不随卡片透明度衰减；性能模式下被强制归零。
      */
     --kk-shadow-alpha: 0.14;
     /* 背景图模糊半径 */
     --kk-bg-blur: 0px;
+    /*
+     * 模糊防露白的等比外扩倍率（无单位），由 JS 按视口短边与模糊半径算出。
+     * 不用 inset 负值外扩：那会改变容器宽高比，cover + 百分比定位跟着漂，
+     * 表现为「调模糊时背景先左移」。scale 以中心为锚点，定位基准不变。
+     */
+    --kk-bg-overscan: 1;
+    /* contain 铺法底布用：它的模糊固定 44px，外扩量比主背景层更大 */
+    --kk-bg-overscan-soft: 1;
     /* 侧边栏宽度：手机按屏宽百分比、电脑按像素，两条调节线各管一端（默认值取区间中点） */
     --kk-sidebar-w-mobile: 67vw;
     --kk-sidebar-w-pc: 204px;
@@ -182,7 +190,15 @@
       0 8px 20px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.9)),
       0 22px 52px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 1.1)),
       0 0 66px rgb(15 40 60 / calc(var(--kk-shadow-alpha) * 0.8));
-    --glass-saturate: 1.55;
+    /*
+     * 饱和度随卡片透明度归零：原先写死 1.55，卡片透明度 0 时
+     * backdrop-filter 仍以 1.55 倍饱和度渲染背后画面，卡片区域看着像还有一层背景。
+     * 系数按各自出厂 alpha 反推（0.32 → 1.72，0.2 → 2.75），使默认值和更高透明度
+     * 都保持原 1.55；alpha 归零时回到 saturate(1)，卡片区域与周围画面完全一致。
+     * 悬浮层读自己的透明度，互不牵连。
+     */
+    --glass-saturate: min(1.55, calc(1 + 1.72 * var(--kk-card-alpha)));
+    --glass2-saturate: min(1.55, calc(1 + 2.75 * var(--kk-card2-alpha)));
     --sidebar-blur: calc(var(--kk-blur) * 1.27);
     --shadow-card: var(--glass-shadow);
     --shadow-card-hover: var(--glass-shadow-hover);

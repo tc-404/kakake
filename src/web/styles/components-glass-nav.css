@@ -7,8 +7,8 @@
     border: 1px solid var(--glass-border);
     border-radius: var(--radius);
     box-shadow: var(--glass2-shadow);
-    -webkit-backdrop-filter: blur(var(--glass2-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass2-blur)) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(var(--glass2-blur)) saturate(var(--glass2-saturate));
+    backdrop-filter: blur(var(--glass2-blur)) saturate(var(--glass2-saturate));
     transition:
       box-shadow calc(0.25s * var(--kk-motion)) ease,
       transform calc(0.2s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1),
@@ -976,12 +976,16 @@
     }
   }
 
+  /* 退出登录按钮：背景跟随「卡片透明度」，不再写死 0.18 / 0.32。
+     系数按出厂 0.32 反推（0.18/0.32≈0.5625，hover 0.32=×1），出厂观感不变；
+     滑块一动按钮就跟着变，和其它玻璃卡片同组。 @layer components 优先于 ghost
+     变体的 hover:bg-white/40（utilities），所以这两条同时接管静态与 hover 背景。 */
   .kk-sidebar-logout {
     width: 100%;
     justify-content: flex-start;
     gap: 0.5rem;
     border: 1px solid rgb(var(--kk-hi-base) / 0.35);
-    background: rgb(var(--kk-glass-base) / 0.18);
+    background: rgb(var(--kk-glass-base) / calc(var(--kk-card-alpha) * 0.5625));
     color: hsl(var(--muted-foreground));
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
@@ -989,7 +993,7 @@
   }
 
   .kk-sidebar-logout:hover {
-    background: rgb(var(--kk-glass-base) / 0.32);
+    background: rgb(var(--kk-glass-base) / var(--kk-card-alpha));
     color: hsl(var(--foreground));
   }
 

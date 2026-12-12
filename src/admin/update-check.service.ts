@@ -22,8 +22,10 @@ function androidReleaseOk(r: { assets?: Array<{ name?: string }> }): boolean {
 
 /** 目标仓库 owner/name */
 export const REPO = 'tc-404/kakake';
-/** 发行版列表接口（取全部版本，用于版本下拉；各镜像以此为基准拼前缀） */
-const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+/** 发行版列表接口（取全部版本，用于版本下拉；各镜像以此为基准拼前缀）。
+ *  per_page 提到 GitHub 单页上限 100：Atom feed 只有 10 条，API 源多取一些，
+ *  版本下拉不会因为「最快的源恰好是 Atom」而只剩最新 10 个。 */
+const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
 /** Atom 源（同样含全部发行版） */
 const ATOM_URL = `https://github.com/${REPO}/releases.atom`;
 /** 最新发行版页面 */
@@ -277,20 +279,22 @@ function compareVersionCore(a: string, b: string): number {
 }
 
 /**
- * 当前实际所属的发布通道。
- * 版本号自带 alpha/beta/rc 时直接归到该通道；否则看版本列表里同一核心是否只有预发布——
- * 历史 beta 包的 package.json 仍写成 0.6.9，只能靠同核心的发行记录补出通道。
+ * 当前实际所属的发布通道，以版本号本身的后缀为唯一真相：无后缀即正式版。
+ *
+ * 之前有条兜底：版本号无后缀、但同核心在发行列表里只有预发布时，判为预发布
+ * （为兼容「历史 beta 包 package.json 仍写 0.6.9」）。这条规则已经多余且有害——
+ * 真实 beta 包的 tag 由 getCurrentVersion() 从 installed-build.json / build-info.json
+ * 补出并带 beta/rc 后缀，根本走不到这里；而开发中的正式版本号（如 0.7.1，仓库
+ * 同核心尚未发布正式版、只有 beta）会被它误判成 BETA，在版本号旁挂一个假 BETA 标。
+ *
+ * versions 参数仅为兼容既有调用签名保留，判定不再依赖发行列表。
  */
 export function resolveCurrentChannel(
   currentVersion: string,
   versions: VersionInfo[] = [],
 ): VersionChannel {
-  const byTag = detectChannel(currentVersion);
-  if (byTag !== 'stable') return byTag;
-  const sameCore = versions.filter((v) => compareVersionCore(v.version, currentVersion) === 0);
-  if (sameCore.some((v) => v.channel === 'stable')) return 'stable';
-  const pre = sameCore.find((v) => v.channel !== 'stable');
-  return pre ? pre.channel : 'stable';
+  void versions;
+  return detectChannel(currentVersion);
 }
 
 type InstalledBuildInfo = { version?: string; tag?: string };
@@ -652,12 +656,19 @@ function applyProbes(
   }
   const reachable = probes.filter((p) => p.reachable && p.versions.length > 0);
   reachable.sort((a, b) => (a.latencyMs ?? Number.MAX_SAFE_INTEGER) - (b.latencyMs ?? Number.MAX_SAFE_INTEGER));
-  const best = reachable[0];
-  if (best) {
-    state.versions = best.versions;
+  const fastest = reachable[0];
+  // 版本列表与下载镜像解耦：GitHub 的 releases.atom 默认只返回最近 10 条，
+  // 直连时它往往延迟最低，若照旧用「最快的源」当版本列表，下拉就只剩 10 个版本。
+  // 这里选版本数最多的源喂给版本下拉，下载仍走延迟最低的镜像（tag 各源一致）。
+  const fullest = reachable.reduce<ProbeResult | null>(
+    (best, p) => (!best || p.versions.length > best.versions.length ? p : best),
+    null,
+  );
+  if (fullest) {
+    state.versions = fullest.versions;
     // 自动检查（全量测速）才切「当前镜像」；单测一个镜像不改变资源下载用的镜像
-    if (updateActive) state.activeMirrorId = best.id;
-    trackVersions(state, best.versions);
+    if (updateActive && fastest) state.activeMirrorId = fastest.id;
+    trackVersions(state, fullest.versions);
   } else {
     refreshDerived(state);
   }

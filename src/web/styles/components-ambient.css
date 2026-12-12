@@ -44,8 +44,13 @@
     content: '';
     pointer-events: none;
     position: absolute;
-    /* 外扩量随模糊半径增长，避免模糊后边缘露白 */
-    inset: calc(var(--kk-bg-blur) * -2);
+    /*
+     * 防露白的外扩改由等比 scale 完成，不再用 inset 负值：
+     * 给宽高加同样的绝对像素会改变容器宽高比，cover 的缩放依据随之变化，
+     * 百分比 background-position 跟着漂，表现为「调模糊时背景先左移」。
+     * scale 以元素中心为锚点，cover 与定位的计算基准不变，只放大渲染结果。
+     */
+    inset: 0;
     z-index: 0;
     /* 薄白幕保证玻璃与深色照片叠在一起时文字仍可读；
        跨方向兜底已由 JS 解析进各方向变量，视频方向这里只剩白幕（盖在视频上）。
@@ -58,7 +63,10 @@
     /* 比例不匹配时裁切铺满，不拉伸变形 */
     background-size: cover;
     filter: blur(var(--kk-bg-blur));
-    transform: rotate(var(--kk-bg-rotate-portrait, 0deg)) scale(var(--kk-bg-scale-portrait, 1));
+    transform:
+      scale(var(--kk-bg-overscan, 1))
+      rotate(var(--kk-bg-rotate-portrait, 0deg))
+      scale(var(--kk-bg-scale-portrait, 1));
   }
 
   @media (orientation: landscape) {
@@ -68,7 +76,10 @@
         linear-gradient(rgb(var(--kk-glass-base) / 0.14), rgb(var(--kk-glass-base) / 0.14)),
         var(--kk-bg-landscape, none);
       background-position: var(--kk-bg-x-landscape, 50%) var(--kk-bg-y-landscape, 50%);
-      transform: rotate(var(--kk-bg-rotate-landscape, 0deg)) scale(var(--kk-bg-scale-landscape, 1));
+      transform:
+        scale(var(--kk-bg-overscan, 1))
+        rotate(var(--kk-bg-rotate-landscape, 0deg))
+        scale(var(--kk-bg-scale-landscape, 1));
     }
   }
 
@@ -87,8 +98,8 @@
    */
   html[data-kk-bg][data-kk-bg-fit='contain'] .kk-ambient::before,
   html[data-kk-bg][data-kk-bg-fit='contain'] .kk-login-ambient::before {
-    /* 外扩量按「底布模糊半径」给足，模糊后边缘不露底 */
-    inset: calc(var(--kk-bg-blur) * -2 - 48px);
+    /* 外扩同样改由等比 scale：底布模糊固定 44px，倍率由 JS 写进 --kk-bg-overscan-soft */
+    inset: 0;
     /* 一层白幕 + 图片：底布只负责垫底，白幕把它压淡，免得跟上面那张清晰图抢视线 */
     background-image:
       linear-gradient(rgb(var(--kk-glass-base) / 0.34), rgb(var(--kk-glass-base) / 0.34)),
@@ -97,6 +108,7 @@
     background-position: center center;
     background-size: auto, cover;
     filter: blur(44px);
+    transform: scale(var(--kk-bg-overscan-soft, 1));
     animation: none;
   }
 
@@ -152,21 +164,26 @@
 
   .kk-ambient-video {
     pointer-events: none;
-    left: calc(var(--kk-bg-blur, 0px) * -2);
-    top: calc(var(--kk-bg-blur, 0px) * -2);
-    /* video 是替换元素，宽高须显式给足外扩量，不能像 ::after 靠 inset 撑开 */
-    width: calc(100% + var(--kk-bg-blur, 0px) * 4);
-    height: calc(100% + var(--kk-bg-blur, 0px) * 4);
+    inset: 0;
+    /* video 是替换元素：先 100% 撑满，再由 transform 等比放大防露白 */
+    width: 100%;
+    height: 100%;
     object-fit: cover;
     object-position: var(--kk-bg-x-portrait, 50%) var(--kk-bg-y-portrait, 50%);
-    transform: rotate(var(--kk-bg-rotate-portrait, 0deg)) scale(var(--kk-bg-scale-portrait, 1));
+    transform:
+      scale(var(--kk-bg-overscan, 1))
+      rotate(var(--kk-bg-rotate-portrait, 0deg))
+      scale(var(--kk-bg-scale-portrait, 1));
     filter: blur(var(--kk-bg-blur, 0px));
   }
 
   @media (orientation: landscape) {
     .kk-ambient-video {
       object-position: var(--kk-bg-x-landscape, 50%) var(--kk-bg-y-landscape, 50%);
-      transform: rotate(var(--kk-bg-rotate-landscape, 0deg)) scale(var(--kk-bg-scale-landscape, 1));
+      transform:
+        scale(var(--kk-bg-overscan, 1))
+        rotate(var(--kk-bg-rotate-landscape, 0deg))
+        scale(var(--kk-bg-scale-landscape, 1));
     }
   }
 

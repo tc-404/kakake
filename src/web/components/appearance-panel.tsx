@@ -2,7 +2,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { WakeSlider } from '@/components/wake-slider';
-import { BackgroundPicker, type BackgroundPreview } from '@/components/background-picker';
+import { BackgroundPicker, type BackgroundPreview, type BackgroundUploadProgress } from '@/components/background-picker';
 import {
   APPEARANCE_RANGES,
   BACKGROUND_FIT_OPTIONS,
@@ -130,6 +130,7 @@ export function AppearancePanel({
   onChange,
   onPickBackground,
   onClearBackground,
+  uploadProgress,
   bgFit,
   onChangeBgFit,
 }: {
@@ -140,6 +141,8 @@ export function AppearancePanel({
   onChange: (patch: Partial<AppearanceState>) => void;
   onPickBackground: (orientation: BackgroundOrientation, file: File) => void;
   onClearBackground: (orientation: BackgroundOrientation) => void;
+  /** 各方向的真实上传进度，展示在背景卡上 */
+  uploadProgress: Record<BackgroundOrientation, BackgroundUploadProgress | null>;
   /** 背景适配方式（非数值字段，单独保存，不走滑动条草稿） */
   bgFit: BackgroundFit;
   onChangeBgFit: (fit: BackgroundFit) => void;
@@ -168,6 +171,7 @@ export function AppearancePanel({
       step: range.step,
       value,
       disabled: tuneLocked,
+      showValueBubble: true,
     };
     return waves ? (
       <WakeSlider
@@ -230,6 +234,7 @@ export function AppearancePanel({
           previews={previews}
           disabled={disabled}
           selected={activeTune}
+          progress={uploadProgress}
           onLongPress={(orientation) => setActiveTune((prev) => (prev === orientation ? null : orientation))}
           onPick={onPickBackground}
           onClear={onClearBackground}
@@ -353,6 +358,7 @@ export function AppearancePanel({
                       crestColor={WAKE.crestColor}
                       reach={WAKE.reach}
                       sensitivity={WAKE.sensitivity}
+                      showValueBubble
                       onChange={(v) => onChange({ [key]: v } as Partial<AppearanceSettings>)}
                     />
                   ) : (
@@ -365,6 +371,7 @@ export function AppearancePanel({
                       value={settings[key]}
                       disabled={disabled}
                       valueText={valueText[key](settings[key])}
+                      showValueBubble
                       onValueChange={(v) => onChange({ [key]: v } as Partial<AppearanceSettings>)}
                     />
                   )}

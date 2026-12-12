@@ -18,7 +18,8 @@ const { DEFAULT_APPEARANCE, DEFAULT_APPEARANCE_STATE } = appearance;
 
 test('APPEARANCE_RANGES 收口：normalizeAppearance 按区间表逐项夹取', () => {
   assert.equal(appearance.normalizeAppearance({ cardOpacity: 5 }).cardOpacity, 0.85);
-  assert.equal(appearance.normalizeAppearance({ cardOpacity: -1 }).cardOpacity, 0.05);
+  assert.equal(appearance.normalizeAppearance({ cardOpacity: -1 }).cardOpacity, 0);
+  assert.equal(appearance.normalizeAppearance({ card2Opacity: -1 }).card2Opacity, 0);
   assert.equal(appearance.normalizeAppearance({ cardBlur: 100 }).cardBlur, 40);
   assert.equal(appearance.normalizeAppearance({ card2Blur: -3 }).card2Blur, 0);
   assert.equal(appearance.normalizeAppearance({ uiSpeed: 0.1 }).uiSpeed, 0.5);
