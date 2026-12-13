@@ -74,7 +74,8 @@ import { testFeatureAssets, testFeaturePage } from './admin/test-feature.middlew
 import { getFrameworkVersion } from './admin/agreement.service.js';
 import { NODE_SAFE_BASELINE, printNodeSecurityNotice } from './core/node-version-guard.js';
 import { setFrameworkActionHandler } from './proxy/runtime/facade.js';
-import { requestRestart } from './admin/restart.service.js';
+import { registerRestartCleanup, requestRestart } from './admin/restart.service.js';
+import { runGracefulCleanup } from './admin/graceful-cleanup.js';
 import { browserService } from './admin/browser.service.js';
 import type { BrowserId } from './tools/browser-defs.js';
 import { syncPuppeteerBridge } from './tools/puppeteer-bridge.js';
@@ -622,6 +623,24 @@ async function bootstrap() {
     rootLogger.error('[进程] 未捕获的异常（框架继续运行）:', error);
   });
 
+  // 退出前统一清理：SIGTERM 优雅退出与在线更新重启（exit 86）共用同一份逻辑。
+  // 必须在 process.exit 之前 await 完成——exit 事件只跑同步代码，异步的
+  // plugin_cleanup（停插件 spawn 的常驻子进程）在 exit 钩子里根本来不及执行。
+  const gracefulCleanup = async (): Promise<void> => {
+    await runGracefulCleanup({
+      browserService,
+      connectionManager,
+      pluginManagers: [
+        pluginManager, gfPluginManager, wxPluginManager, ssPluginManager,
+        sssxPluginManager, kzPluginManager, tgPluginManager,
+      ],
+      flushDau,
+      closeLogStream,
+    });
+  };
+  // 在线更新重启路径注入同一份清理，杜绝「网页重启跳过插件清理 → 孤儿进程累积 CPU 翻倍」
+  registerRestartCleanup(gracefulCleanup);
+
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
@@ -630,28 +649,7 @@ async function bootstrap() {
     // 硬超时兜底：清理卡死也强制退出
     const hardExit = setTimeout(() => process.exit(0), 8000);
     try { hardExit.unref?.(); } catch { /* ignore */ }
-    try {
-      browserService.shutdown();
-      connectionManager.stopAll();
-      // 各类插件管理器统一收尾（内部调用各插件 plugin_cleanup 并自行捕获异常）
-      Promise.allSettled([
-        pluginManager.close(),
-        gfPluginManager.close(),
-        wxPluginManager.close(),
-        ssPluginManager.close(),
-        sssxPluginManager.close(),
-        kzPluginManager.close(),
-        tgPluginManager.close(),
-      ]).finally(() => {
-        try { flushDau(); } catch { /* ignore */ }
-        try { closeLogStream(); } catch { /* ignore */ }
-        process.exit(0);
-      });
-    } catch {
-      try { flushDau(); } catch { /* ignore */ }
-      try { closeLogStream(); } catch { /* ignore */ }
-      process.exit(0);
-    }
+    void gracefulCleanup().finally(() => process.exit(0));
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));

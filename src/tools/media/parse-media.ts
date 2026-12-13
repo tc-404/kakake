@@ -83,6 +83,36 @@ export function failedResult(
   return emptyResult({ ok: false, platform, message });
 }
 
+/**
+ * 抖音官方域名（含分享站 iesdouyin.com 与移动站 m.douyin.com）。
+ *
+ * 按主机名标签边界匹配，不能拿 /douyin\.com/ 扫整串：
+ * - 分享链接用 https://www.iesdouyin.com/share/note/{id}/...（App 里点「分享」复制出来的就是这个），
+ *   旧正则只认 v.douyin.com 与 (www.)?douyin.com，整类链接被判「未能识别平台」，
+ *   而底层 dy.parse 其实能解析——入口白把它丢了。
+ * - 扫整串还会把 example.com/?u=https://www.douyin.com/... 这类第三方跳转链接误判成抖音。
+ */
+const DY_HOST_RE =
+  /^(?:[\w-]+\.)*(?:douyin\.com|iesdouyin\.com)$/i;
+
+function isDouyinText(s: string): boolean {
+  // 裸 ID 与 v.douyin 短链：沿用宽松匹配（短链后跟 /AbCd 之类 token）
+  if (/https?:\/\/v\.douyin\.com\/[\w-]+/i.test(s)) return true;
+  // 完整 URL：只看文本里第一个 URL 的主机名，按标签边界判定。
+  // 不能遍历所有匹配——否则 example.com/?u=https://douyin.com/... 这类
+  // 把抖音地址塞进 query 的跳转链接会被误判成抖音；用户粘贴时也总是
+  // 「说明文字 + 一个待解析链接」，第一个 URL 才是主体。
+  const m = /https?:\/\/([^\s/?#]+)/i.exec(s);
+  if (!m) return false;
+  let host = m[1].toLowerCase();
+  // 形如 user:pass@host 的 URL 取 @ 之后
+  const at = host.lastIndexOf('@');
+  if (at >= 0) host = host.slice(at + 1);
+  // 抖音域名不会带端口，带端口的一律按 host:port 拆掉再判
+  host = host.replace(/:\d+$/, '');
+  return DY_HOST_RE.test(host);
+}
+
 export function detectPlatform(text: string): MediaPlatform | null {
   const s = String(text || '');
   if (
@@ -97,10 +127,7 @@ export function detectPlatform(text: string): MediaPlatform | null {
   ) {
     return 'blbl';
   }
-  if (
-    /https?:\/\/v\.douyin\.com\/[\w-]+/i.test(s)
-    || /https?:\/\/(?:www\.)?douyin\.com\//i.test(s)
-  ) {
+  if (isDouyinText(s)) {
     return 'dy';
   }
   // 小红书域名：国内 xiaohongshu.com + 国际版 rednote.com（境外账号会被自动跳到后者）；

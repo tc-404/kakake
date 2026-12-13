@@ -781,12 +781,12 @@ export default function LogsPage() {
     /* 页面骨架跟随界面外观配色；只有日志流自己保留 kk-fixed-theme（等级语义色不随主题） */
     <div className="flex h-full min-h-0 flex-col gap-3">
       {/* 「运行日志」标题已由顶栏显示，这里直接从筛选区开始 */}
-      {/* 手机端也是单行：搜索框弹性吃掉剩余宽度，三个下拉固定紧凑宽度。
-          触发器上的文案分两套（见 TriggerLabel）：手机端只显示两字「分类 / 级别 / 选择」，
-          桌面端才是「全部分类 / 全部级别 / 实时日志」。
-          极窄屏（<360px）下三个下拉可再压缩并省略号截断，搜索框保住最低可输入宽度。 */}
-      <div data-tour="logs-filters" className="kk-stagger-item kk-stagger-2 flex shrink-0 flex-row items-center gap-1.5 sm:gap-2">
-        <div data-tour="logs-search" className="relative min-w-[5.5rem] flex-1">
+      {/* 竖屏分两行：搜索框独占一行，三个过滤按钮在第二行均分整行宽度——
+          原先挤在一行时每按钮只有 76px，英文 Category / Live logs 必然截断。
+          桌面（≥640px）恢复单行：搜索框弹性吃剩余、三个下拉固定紧凑宽度。
+          触发器文案仍分两套（见 TriggerLabel）：竖屏两字，桌面完整说法。 */}
+      <div data-tour="logs-filters" className="kk-stagger-item kk-stagger-2 flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
+        <div data-tour="logs-search" className="relative w-full min-w-[5.5rem] flex-1 sm:w-auto">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-[1] h-4 w-4 -translate-y-1/2 text-slate-400 sm:left-3" />
           <Input
             className="kk-field h-9 pl-8 pr-2 text-xs placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-teal-500/50 sm:h-10 sm:pl-9 sm:pr-3.5 sm:text-sm"
@@ -795,7 +795,7 @@ export default function LogsPage() {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:gap-2">
           {fullEffects ? (
             <>
               {/* 完整特效档：三个选择器统一用 glisse Menu（玻璃材质 + iOS 生长动画 + 弹簧） */}

@@ -294,6 +294,31 @@ html:not(.kk-lowtier) .lg-switch-inset .lg-switch-track {
  * 收紧；滚动条沿用项目 .kk-scroll 的 8px 圆角胶囊 + 组件柔色，
  * 而不是浏览器默认的方条。
  * ====================================================================== */
+/*
+ * 菜单玻璃材质必须跟随「界面外观 → 悬浮层」（card2），不能跟着卡片层走。
+ *
+ * 背景：glisse 库给 .lg-menu-surface.lg-glass 写死了 --lg-blur:12px，而本文件
+ * 顶部的全局 --lg-glass / --lg-blur 只接了「卡片」层（--kk-card-alpha / --kk-blur）。
+ * 两条叠加的结果就是更新中心「选择其他版本」下拉的模糊/透明度恒定不变——
+ * 用户拖「悬浮层」两个滑块完全没有反应。这里按公开令牌把菜单表面单独接回 card2，
+ * 并盖掉库里的固定 px 模糊；低配档 Radix 菜单用 .kk-glass-2，本来就受悬浮层管控，不需要碰。
+ * 选择器 specificity 与库一致（.lg-menu-surface.lg-glass），靠本文件在库样式之后加载取胜。
+ */
+html:not(.kk-lowtier) .lg-menu-surface.lg-glass {
+  --lg-glass: rgb(var(--kk-glass-base) / var(--kk-card2-alpha));
+  --lg-blur: var(--kk-blur2);
+  /*
+   * 只改变量不够：glisse 完整特效档下会跑 useRefraction/canvas 折射，
+   * 运行时把 surface 的 background / backdrop-filter 改成自己的滤镜链，
+   * 结果菜单看着就是「硬编码纯透明」，拖悬浮层两个滑块毫无反应。
+   * 这里把材质显式写回元素本身并用 !important 锁住——无论库怎么重绘，
+   * 菜单的透明度与模糊都只认「界面外观 → 悬浮层」两个令牌。
+   */
+  background: rgb(var(--kk-glass-base) / var(--kk-card2-alpha)) !important;
+  -webkit-backdrop-filter: blur(var(--kk-blur2)) saturate(1.5) !important;
+  backdrop-filter: blur(var(--kk-blur2)) saturate(1.5) !important;
+}
+
 /* 卡片本身保留 glisse 的 touch-action:none：它靠 pointerup 判定「选中哪一项」，
    改成 pan-y 后触摸会被浏览器接管，竖屏点选只收得到 pointercancel，菜单就不关。
    滚动只放开内容区（见下一条 .lg-menu-content），触屏滑列表与点选互不冲突。 */
@@ -408,7 +433,24 @@ html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button[data-icon='o
  * ====================================================================== */
 html:not(.kk-lowtier) .lg-combobox-card {
   max-width: calc(100vw - 24px);
+  /*
+   * 刻意不加 min-width：glisse 的 place() 把 card.style.left 设为 field.left、
+   * width 设为 field.width，且没有任何横向 clamp——它假设列表与触发器等宽。
+   * 一旦给列表撑 min-width，最右边那个按钮（日志文件选择器）的列表右缘就会
+   * 溢出屏幕。文字显示不完整改由「选项换行 + 竖屏触发器 flex 均分变宽」解决，
+   * 列表始终等于 field 宽度，自然不会越界。
+   */
 }
+/*
+ * 选项文字：glisse 默认是 nowrap + ellipsis，配合 76px 的窄列表会把
+ * 分类名 / 文件名 / 英文标签全截成省略号。这里放行换行让文字显示完整；
+ * min-width:0 保留弹性，长文件名按词折行而不是撑破卡片。
+ */
+html:not(.kk-lowtier) .lg-combobox-option > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 html:not(.kk-lowtier) .lg-combobox-list {
   scrollbar-width: thin;
   scrollbar-color: rgb(var(--kk-comp-soft-rgb) / 0.38) transparent;
@@ -434,7 +476,14 @@ html:not(.kk-lowtier) .lg-combobox-list::-webkit-scrollbar-corner {
 }
 
 html:not(.kk-lowtier) .kk-app-combobox {
-  width: 4.75rem;
+  /*
+   * 竖屏三个筛选项不再各占死 4.75rem：父容器 flex-1 后这里 flex 均分剩余宽度，
+   * 标签（尤其中文「全部分类」/英文 Category）有更多空间，不再挤成一团。
+   * min-width:0 让 flex 子项可收缩；上限交给桌面 media query 恢复固定宽。
+   */
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
 }
 
 /* 字段本身是 .lg-input，它把 --lg-glass 指向 glisse 写死的 --lg-field-glass
@@ -462,6 +511,8 @@ html:not(.kk-lowtier) .kk-app-combobox .lg-combobox-field input {
 }
 @media (min-width: 640px) {
   html:not(.kk-lowtier) .kk-app-combobox {
+    /* 桌面回到固定宽（取消窄屏的 flex 均分），跟改造前观感一致 */
+    flex: 0 0 auto;
     width: 8.5rem;
   }
   html:not(.kk-lowtier) .kk-app-combobox.kk-log-combobox-file {
