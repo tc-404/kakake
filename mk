@@ -6,6 +6,7 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.23.13：QQ 文件下载切换到版本更全的 soloxiaoye2022/QQ-Linux，版本下限降到 3.2.19（新增 3.2.29-3.2.36 等 17 个版本）
 # 2.23.12：修正 NRM 后台 worker 在 set -e 下失败退出码丢失的问题，安装结果可靠写回日志
 # 2.23.11：咔咔珂 / NotRainMeow / SnowLuma 虚拟屏与桥接全部接入独立会话 + PID 归属校验，按进程组收尾
 # 2.23.10：NapCat / SnowLuma 的 QQ 实例打标记隔离，停止服务不再互相误杀；systemd unit 修正引号与停止语义
@@ -31,7 +32,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.23.12"
+readonly MK_VERSION="2.23.13"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -11997,10 +11998,12 @@ menu_kakake() {
 
 # ==================== QQ 文件下载 ====================
 # 只干一件事：把 QQ 的安装包下载成 /root/QQ.deb —— 不安装、不改配置、不碰别的东西。
-# 源用 GitHub 上 zydou/QQ-Linux 的 Releases（不是 QQ 官网），只列 3.2.26 及以上的版本；
-# 一个版本里常有好几个 asset（amd64/arm64 的 deb、rpm 之类），按本机架构 + 包类型自己挑。
-readonly QQ_DL_REPO="zydou/QQ-Linux"
-readonly QQ_DL_MIN_VERSION="3.2.26"
+# 源用 GitHub 上 soloxiaoye2022/QQ-Linux 的 Releases（不是 QQ 官网）：它比旧源多出
+# 3.2.29 / 3.2.31 / 3.2.32 / 3.2.34 / 3.2.35 / 3.2.36 等版本，且保留旧版归档；
+# 只列 3.2.19 及以上，一个版本里常有好几个 asset（amd64/arm64 的 deb、rpm 之类），
+# 按本机架构 + 包类型自己挑。
+readonly QQ_DL_REPO="soloxiaoye2022/QQ-Linux"
+readonly QQ_DL_MIN_VERSION="3.2.19"
 readonly QQ_DL_DIR="/root"
 readonly QQ_DL_FILE="${QQ_DL_DIR}/QQ.deb"
 readonly QQ_DL_API_URL="https://api.github.com/repos/${QQ_DL_REPO}/releases?per_page=100"
