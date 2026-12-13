@@ -6,6 +6,10 @@ set -euo pipefail
 # 保存原始命令行参数，供自更新后重载时透传使用
 MK_ORIG_ARGS=("$@")
 
+# 2.23.12：修正 NRM 后台 worker 在 set -e 下失败退出码丢失的问题，安装结果可靠写回日志
+# 2.23.11：咔咔珂 / NotRainMeow / SnowLuma 虚拟屏与桥接全部接入独立会话 + PID 归属校验，按进程组收尾
+# 2.23.10：NapCat / SnowLuma 的 QQ 实例打标记隔离，停止服务不再互相误杀；systemd unit 修正引号与停止语义
+# 2.23.9：后台任务统一独立会话启动 + PID 归属校验；安装监听 Ctrl+C 只退监听不杀任务
 # 2.23.8：修复 NeroNet Docker 卸载残留 neronet-data 数据卷与 neronet 网络
 # 2.23.7：修正 NeroNet 管理界面地址提示：实际只绑 127.0.0.1，改为给出 SSH 端口转发命令
 # 2.23.6：修复 NeroNet Shell 卸载残留 Xvfb :99 进程与临时文件，只清理 NeroNet 自己启动的虚拟屏
@@ -27,7 +31,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.23.8"
+readonly MK_VERSION="2.23.12"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -74,6 +78,85 @@ mk_platform_label() {
     else
         printf '%s' "Linux 服务器"
     fi
+}
+
+# ==================== 后台任务公共底座（2.23.9） ====================
+# 统一解决三件事：① 独立会话，退出 mk 不会被 SIGHUP 带走；② PID 文件写的是
+# 会话组长自己的 PID（不是 setsid/nohup 中间进程），可按进程组整组收尾；
+# ③ 存活判定同时校验 argv，避免 PID 复用后误把无关进程当成本任务。
+mk_run_bg() {
+    local pidfile="$1" logfile="$2"
+    shift 2
+    mkdir -p "$(dirname "$pidfile")" "$(dirname "$logfile")" || return 1
+    : >> "$logfile" || return 1
+    rm -f "$pidfile" 2>/dev/null || true
+    # setsid 创建独立会话；内部 bash 写自己的 $$ 后 exec 成真正的命令。
+    setsid nohup bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' \
+        mk-bg "$pidfile" "$@" >> "$logfile" 2>&1 < /dev/null &
+    local i=0
+    while (( i < 50 )) && [[ ! -s "$pidfile" ]]; do
+        sleep 0.02
+        ((i++)) || true
+    done
+    [[ -s "$pidfile" ]]
+}
+
+mk_pid_running_with_token() {
+    local pid="$1" token="$2" cmdline=""
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    [[ -n "$token" ]] || return 0
+    cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+    [[ "$cmdline" == *"$token"* ]]
+}
+
+# QQ 实例归属：NapCat 与 SnowLuma 可能共用 /opt/QQ/qq，靠启动环境里的
+# MK_QQ_INSTANCE 区分，禁止一方停服务时 broad pkill 误杀另一方。
+mk_proc_instance() {
+    local pid="$1" envf="/proc/${pid}/environ"
+    [[ "$pid" =~ ^[0-9]+$ && -r "$envf" ]] || return 1
+    tr '\0' '\n' < "$envf" 2>/dev/null | sed -n 's/^MK_QQ_INSTANCE=//p' | head -n1
+}
+
+mk_pids_with_instance() {
+    local want="$1" path pid tag
+    [[ -n "$want" ]] || return 0
+    for path in /proc/[0-9]*; do
+        pid="${path##*/}"
+        tag="$(mk_proc_instance "$pid" 2>/dev/null || true)"
+        [[ "$tag" == "$want" ]] && printf '%s\n' "$pid"
+    done
+}
+
+# 只结束指定实例的进程组；没有标记的老进程不归本函数管，避免误杀另一路 QQ。
+mk_stop_instance() {
+    local tag="$1" i pid pgid any=0
+    local -a pgids=()
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+        [[ "$pgid" =~ ^[0-9]+$ ]] || pgid="$pid"
+        case " ${pgids[*]-} " in
+            *" ${pgid} "*) ;;
+            *) pgids+=( "$pgid" ) ;;
+        esac
+    done < <(mk_pids_with_instance "$tag")
+    (( ${#pgids[@]} > 0 )) || return 0
+
+    for pgid in "${pgids[@]}"; do
+        kill -TERM -- "-${pgid}" 2>/dev/null || true
+    done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        any=0
+        for pgid in "${pgids[@]}"; do
+            if kill -0 -- "-${pgid}" 2>/dev/null; then any=1; break; fi
+        done
+        (( any == 0 )) && break
+        sleep 0.2
+    done
+    for pgid in "${pgids[@]}"; do
+        kill -9 -- "-${pgid}" 2>/dev/null || true
+    done
 }
 
 # ==================== 局域网地址探测 ====================
@@ -746,8 +829,8 @@ baota_install_running() {
         return 1
     fi
     local pid=""
-    pid="$(cat "$BAOTA_PID" 2>/dev/null || true)"
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+    pid="$(tr -d '[:space:]' < "$BAOTA_PID" 2>/dev/null || true)"
+    mk_pid_running_with_token "$pid" "baota-install.sh"
 }
 
 baota_save_start_time() {
@@ -1128,7 +1211,7 @@ baota_do_install() {
         return 0
     fi
 
-    mkdir -p "$LOG_DIR"
+    mkdir -p "$LOG_DIR" "$MK_TMP"
     : > "$BAOTA_LOG"
     baota_save_start_time
     echo "$BAOTA_INSTALL_URL" > "$BAOTA_URL_FILE"
@@ -1136,7 +1219,7 @@ baota_do_install() {
 
     info "正在后台启动宝塔安装: ${BAOTA_INSTALL_LABEL} 喵"
 
-    nohup bash -s >> "$BAOTA_LOG" 2>&1 << 'BTEOF' &
+    cat > "$MK_TMP/baota-install.sh" << 'BTEOF'
 set -e
 URL_FILE="/var/log/mk-tools/baota-install.url"
 VER_FILE="/var/log/mk-tools/baota-install.version.label"
@@ -1187,8 +1270,8 @@ echo "========================================"
 rm -f /tmp/bt_install.sh
 BTEOF
 
-    local pid=$!
-    echo "$pid" > "$BAOTA_PID"
+    mk_run_bg "$BAOTA_PID" "$BAOTA_LOG" bash "$MK_TMP/baota-install.sh" \
+        || { error "宝塔安装任务没能拉起来，看看日志: ${BAOTA_LOG}"; return 1; }
     sleep 0.3
     baota_watch_install
 }
@@ -1571,15 +1654,16 @@ napcat_is_running() {
         fi
     fi
     napcat_detect_paths || return 1
-    if pgrep -f "Napcat/opt/QQ/qq" >/dev/null 2>&1; then
-        return 0
-    fi
-    if [[ -n "$NAPCAT_QQ_BIN" ]] && pgrep -f "$NAPCAT_QQ_BIN" >/dev/null 2>&1; then
-        return 0
-    fi
-    if pgrep -f "/opt/QQ/qq" >/dev/null 2>&1; then
-        return 0
-    fi
+    # 宿主 QQ 必须与 SnowLuma 区分：只认带 napcat 实例标记的进程。
+    local pid cmd=""
+    for pid in $(mk_pids_with_instance napcat); do
+        cmd="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+        if [[ "$cmd" == *"Napcat/opt/QQ/qq"* \
+            || ( -n "$NAPCAT_QQ_BIN" && "$cmd" == *"$NAPCAT_QQ_BIN"* ) \
+            || "$cmd" == *"/opt/QQ/qq"* ]]; then
+            return 0
+        fi
+    done
     return 1
 }
 
@@ -1769,8 +1853,8 @@ napcat_install_running() {
         return 1
     fi
     local pid=""
-    pid="$(cat "$NAPCAT_INSTALL_PID" 2>/dev/null || true)"
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+    pid="$(tr -d '[:space:]' < "$NAPCAT_INSTALL_PID" 2>/dev/null || true)"
+    mk_pid_running_with_token "$pid" "napcat-install.sh"
 }
 
 napcat_save_install_start_time() {
@@ -2276,7 +2360,7 @@ napcat_do_install() {
         return 0
     fi
 
-    mkdir -p "$LOG_DIR"
+    mkdir -p "$LOG_DIR" "$MK_TMP"
     : > "$NAPCAT_INSTALL_LOG"
     napcat_save_install_start_time
     echo "$NAPCAT_VERSION_TAG" > "$NAPCAT_INSTALL_TAG_FILE"
@@ -2285,7 +2369,7 @@ napcat_do_install() {
 
     info "正在后台启动 NapCat 安装: ${NAPCAT_VERSION_LABEL} 喵"
 
-    nohup bash -s >> "$NAPCAT_INSTALL_LOG" 2>&1 << 'NAPEOF' &
+    cat > "$MK_TMP/napcat-install.sh" << 'NAPEOF'
 set -e
 LOG_DIR="/var/log/mk-tools"
 TAG_FILE="${LOG_DIR}/napcat-install.tag"
@@ -2412,8 +2496,8 @@ echo "========================================"
 echo "[MK-NAPCAT] install done: $(date '+%Y-%m-%d %H:%M:%S')"
 NAPEOF
 
-    local pid=$!
-    echo "$pid" > "$NAPCAT_INSTALL_PID"
+    mk_run_bg "$NAPCAT_INSTALL_PID" "$NAPCAT_INSTALL_LOG" bash "$MK_TMP/napcat-install.sh" \
+        || { error "NapCat 安装任务没能拉起来，看看日志: ${NAPCAT_INSTALL_LOG}"; return 1; }
     sleep 0.3
     napcat_watch_install
 }
@@ -3196,9 +3280,11 @@ napcat_start() {
     mkdir -p "$LOG_DIR"
     echo "===== NapCat start $(date '+%Y-%m-%d %H:%M:%S') =====" >> "$NAPCAT_LOG"
 
-    nohup bash -c "xvfb-run -a '${NAPCAT_QQ_BIN}' --no-sandbox" >> "$NAPCAT_LOG" 2>&1 &
-    local pid=$!
-    echo "$pid" > "$NAPCAT_PID_FILE"
+    # MK_QQ_INSTANCE 是 NapCat / SnowLuma 共存在同一台机器上的唯一隔离依据。
+    mk_run_bg "$NAPCAT_PID_FILE" "$NAPCAT_LOG" \
+        env MK_QQ_INSTANCE=napcat \
+            bash -c "exec xvfb-run -a '${NAPCAT_QQ_BIN}' --no-sandbox" \
+        || { error "NapCat 进程没能拉起来，看看日志: ${NAPCAT_LOG}"; return 1; }
     sleep 2
 
     if ! napcat_is_running; then
@@ -3249,14 +3335,13 @@ napcat_stop() {
         rm -f "$NAPCAT_PID_FILE"
     fi
 
-    pkill -f "Napcat/opt/QQ/qq" 2>/dev/null || true
-    pkill -f "/opt/QQ/qq" 2>/dev/null || true
+    # 只收 NapCat 自己标记的 QQ 进程组，绝不 broad pkill /opt/QQ/qq。
+    mk_stop_instance napcat
     screen -S napcat -X quit 2>/dev/null || true
 
     sleep 1
     if napcat_is_running; then
-        pkill -9 -f "Napcat/opt/QQ/qq" 2>/dev/null || true
-        pkill -9 -f "/opt/QQ/qq" 2>/dev/null || true
+        mk_stop_instance napcat
     fi
 
     if napcat_is_running; then
@@ -4496,9 +4581,12 @@ snowluma_qq_is_installed() {
 
 # 列出真正挂在 /opt/QQ 下的进程（按 /proc/pid/exe，避免 pgrep -f 误判）
 snowluma_qq_real_pids() {
-    local pid exe
+    local pid exe tag
     for pid in $(pgrep -f '/opt/QQ/' 2>/dev/null || true); do
         [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        # NapCat 与 SnowLuma 共用 /opt/QQ/qq；带 napcat 标记的一律不归 SnowLuma 管。
+        tag="$(mk_proc_instance "$pid" 2>/dev/null || true)"
+        [[ "$tag" == "napcat" ]] && continue
         exe="$(readlink -f "/proc/${pid}/exe" 2>/dev/null || true)"
         if [[ "$exe" == /opt/QQ/* ]]; then
             printf '%s\n' "$pid"
@@ -4526,7 +4614,7 @@ snowluma_qq_on_mk_display() {
 }
 
 snowluma_xvfb_is_up() {
-    snowluma_pidfile_running "$SNOWLUMA_XVFB_PID" \
+    snowluma_pidfile_running "$SNOWLUMA_XVFB_PID" "Xvfb" \
         || [[ -S "/tmp/.X11-unix/X${SNOWLUMA_DISPLAY_NUM}" ]] \
         || pgrep -f "Xvfb ${SNOWLUMA_DISPLAY}" >/dev/null 2>&1
 }
@@ -5032,7 +5120,7 @@ snowluma_acct_start_native() {
     # 无头服务器上 Chromium 仍会尝试拉 GPU 进程 → launch failed → FATAL Goodbye（实测 3.2.28-48517）。
     # --disable-gpu 只禁加速不阻止拉进程，必须 --in-process-gpu 让 GPU 在主进程内跑，
     # --disable-gpu-sandbox 关掉 GPU 沙箱（沙箱初始化也会崩），--use-gl=swiftshader 走软件 OpenGL。
-    nohup setsid env HOME="$home" DISPLAY="$SNOWLUMA_DISPLAY" \
+    nohup setsid env MK_QQ_INSTANCE=snowluma HOME="$home" DISPLAY="$SNOWLUMA_DISPLAY" \
         '/opt/QQ/qq' --no-sandbox \
         --disable-gpu --disable-software-rasterizer --disable-gpu-compositing \
         --disable-gpu-sandbox --in-process-gpu --use-gl=swiftshader \
@@ -6113,26 +6201,37 @@ snowluma_qq_install_from_urlset() {
 }
 
 snowluma_pidfile_running() {
-    local f="$1" pid=""
+    local f="$1" token="${2:-}" pid=""
     [[ -f "$f" ]] || return 1
     pid="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+    if [[ -n "$token" ]]; then
+        mk_pid_running_with_token "$pid" "$token"
+    else
+        [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+    fi
 }
 
 snowluma_kill_pidfile() {
-    local f="$1" pid=""
+    local f="$1" pid="" pgid=""
     [[ -f "$f" ]] || return 0
     pid="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null || true
-        sleep 0.5
-        kill -9 "$pid" 2>/dev/null || true
+        pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+        if [[ "$pgid" =~ ^[0-9]+$ ]]; then
+            kill -TERM -- "-${pgid}" 2>/dev/null || true
+            sleep 0.5
+            kill -9 -- "-${pgid}" 2>/dev/null || true
+        else
+            kill "$pid" 2>/dev/null || true
+            sleep 0.5
+            kill -9 "$pid" 2>/dev/null || true
+        fi
     fi
     rm -f "$f"
 }
 
 snowluma_vnc_is_running() {
-    snowluma_pidfile_running "$SNOWLUMA_VNC_PID" \
+    snowluma_pidfile_running "$SNOWLUMA_VNC_PID" "x11vnc" \
         || pgrep -f "x11vnc.*${SNOWLUMA_DISPLAY}" >/dev/null 2>&1
 }
 
@@ -6293,9 +6392,10 @@ snowluma_vnc_start_stack() {
     x11vnc -storepasswd "$SNOWLUMA_VNC_PASS" "$SNOWLUMA_VNC_PASSFILE" >/dev/null 2>&1 || true
 
     info "启动 Xvfb ${SNOWLUMA_DISPLAY} 喵"
-    nohup Xvfb "$SNOWLUMA_DISPLAY" -screen 0 1280x720x24 -nolisten tcp \
-        >>"$SNOWLUMA_VNC_LOG" 2>&1 &
-    echo $! > "$SNOWLUMA_XVFB_PID"
+    mkdir -p "$MK_TMP"
+    mk_run_bg "$SNOWLUMA_XVFB_PID" "$SNOWLUMA_VNC_LOG" \
+        Xvfb "$SNOWLUMA_DISPLAY" -screen 0 1280x720x24 -nolisten tcp \
+        || { error "Xvfb 启动失败了，见 ${SNOWLUMA_VNC_LOG}"; return 1; }
     local i=0
     while (( i < 50 )); do
         [[ -S "/tmp/.X11-unix/X${SNOWLUMA_DISPLAY_NUM}" ]] && break
@@ -6313,8 +6413,9 @@ snowluma_vnc_start_stack() {
         wm_bin="fluxbox"
     fi
     info "启动窗口管理器 ${wm_bin} 喵"
-    nohup env DISPLAY="$SNOWLUMA_DISPLAY" "$wm_bin" >>"$SNOWLUMA_VNC_LOG" 2>&1 &
-    echo $! > "$SNOWLUMA_WM_PID"
+    mk_run_bg "$SNOWLUMA_WM_PID" "$SNOWLUMA_VNC_LOG" \
+        env DISPLAY="$SNOWLUMA_DISPLAY" "$wm_bin" \
+        || { error "窗口管理器启动失败了，见 ${SNOWLUMA_VNC_LOG}"; return 1; }
     sleep 0.5
     if command -v xsetroot >/dev/null 2>&1; then
         DISPLAY="$SNOWLUMA_DISPLAY" xsetroot -solid '#2b2b2b' >/dev/null 2>&1 || true
@@ -6328,7 +6429,7 @@ snowluma_vnc_start_stack() {
 
 # 只启 x11vnc + noVNC（远程看屏），不动 Xvfb / QQ
 snowluma_vnc_start_viewer() {
-    local webroot="${1:-}"
+    local webroot="${1:-}" novnc_token=""
     snowluma_vnc_load_cfg
     if [[ -z "$webroot" ]]; then
         webroot="$(snowluma_vnc_ensure_novnc)" || return 1
@@ -6338,12 +6439,13 @@ snowluma_vnc_start_viewer() {
 
     if ! snowluma_vnc_is_running; then
         info "启动 x11vnc :${SNOWLUMA_VNC_PORT} 喵"
-        nohup x11vnc -display "$SNOWLUMA_DISPLAY" \
-            -rfbport "$SNOWLUMA_VNC_PORT" \
-            -rfbauth "$SNOWLUMA_VNC_PASSFILE" \
-            -forever -shared -xkb -noxrecord \
-            >>"$SNOWLUMA_VNC_LOG" 2>&1 &
-        echo $! > "$SNOWLUMA_VNC_PID"
+        mkdir -p "$MK_TMP"
+        mk_run_bg "$SNOWLUMA_VNC_PID" "$SNOWLUMA_VNC_LOG" \
+            x11vnc -display "$SNOWLUMA_DISPLAY" \
+                -rfbport "$SNOWLUMA_VNC_PORT" \
+                -rfbauth "$SNOWLUMA_VNC_PASSFILE" \
+                -forever -shared -xkb -noxrecord \
+            || { error "x11vnc 启动失败了，见 ${SNOWLUMA_VNC_LOG}"; return 1; }
         sleep 0.5
         if ! snowluma_vnc_is_running; then
             error "x11vnc 启动失败了，见 ${SNOWLUMA_VNC_LOG}"
@@ -6351,24 +6453,37 @@ snowluma_vnc_start_viewer() {
         fi
     fi
 
-    if ! snowluma_pidfile_running "$SNOWLUMA_NOVNC_PID"; then
+    # 老 pidfile 没记 token，先从 cmdline 反推当前是哪一种 noVNC 实现，避免 PID 复用误判。
+    if [[ -f "$SNOWLUMA_NOVNC_PID" ]]; then
+        local _nv_pid="" _nv_cmd=""
+        _nv_pid="$(tr -d '[:space:]' < "$SNOWLUMA_NOVNC_PID" 2>/dev/null || true)"
+        _nv_cmd="$(tr '\0' ' ' < "/proc/${_nv_pid}/cmdline" 2>/dev/null || true)"
+        case "$_nv_cmd" in
+            *novnc_proxy*) novnc_token="novnc_proxy" ;;
+            *websockify*)  novnc_token="websockify" ;;
+        esac
+    fi
+    if ! snowluma_pidfile_running "$SNOWLUMA_NOVNC_PID" "${novnc_token:-}"; then
         info "启动 noVNC :${SNOWLUMA_NOVNC_PORT} 喵"
         if [[ -x "${webroot}/utils/novnc_proxy" ]]; then
-            nohup "${webroot}/utils/novnc_proxy" \
+            novnc_token="novnc_proxy"
+            mk_run_bg "$SNOWLUMA_NOVNC_PID" "$SNOWLUMA_VNC_LOG" \
+                "${webroot}/utils/novnc_proxy" \
                 --vnc "localhost:${SNOWLUMA_VNC_PORT}" \
                 --listen "$SNOWLUMA_NOVNC_PORT" \
-                >>"$SNOWLUMA_VNC_LOG" 2>&1 &
-            echo $! > "$SNOWLUMA_NOVNC_PID"
+                || { error "noVNC 启动失败了，见 ${SNOWLUMA_VNC_LOG}"; return 1; }
         elif command -v websockify >/dev/null 2>&1; then
-            nohup websockify --web="$webroot" \
+            novnc_token="websockify"
+            mk_run_bg "$SNOWLUMA_NOVNC_PID" "$SNOWLUMA_VNC_LOG" \
+                websockify --web="$webroot" \
                 "$SNOWLUMA_NOVNC_PORT" "localhost:${SNOWLUMA_VNC_PORT}" \
-                >>"$SNOWLUMA_VNC_LOG" 2>&1 &
-            echo $! > "$SNOWLUMA_NOVNC_PID"
+                || { error "websockify 启动失败了，见 ${SNOWLUMA_VNC_LOG}"; return 1; }
         elif [[ -f "${webroot}/utils/websockify/run" ]]; then
-            nohup "${webroot}/utils/websockify/run" --web="$webroot" \
+            novnc_token="websockify"
+            mk_run_bg "$SNOWLUMA_NOVNC_PID" "$SNOWLUMA_VNC_LOG" \
+                "${webroot}/utils/websockify/run" --web="$webroot" \
                 "$SNOWLUMA_NOVNC_PORT" "localhost:${SNOWLUMA_VNC_PORT}" \
-                >>"$SNOWLUMA_VNC_LOG" 2>&1 &
-            echo $! > "$SNOWLUMA_NOVNC_PID"
+                || { error "websockify 启动失败了，见 ${SNOWLUMA_VNC_LOG}"; return 1; }
         else
             error "没找到 websockify / novnc_proxy"
             return 1
@@ -6505,13 +6620,14 @@ snowluma_qq_ensure_runtime_deps() {
 
 # 彻底结束宿主 /opt/QQ（含 Electron 子进程、crashpad），并短时压制自动拉起
 snowluma_qq_kill_all() {
-    local pid pgid exe i
+    local pid pgid tag i any=""
     mkdir -p "$LOG_DIR"
 
-    # 先按进程组杀（启动时用 setsid）
+    # 先按进程组杀（启动时用 setsid）； NapCat 标记的进程绝不碰。
     if [[ -f "$SNOWLUMA_QQ_PID" ]]; then
         pid="$(tr -d '[:space:]' < "$SNOWLUMA_QQ_PID" 2>/dev/null || true)"
-        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+        tag="$(mk_proc_instance "$pid" 2>/dev/null || true)"
+        if [[ "$tag" != "napcat" && -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
             if [[ -n "$pgid" && "$pgid" =~ ^[0-9]+$ ]]; then
                 kill -TERM -- "-${pgid}" 2>/dev/null || true
@@ -6523,30 +6639,22 @@ snowluma_qq_kill_all() {
         rm -f "$SNOWLUMA_QQ_PID"
     fi
 
-    # 按可执行路径精确清理 /opt/QQ（避开 ~/Napcat/opt/QQ）
-    for pid in $(pgrep -f '/opt/QQ/' 2>/dev/null || true); do
-        exe="$(readlink -f "/proc/${pid}/exe" 2>/dev/null || true)"
-        if [[ "$exe" == /opt/QQ/* ]]; then
-            kill -TERM "$pid" 2>/dev/null || true
-        fi
+    # 只清理 SnowLuma 归属的 /opt/QQ 进程树，napcat 实例由 real_pids 过滤掉。
+    for pid in $(snowluma_qq_real_pids); do
+        kill -TERM "$pid" 2>/dev/null || true
     done
     sleep 1
-    for pid in $(pgrep -f '/opt/QQ/' 2>/dev/null || true); do
-        exe="$(readlink -f "/proc/${pid}/exe" 2>/dev/null || true)"
-        if [[ "$exe" == /opt/QQ/* ]]; then
-            kill -9 "$pid" 2>/dev/null || true
-        fi
+    for pid in $(snowluma_qq_real_pids); do
+        kill -9 "$pid" 2>/dev/null || true
     done
-    pkill -9 -f '/opt/QQ/crashpad' 2>/dev/null || true
-    pkill -9 -f '/opt/QQ/qq' 2>/dev/null || true
 
-    # Electron 常见：主进程死后 crashpad/父进程会再拉起，短窗口内反复清
+    # Electron 常见：主进程死后 crashpad/父进程会再拉起，短窗口内反复清。
     for ((i=0; i<8; i++)); do
-        if ! pgrep -f '/opt/QQ/qq' >/dev/null 2>&1; then
-            break
-        fi
-        pkill -9 -f '/opt/QQ/qq' 2>/dev/null || true
-        pkill -9 -f '/opt/QQ/' 2>/dev/null || true
+        any="$(snowluma_qq_real_pids | head -n1 || true)"
+        [[ -z "$any" ]] && break
+        for pid in $(snowluma_qq_real_pids); do
+            kill -9 "$pid" 2>/dev/null || true
+        done
         sleep 0.6
     done
 }
@@ -6623,7 +6731,7 @@ snowluma_qq_start() {
         mkdir -p "$LOG_DIR"
         rm -f "$SNOWLUMA_QQ_STOP_FLAG"
         echo "===== QQ[主账号] start $(date '+%Y-%m-%d %H:%M:%S') HOME=${HOME:-/root} DISPLAY=${SNOWLUMA_DISPLAY} =====" >> "$SNOWLUMA_QQ_LOG"
-        nohup setsid env DISPLAY="$SNOWLUMA_DISPLAY" \
+        nohup setsid env MK_QQ_INSTANCE=snowluma DISPLAY="$SNOWLUMA_DISPLAY" \
             '/opt/QQ/qq' --no-sandbox \
             --disable-gpu --disable-software-rasterizer --disable-gpu-compositing \
             --disable-gpu-sandbox --in-process-gpu --use-gl=swiftshader \
@@ -6656,10 +6764,12 @@ snowluma_qq_start() {
         snowluma_qq_disable_autostart_hints || true
         date '+%F %T orphan-restart' > "$SNOWLUMA_QQ_STOP_FLAG"
         snowluma_qq_kill_all || true
-        local i
+        local i p
         for ((i=0; i<10; i++)); do
             snowluma_qq_is_running || break
-            pkill -9 -f '/opt/QQ/' 2>/dev/null || true
+            for p in $(snowluma_qq_real_pids); do
+                kill -9 "$p" 2>/dev/null || true
+            done
             sleep 0.5
         done
         if snowluma_qq_is_running; then
@@ -6679,7 +6789,7 @@ snowluma_qq_start() {
     rm -f "$SNOWLUMA_QQ_STOP_FLAG"
     echo "===== SnowLuma QQ start $(date '+%Y-%m-%d %H:%M:%S') =====" >> "$SNOWLUMA_QQ_LOG"
     # setsid：独立进程组，停止时可整组杀掉，减少 Electron 残留拉起
-    nohup setsid env DISPLAY="$SNOWLUMA_DISPLAY" \
+    nohup setsid env MK_QQ_INSTANCE=snowluma DISPLAY="$SNOWLUMA_DISPLAY" \
         '/opt/QQ/qq' --no-sandbox \
         --disable-gpu --disable-software-rasterizer --disable-gpu-compositing \
         >> "$SNOWLUMA_QQ_LOG" 2>&1 &
@@ -6738,10 +6848,11 @@ snowluma_qq_stop() {
 
 # 菜单「彻底杀死 QQ」：不拆 VNC，只死磕 /opt/QQ 进程树 + 更长防拉起窗口
 snowluma_qq_force_kill() {
-    local mode confirm="" i left=0
+    local mode confirm="" i left=0 p
     mode="$(snowluma_get_mode)"
     title "彻底杀死 QQ"
-    echo "  将强制结束宿主 /opt/QQ 全部相关进程（含子进程/crashpad）"
+    echo "  将强制结束 SnowLuma 管理的 /opt/QQ 进程（含子进程/crashpad）"
+    echo "  带 napcat 标记的 QQ 不受影响，停 NapCat 也不会反过来杀这里"
     echo "  并在约 15 秒内反复压制自动拉起"
     echo "  默认不关闭 VNC/虚拟屏（需要可再点「仅停止远程查看」）"
     echo "  不会卸载 QQ 软件包"
@@ -6766,14 +6877,14 @@ snowluma_qq_force_kill() {
         return 0
     fi
 
-    info "第 1 轮强杀 喵"
+    info "第 1 轮强杀（只清 SnowLuma 管理的 QQ，不影响 NapCat） 喵"
     snowluma_qq_kill_all || true
     info "持续压制自动拉起（约 15 秒） 喵"
     for ((i=0; i<15; i++)); do
-        if pgrep -f '/opt/QQ/qq' >/dev/null 2>&1 || pgrep -f '/opt/QQ/' >/dev/null 2>&1; then
-            pkill -9 -f '/opt/QQ/qq' 2>/dev/null || true
-            pkill -9 -f '/opt/QQ/' 2>/dev/null || true
-            pkill -9 -f '/opt/QQ/crashpad' 2>/dev/null || true
+        if [[ -n "$(snowluma_qq_real_pids | head -n1 || true)" ]]; then
+            for p in $(snowluma_qq_real_pids); do
+                kill -9 "$p" 2>/dev/null || true
+            done
             left=1
         else
             left=0
@@ -6782,7 +6893,7 @@ snowluma_qq_force_kill() {
     done
 
     rm -f "$SNOWLUMA_QQ_PID"
-    if snowluma_qq_is_running || pgrep -f '/opt/QQ/qq' >/dev/null 2>&1; then
+    if snowluma_qq_is_running || [[ -n "$(snowluma_qq_real_pids | head -n1 || true)" ]]; then
         error "压制后仍有 /opt/QQ/qq，帮忙检查一下外部守护："
         ps -ef | grep -E '/opt/QQ|mk-napcat' | grep -v grep || true
         warn "可尝试: sudo systemctl stop ${AUTOSTART_NAPCAT_UNIT} && sudo systemctl disable ${AUTOSTART_NAPCAT_UNIT} 喵"
@@ -7158,7 +7269,7 @@ snowluma_webui_bind_scope() {
 }
 
 snowluma_webui_bridge_running() {
-    snowluma_pidfile_running "$SNOWLUMA_WEBUI_BRIDGE_PID"
+    snowluma_pidfile_running "$SNOWLUMA_WEBUI_BRIDGE_PID" "socat"
 }
 
 # 读取桥接配置里保存的对外地址（供状态显示用）
@@ -7222,10 +7333,12 @@ snowluma_webui_bridge_start() {
     mkdir -p "$LOG_DIR"
     echo "===== bridge start $(date '+%Y-%m-%d %H:%M:%S') bind=${bind_ip}:${port} -> 127.0.0.1:${port} =====" \
         >> "$SNOWLUMA_WEBUI_BRIDGE_LOG"
-    nohup socat "TCP4-LISTEN:${port},bind=${bind_ip},fork,reuseaddr" "TCP4:127.0.0.1:${port}" \
-        >> "$SNOWLUMA_WEBUI_BRIDGE_LOG" 2>&1 &
-    local pid=$!
-    echo "$pid" > "$SNOWLUMA_WEBUI_BRIDGE_PID"
+    mkdir -p "$MK_TMP"
+    mk_run_bg "$SNOWLUMA_WEBUI_BRIDGE_PID" "$SNOWLUMA_WEBUI_BRIDGE_LOG" \
+        socat "TCP4-LISTEN:${port},bind=${bind_ip},fork,reuseaddr" "TCP4:127.0.0.1:${port}" \
+        || { error "桥接启动失败了，多半是地址不在本机或端口被占"; return 1; }
+    local pid=""
+    pid="$(tr -d '[:space:]' < "$SNOWLUMA_WEBUI_BRIDGE_PID" 2>/dev/null || true)"
     cat > "$SNOWLUMA_WEBUI_BRIDGE_CFG" <<EOF
 # mk SnowLuma WebUI 外部访问桥接（菜单可改）
 SNOWLUMA_WEBUI_BRIDGE_IP="${bind_ip}"
@@ -8846,7 +8959,7 @@ kakake_web_build_running() {
     local pid=""
     [[ -f "$KAKAKE_WEB_BUILD_PID" ]] || return 1
     pid="$(tr -d '[:space:]' < "$KAKAKE_WEB_BUILD_PID" 2>/dev/null || true)"
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+    mk_pid_running_with_token "$pid" "kakake-web-build.sh"
 }
 
 kakake_web_build_clear_state() {
@@ -9088,21 +9201,12 @@ kakake_ensure_web_build() {
     fi
 
     kakake_export_npm_registry
-    mkdir -p "$LOG_DIR"
+    mkdir -p "$LOG_DIR" "$MK_TMP"
     : > "$KAKAKE_WEB_BUILD_LOG"
     date +%s > "$KAKAKE_WEB_BUILD_START"
     echo "===== Kakake web build $(date '+%Y-%m-%d %H:%M:%S') force=${force} =====" >> "$KAKAKE_LOG"
 
-    nohup env \
-        KAKAKE_HOME="$KAKAKE_HOME" \
-        KAKAKE_NODE_BIN="$node_bin" \
-        KAKAKE_NODE_PATH="$node_path" \
-        KAKAKE_FORCE_WEB_BUILD="$force" \
-        KAKAKE_ENSURE_ARGS="${args[*]}" \
-        KAKAKE_IS_TERMUX="$(mk_is_termux && echo 1 || echo 0)" \
-        TMPDIR="$MK_TMP" \
-        npm_config_registry="${npm_config_registry:-}" \
-        bash -s >> "$KAKAKE_WEB_BUILD_LOG" 2>&1 << 'KAKAKEWEBEOF' &
+    cat > "$MK_TMP/kakake-web-build.sh" << 'KAKAKEWEBEOF'
 set -u
 log_step() { echo "[MK-KAKAKE-WEB-STEP] $1"; }
 log_err()  { echo "[MK-KAKAKE-WEB-ERROR] $1"; }
@@ -9156,7 +9260,17 @@ fi
 echo "[MK-WEB-DONE] Vite dist ok ($(wc -c < packages/web/dist/index.html | tr -d ' ') bytes index.html)"
 echo "[MK-KAKAKE-WEB-DONE] packages/web/dist"
 KAKAKEWEBEOF
-    echo $! > "$KAKAKE_WEB_BUILD_PID"
+    mk_run_bg "$KAKAKE_WEB_BUILD_PID" "$KAKAKE_WEB_BUILD_LOG" \
+        env KAKAKE_HOME="$KAKAKE_HOME" \
+            KAKAKE_NODE_BIN="$node_bin" \
+            KAKAKE_NODE_PATH="$node_path" \
+            KAKAKE_FORCE_WEB_BUILD="$force" \
+            KAKAKE_ENSURE_ARGS="${args[*]}" \
+            KAKAKE_IS_TERMUX="$(mk_is_termux && echo 1 || echo 0)" \
+            TMPDIR="$MK_TMP" \
+            npm_config_registry="${npm_config_registry:-}" \
+            bash "$MK_TMP/kakake-web-build.sh" \
+        || { error "Web 构建任务没能拉起来，看看日志: ${KAKAKE_WEB_BUILD_LOG}"; return 1; }
     sleep 1
 
     if ! kakake_watch_web_build; then
@@ -9194,7 +9308,7 @@ kakake_has_process() {
 
     if [[ -f "$KAKAKE_PID_FILE" ]]; then
         pid="$(tr -d '[:space:]' < "$KAKAKE_PID_FILE" 2>/dev/null || true)"
-        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+        if mk_pid_running_with_token "$pid" "kakake-run.sh"; then
             return 0
         fi
     fi
@@ -10578,7 +10692,7 @@ kakake_start() {
     fi
 
     node_path="$(dirname "$node_bin")"
-    mkdir -p "$LOG_DIR" "$KAKAKE_DATA"
+    mkdir -p "$LOG_DIR" "$KAKAKE_DATA" "$MK_TMP"
     # 便携包从 Windows 拷来时可能丢可执行位
     if [[ -f "${KAKAKE_HOME}/runtime/bin/node" ]]; then
         chmod +x "${KAKAKE_HOME}/runtime/bin/node" 2>/dev/null || true
@@ -10605,27 +10719,27 @@ kakake_start() {
     fi
 
     info "正在后台启动咔咔珂（$(kakake_edition_label) · ${entry}） 喵"
-    (
-        cd "$KAKAKE_HOME" || exit 1
-        export PATH="${node_path}:${PATH}"
-        # 受管重启循环：后端以退出码 86 请求「应用暂存更新并重启」；本循环据此
-        # 调用 scripts/apply-update.mjs 后重新拉起。其它退出码则如常结束（含 mk 停止发来的信号）。
-        nohup env PATH="${node_path}:${PATH}" NODE_OPTIONS="$(kakake_server_node_options)" KAKAKE_MANAGED_RELAUNCH=1 KAKAKE_INIT_KEY_FILE="$KAKAKE_INIT_KEY_FILE" \
-            bash -c '
-                cd "$1" || exit 1
-                nb="$2"; ent="$3"; applier="$1/scripts/apply-update.mjs"
-                while :; do
-                    "$nb" "$ent"
-                    st=$?
-                    if [ "$st" = "86" ]; then
-                        [ -f "$applier" ] && "$nb" "$applier" || true
-                        continue
-                    fi
-                    exit "$st"
-                done
-            ' kakake-run "$KAKAKE_HOME" "$node_bin" "$entry" >> "$KAKAKE_LOG" 2>&1 &
-        echo $! > "$KAKAKE_PID_FILE"
-    )
+    # 受管重启循环：后端以退出码 86 请求「应用暂存更新并重启」；本循环据此
+    # 调用 scripts/apply-update.mjs 后重新拉起。其它退出码则如常结束。
+    cat > "$MK_TMP/kakake-run.sh" << 'KAKRUNEOF'
+set -u
+cd "$1" || exit 1
+nb="$2"; ent="$3"; applier="$1/scripts/apply-update.mjs"
+while :; do
+    "$nb" "$ent"
+    st=$?
+    if [ "$st" = "86" ]; then
+        [ -f "$applier" ] && "$nb" "$applier" || true
+        continue
+    fi
+    exit "$st"
+done
+KAKRUNEOF
+    mk_run_bg "$KAKAKE_PID_FILE" "$KAKAKE_LOG" \
+        env PATH="${node_path}:${PATH}" NODE_OPTIONS="$(kakake_server_node_options)" \
+            KAKAKE_MANAGED_RELAUNCH=1 KAKAKE_INIT_KEY_FILE="$KAKAKE_INIT_KEY_FILE" \
+            bash "$MK_TMP/kakake-run.sh" "$KAKAKE_HOME" "$node_bin" "$entry" \
+        || { error "咔咔珂进程没能拉起来，看看日志: ${KAKAKE_LOG}"; return 1; }
 
     start_ts=$(date +%s)
     echo
@@ -10718,9 +10832,17 @@ kakake_stop() {
     if [[ -f "$KAKAKE_PID_FILE" ]]; then
         pid="$(tr -d '[:space:]' < "$KAKAKE_PID_FILE" 2>/dev/null || true)"
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            kill -9 "$pid" 2>/dev/null || true
+            local pgid=""
+            pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+            if [[ "$pgid" =~ ^[0-9]+$ ]]; then
+                kill -TERM -- "-${pgid}" 2>/dev/null || true
+                sleep 1
+                kill -9 -- "-${pgid}" 2>/dev/null || true
+            else
+                kill "$pid" 2>/dev/null || true
+                sleep 1
+                kill -9 "$pid" 2>/dev/null || true
+            fi
         fi
         rm -f "$KAKAKE_PID_FILE"
     fi
@@ -14100,7 +14222,7 @@ mkbot_build_running() {
     fi
     local pid=""
     pid="$(tr -d '[:space:]' < "$MKBOT_BUILD_PID" 2>/dev/null || true)"
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+    mk_pid_running_with_token "$pid" "mkbot-build.sh"
 }
 
 mkbot_get_build_start_time() {
@@ -14297,15 +14419,14 @@ mkbot_start_build() {
     fi
 
     node_path="$(dirname "$node_bin")"
-    mkdir -p "$LOG_DIR"
+    mkdir -p "$LOG_DIR" "$MK_TMP"
     : > "$MKBOT_BUILD_LOG"
     date +%s > "$MKBOT_BUILD_START"
     echo "$src_root" > "$MKBOT_BUILD_SRC"
 
     info "开始构建: ${src_root} 喵"
 
-    nohup env MKBOT_SRC="$src_root" MKBOT_NODE_BIN="$node_bin" MKBOT_LOG="$MKBOT_BUILD_LOG" \
-        MKBOT_OUT="$MKBOT_OUT_SUBDIR" bash -s >> "$MKBOT_BUILD_LOG" 2>&1 << 'MKBUILDEOF' &
+    cat > "$MK_TMP/mkbot-build.sh" << 'MKBUILDEOF'
 set -u
 log_step() { echo "[MK-MKBOT-STEP] $1"; }
 log_err()  { echo "[MK-MKBOT-ERROR] $1"; }
@@ -14353,7 +14474,10 @@ if [[ ! -f "${SRC}/${OUT_NAME}/index.mjs" ]]; then
 fi
 echo "[MK-MKBOT-DONE] ${SRC}/${OUT_NAME}"
 MKBUILDEOF
-    echo $! > "$MKBOT_BUILD_PID"
+    mk_run_bg "$MKBOT_BUILD_PID" "$MKBOT_BUILD_LOG" \
+        env MKBOT_SRC="$src_root" MKBOT_NODE_BIN="$node_bin" MKBOT_LOG="$MKBOT_BUILD_LOG" \
+            MKBOT_OUT="$MKBOT_OUT_SUBDIR" bash "$MK_TMP/mkbot-build.sh" \
+        || { error "MK 插件构建任务没能拉起来，看看日志: ${MKBOT_BUILD_LOG}"; return 1; }
     sleep 1
     mkbot_watch_build
 }
@@ -14597,11 +14721,13 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=${run_user}
-Environment=HOME=${run_home}
-WorkingDirectory=${run_home}
-ExecStartPre=/bin/mkdir -p ${LOG_DIR}
-ExecStart=/usr/bin/xvfb-run -a ${NAPCAT_QQ_BIN} --no-sandbox
-ExecStop=/bin/bash -c 'pkill -f "Napcat/opt/QQ/qq" 2>/dev/null || true; pkill -f "/opt/QQ/qq" 2>/dev/null || true; rm -f ${NAPCAT_PID_FILE} 2>/dev/null || true'
+Environment="HOME=${run_home}"
+Environment="MK_QQ_INSTANCE=napcat"
+WorkingDirectory="${run_home}"
+ExecStartPre=/bin/mkdir -p "${LOG_DIR}"
+ExecStart=/usr/bin/xvfb-run -a "${NAPCAT_QQ_BIN}" --no-sandbox
+ExecStopPost=/bin/rm -f ${NAPCAT_PID_FILE}
+TimeoutStopSec=20
 StandardOutput=append:${NAPCAT_LOG}
 StandardError=append:${NAPCAT_LOG}
 Restart=on-failure
@@ -14744,13 +14870,15 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=${run_user}
-Environment=HOME=${run_home}
-Environment=PATH=${node_path}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-Environment=KAKAKE_MANAGED_RELAUNCH=1
-Environment=KAKAKE_INIT_KEY_FILE=${KAKAKE_INIT_KEY_FILE}
+Environment="HOME=${run_home}"
+Environment="PATH=${node_path}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="KAKAKE_MANAGED_RELAUNCH=1"
+Environment="KAKAKE_INIT_KEY_FILE=${KAKAKE_INIT_KEY_FILE}"
 Environment="NODE_OPTIONS=$(kakake_server_node_options)"
-WorkingDirectory=${KAKAKE_HOME}
-ExecStartPre=/bin/mkdir -p ${LOG_DIR}
+WorkingDirectory="${KAKAKE_HOME}"
+ExecStartPre=/bin/mkdir -p "${LOG_DIR}"
+ExecStopPost=/bin/rm -f ${KAKAKE_PID_FILE} ${KAKAKE_INIT_KEY_FILE}
+TimeoutStopSec=20
 ExecStart=/bin/bash -c 'applier="${KAKAKE_HOME}/scripts/apply-update.mjs"; while :; do "${node_bin}" "${entry}"; st=\$?; if [ "\$st" = "86" ]; then [ -f "\$applier" ] && "${node_bin}" "\$applier" || true; continue; fi; exit "\$st"; done'
 ExecStop=/bin/bash -c 'pkill -f "${KAKAKE_HOME}/scripts/bootstrap.mjs" 2>/dev/null || true; pkill -f "${KAKAKE_HOME}/packages/server/main.mjs" 2>/dev/null || true; pkill -f "${KAKAKE_HOME}.*src/main.ts" 2>/dev/null || true; rm -f ${KAKAKE_PID_FILE} 2>/dev/null || true; rm -f ${KAKAKE_INIT_KEY_FILE} 2>/dev/null || true'
 StandardOutput=append:${KAKAKE_LOG}
@@ -14935,8 +15063,7 @@ docker_install_running() {
     [[ -f "$DOCKER_INSTALL_PID" ]] || return 1
     local pid=""
     pid="$(tr -d '[:space:]' < "$DOCKER_INSTALL_PID" 2>/dev/null || true)"
-    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    kill -0 "$pid" 2>/dev/null
+    mk_pid_running_with_token "$pid" "docker-install.sh"
 }
 
 docker_install_clear_state() {
@@ -14944,16 +15071,24 @@ docker_install_clear_state() {
 }
 
 docker_install_kill() {
-    local pid="$1" i=0
-    pkill -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
+    local pid="$1" i=0 pgid=""
+    # mk_run_bg 启动的任务自成会话，按进程组收尾，避免深层子进程残留
+    pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+    if [[ "$pgid" =~ ^[0-9]+$ ]]; then
+        kill -TERM -- "-${pgid}" 2>/dev/null || true
+    else
+        kill "$pid" 2>/dev/null || true
+    fi
     for i in 1 2 3 4 5 6 7 8 9 10; do
         kill -0 "$pid" 2>/dev/null || break
         sleep 0.3
     done
     if kill -0 "$pid" 2>/dev/null; then
-        pkill -9 -P "$pid" 2>/dev/null || true
-        kill -9 "$pid" 2>/dev/null || true
+        if [[ "$pgid" =~ ^[0-9]+$ ]]; then
+            kill -9 -- "-${pgid}" 2>/dev/null || true
+        else
+            kill -9 "$pid" 2>/dev/null || true
+        fi
     fi
 }
 
@@ -14980,21 +15115,24 @@ docker_launch_install() {
         docker_install_watch
         return 0
     fi
-    mkdir -p "$LOG_DIR" || return 1
+    mkdir -p "$LOG_DIR" "$MK_TMP" || return 1
     : > "$DOCKER_INSTALL_LOG"
     printf '%s' "$label" > "$DOCKER_INSTALL_LABEL"
     date +%s > "$DOCKER_INSTALL_START"
-    (
-        echo "[DOCKER-START] $(date +%s)"
-        "$@" >> "$DOCKER_INSTALL_LOG" 2>&1
-        rc=$?
-        echo "[DOCKER-EXIT] $rc" >> "$DOCKER_INSTALL_LOG"
-    ) &
-    pid=$!
-    echo "$pid" > "$DOCKER_INSTALL_PID"
+    cat > "$MK_TMP/docker-install.sh" << 'DOCKINSTEOF'
+set -u
+echo "[DOCKER-START] $(date +%s)"
+"$@" >> "$MKI_LOG" 2>&1
+rc=$?
+echo "[DOCKER-EXIT] $rc" >> "$MKI_LOG"
+DOCKINSTEOF
+    mk_run_bg "$DOCKER_INSTALL_PID" "$DOCKER_INSTALL_LOG" \
+        env MKI_LOG="$DOCKER_INSTALL_LOG" bash "$MK_TMP/docker-install.sh" "$@" \
+        || { error "Docker 安装任务没能拉起来，看看日志: ${DOCKER_INSTALL_LOG}"; return 1; }
+    pid="$(tr -d '[:space:]' < "$DOCKER_INSTALL_PID" 2>/dev/null || true)"
     info "${label} 已在后台启动，PID=${pid} 喵"
     info "日志: ${DOCKER_INSTALL_LOG} 喵"
-    info "Ctrl+C = 退出监听并取消安装；回菜单可随时看进度 / 取消 喵"
+    info "Ctrl+C = 退出监听，安装继续；回菜单可随时看进度 / 取消 喵"
     docker_install_watch
 }
 
@@ -15026,8 +15164,8 @@ docker_install_watch() {
 
     echo
     info "正在跟踪 ${label}，PID=${pid} 喵"
-    info "Ctrl+C 取消安装（子进程一起停）喵"
-    trap 'printf "\n"; docker_install_kill "$pid"; docker_install_clear_state; warn "已取消 Docker 安装 喵"; trap - INT; return 130' INT
+    info "Ctrl+C 只退出监听，安装继续；要取消请回菜单选「取消安装」喵"
+    trap 'printf "\n"; info "已退出监听，安装仍在后台继续 喵"; trap - INT; return 0' INT
 
     while docker_install_running; do
         now_ts="$(date +%s)"
@@ -16036,16 +16174,14 @@ nrm_pid_running() {
     local pid=""
     [[ -f "$NRM_PID_FILE" ]] || return 1
     pid="$(tr -d '[:space:]' < "$NRM_PID_FILE" 2>/dev/null || true)"
-    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    kill -0 "$pid" 2>/dev/null
+    mk_pid_running_with_token "$pid" "launcher.sh"
 }
 
 nrm_install_running() {
     [[ -f "$NRM_INSTALL_PID" ]] || return 1
     local pid=""
     pid="$(tr -d '[:space:]' < "$NRM_INSTALL_PID" 2>/dev/null || true)"
-    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-    kill -0 "$pid" 2>/dev/null
+    mk_pid_running_with_token "$pid" "--nrm-install-worker"
 }
 
 nrm_install_clear_state() {
@@ -16509,7 +16645,7 @@ nrm_launch_install() {
         nrm_watch_install
         return 0
     fi
-    mkdir -p "$LOG_DIR" || return 1
+    mkdir -p "$LOG_DIR" "$MK_TMP" || return 1
     if [[ -z "$tag" ]]; then
         tag="$(nrm_latest_tag || true)"
     fi
@@ -16517,18 +16653,11 @@ nrm_launch_install() {
     : > "$NRM_INSTALL_LOG"
     date +%s > "$NRM_INSTALL_START"
     printf '%s' "$mode" > "$NRM_INSTALL_MODE_FILE"
+    mk_run_bg "$NRM_INSTALL_PID" "$NRM_INSTALL_LOG" \
+        env NRM_INSTALL_PID="$NRM_INSTALL_PID" NRM_INSTALL_LOG="$NRM_INSTALL_LOG" \
+            "$SELF_PATH" --nrm-install-worker "$mode" "$tag" \
+        || { error "NotRainMeow 安装任务没能拉起来，看看日志: ${NRM_INSTALL_LOG}"; return 1; }
     info "NotRainMeow ${mode} 任务已在后台启动，日志: ${NRM_INSTALL_LOG} 喵"
-    (
-        echo "[MK-START] $(date +%s)"
-        if [[ "$mode" == "docker" ]]; then
-            nrm_install_docker "$tag"
-        else
-            nrm_install_native "$tag"
-        fi
-        rc=$?
-        echo "[MK-EXIT] $rc"
-    ) >> "$NRM_INSTALL_LOG" 2>&1 &
-    echo $! > "$NRM_INSTALL_PID"
     nrm_watch_install
 }
 
@@ -16591,15 +16720,13 @@ nrm_start() {
                 return 0
             fi
             [[ -x "$NRM_INSTALL_DIR/launcher.sh" ]] || { error "没找到 ${NRM_INSTALL_DIR}/launcher.sh，先安装 喵"; return 1; }
-            mkdir -p "$(dirname "$NRM_RUNTIME_LOG")" || true
-            (
-                cd "$NRM_INSTALL_DIR" || exit 1
-                local wp=""
-                wp="$(nrm_cred_get WEBUI_PASS || true)"
-                [[ -n "$wp" ]] && export NOTRAINMEOW_WEBUI_BOOTSTRAP_PASSWORD="$wp"
-                nohup ./launcher.sh >> "$NRM_RUNTIME_LOG" 2>&1 &
-                echo $! > "$NRM_PID_FILE"
-            )
+            mkdir -p "$(dirname "$NRM_RUNTIME_LOG")" "$MK_TMP" || true
+            local wp="" && wp="$(nrm_cred_get WEBUI_PASS || true)"
+            local -a nrm_env=( )
+            [[ -n "$wp" ]] && nrm_env=(env NOTRAINMEOW_WEBUI_BOOTSTRAP_PASSWORD="$wp")
+            mk_run_bg "$NRM_PID_FILE" "$NRM_RUNTIME_LOG" \
+                "${nrm_env[@]}" bash "$NRM_INSTALL_DIR/launcher.sh" \
+                || { warn "NotRainMeow 进程没能拉起来，用菜单 [9] 看日志 喵"; return 1; }
             sleep 2
             if nrm_pid_running; then
                 info "NotRainMeow 已启动，PID $(tr -d '[:space:]' < "$NRM_PID_FILE") 喵"
@@ -16621,13 +16748,23 @@ nrm_stop() {
         native)
             if nrm_pid_running; then
                 pid="$(tr -d '[:space:]' < "$NRM_PID_FILE" 2>/dev/null || true)"
-                kill "$pid" 2>/dev/null || true
+                local pgid=""
+                pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+                if [[ "$pgid" =~ ^[0-9]+$ ]]; then
+                    kill -TERM -- "-${pgid}" 2>/dev/null || true
+                else
+                    kill "$pid" 2>/dev/null || true
+                fi
                 for i in 1 2 3 4 5 6 7 8 9 10; do
                     nrm_pid_running || break
                     sleep 0.3
                 done
                 if nrm_pid_running; then
-                    kill -9 "$pid" 2>/dev/null || true
+                    if [[ "$pgid" =~ ^[0-9]+$ ]]; then
+                        kill -9 -- "-${pgid}" 2>/dev/null || true
+                    else
+                        kill -9 "$pid" 2>/dev/null || true
+                    fi
                 fi
             fi
             pkill -f "${NRM_INSTALL_DIR}/index.mjs" 2>/dev/null || true
@@ -17506,6 +17643,20 @@ menu_main() {
 
 main() {
     case "${1:-}" in
+        --nrm-install-worker)
+            # 内部后台 worker：由 mk_run_bg 拉起，只跑安装函数后退出，不进菜单。
+            # PID/日志路径由父进程通过环境变量传进来（2.23.9）。
+            local wmode="${2:-}" wtag="${3:-}" wrc=0
+            printf '%s\n' "$$" > "$NRM_INSTALL_PID"
+            echo "[MK-START] $(date +%s)" >> "$NRM_INSTALL_LOG"
+            if [[ "$wmode" == "docker" ]]; then
+                nrm_install_docker "$wtag" || wrc=$?
+            else
+                nrm_install_native "$wtag" || wrc=$?
+            fi
+            echo "[MK-EXIT] $wrc" >> "$NRM_INSTALL_LOG"
+            exit "$wrc"
+            ;;
         --install|-i)
             title "MK 工具 - 强制安装/更新"
             install_self
