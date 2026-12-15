@@ -289,6 +289,9 @@ function stripAuthParamsFromUrl(req: Request): string {
  * 访问后台，监听地址通常是 0.0.0.0。任何会吐出运行数据的接口都不该加进来
  * （例如 /api/events 是全量运行日志流，必须保持在白名单之外）。
  *
+ * 另有 PUBLIC_EXACT_PATHS 放登录页必须读取的只读端点（版本 / 测试功能开关），
+ * 精确匹配，不能把同前缀的写操作或未来子路径一起放行。
+ *
  * v0.6.5 起 `/api/status` **已移出白名单**：它回传全部连接的 host / port /
  * mode / listenUrl / hasAccessToken 与插件清单，匿名可读既是信息泄露，也是
  * 攻击者判断「这条连接有没有配 Access Token」的侦察手段——而那个布尔值恰好
@@ -341,8 +344,18 @@ const PASSIVE_NO_TOUCH_PREFIXES = [
   '/api/auth/state',
 ];
 
-function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
+/**
+ * 只放行精确路径的只读端点。与 PUBLIC_PREFIXES 分开，避免以后同前缀新增子路径
+ * 时被自动放行。/api/test-feature 的 PUT 仍由控制器里的 isRequestAuthed 兜底。
+ */
+const PUBLIC_EXACT_PATHS = [
+  '/api/version',
+  '/api/test-feature',
+];
+
+export function isPublicPath(pathname: string): boolean {
+  return PUBLIC_EXACT_PATHS.includes(pathname)
+    || PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
 }
 
 function shouldAutoTouch(pathname: string): boolean {

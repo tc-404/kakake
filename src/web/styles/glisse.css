@@ -434,17 +434,15 @@ html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button[data-icon='o
 html:not(.kk-lowtier) .lg-combobox-card {
   max-width: calc(100vw - 24px);
   /*
-   * 刻意不加 min-width：glisse 的 place() 把 card.style.left 设为 field.left、
-   * width 设为 field.width，且没有任何横向 clamp——它假设列表与触发器等宽。
-   * 一旦给列表撑 min-width，最右边那个按钮（日志文件选择器）的列表右缘就会
-   * 溢出屏幕。文字显示不完整改由「选项换行 + 竖屏触发器 flex 均分变宽」解决，
-   * 列表始终等于 field 宽度，自然不会越界。
+   * glisse 的 place() 把列表 width 写死成 field.width、left 写死成 field.left，
+   * 竖屏下按钮本身就窄，列表再扣掉内边距和勾选图标会把文字挤成单字列。
+   * 宽度下限由 AppCombobox 的 popupMinWidth 在 place() 之后补上，并同步把
+   * left 夹在视口内；这里只保留上限，不再试图用 CSS 覆盖内联样式。
    */
 }
 /*
- * 选项文字：glisse 默认是 nowrap + ellipsis，配合 76px 的窄列表会把
- * 分类名 / 文件名 / 英文标签全截成省略号。这里放行换行让文字显示完整；
- * min-width:0 保留弹性，长文件名按词折行而不是撑破卡片。
+ * 选项文字：glisse 默认是 nowrap + ellipsis。列表已撑到可读宽度，这里仍放行
+ * 换行作为长文件名的兜底；min-width:0 保留弹性，不会撑破卡片。
  */
 html:not(.kk-lowtier) .lg-combobox-option > span {
   white-space: normal;

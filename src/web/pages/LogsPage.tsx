@@ -121,6 +121,13 @@ const COMPACT_TRIGGER = [
   'sm:[&>svg]:h-4 sm:[&>svg]:w-4',
 ].join(' ');
 
+/**
+ * glisse 下拉列表默认与触发器等宽。竖屏三个筛选按钮均分一行时每个只有 70~80px，
+ * 列表再扣掉内边距和勾选图标，选项文字会被挤成一行一个字。给列表一个宽度下限，
+ * 由 AppCombobox 在 glisse 定位后贴着视口收口。
+ */
+const LOG_POPUP_MIN_WIDTH = 192;
+
 /** 取文案的函数签名（= i18n 的 t），用于把模块级纯函数也接进双语 */
 type TFn = (key: string, params?: Record<string, string | number | undefined>) => string;
 
@@ -802,6 +809,7 @@ export default function LogsPage() {
               <AppCombobox
                 aria-label={t('logs.catShort')}
                 data-tour="logs-cat"
+                popupMinWidth={LOG_POPUP_MIN_WIDTH}
                 value={category}
                 onValueChange={setCategory}
                 items={[
@@ -812,6 +820,7 @@ export default function LogsPage() {
               <AppCombobox
                 aria-label={t('logs.levelShort')}
                 data-tour="logs-level"
+                popupMinWidth={LOG_POPUP_MIN_WIDTH}
                 value={level}
                 onValueChange={setLevel}
                 items={[
@@ -824,6 +833,7 @@ export default function LogsPage() {
                 aria-label={t('logs.live')}
                 data-tour="logs-file"
                 className="kk-log-combobox-file"
+                popupMinWidth={LOG_POPUP_MIN_WIDTH}
                 value={viewingFile && viewingFile !== LIVE_LOG ? viewingFile : LIVE_LOG}
                 onValueChange={(v) => void pickLogFile(v)}
                 items={[

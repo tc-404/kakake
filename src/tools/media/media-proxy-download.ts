@@ -4,10 +4,15 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { fetchFollowingAllowedRedirects, FETCH_TIMEOUT_MS } from './http-utils';
+import { fetchFollowingAllowedRedirects, fetchWithTimeout, FETCH_TIMEOUT_MS } from './http-utils';
 import { proxyConfigured, proxyFetch } from './http-proxy';
 
 const ALLOWED_HOST_SUFFIXES = [
+  // 今日头条：视频走 toutiaovod.com，封面 / 头像在 toutiaoimg.com 与 toutiaostatic.com。
+  // 这三组不进白名单时，解析结果有直链但本站代理会拒绝，播放器与下载按钮都拿不到资源。
+  'toutiaovod.com',
+  'toutiaoimg.com',
+  'toutiaostatic.com',
   'douyinvod.com',
   'douyin.com',
   'iesdouyin.com',
@@ -76,6 +81,49 @@ function urlAllowed(raw: string): boolean {
     return hostAllowed(u.hostname);
   } catch {
     return false;
+  }
+}
+
+type HeaderFetcher = (
+  url: string,
+  init?: RequestInit,
+  timeoutMs?: number,
+) => Promise<{ headers: { get(name: string): string | null }; body?: { cancel(): void | Promise<void> } | null }>;
+
+/**
+ * 部分头条 VOD 边缘节点（如 v9.toutiaovod.com）证书里没有自己的域名，
+ * Node/浏览器在 TLS 握手阶段就失败，根本看不到它随后给出的 301。
+ * 这里只对头条 VOD 主机用 http 探测一次 Location，再升级回 https 取流；
+ * 只接受白名单内的落地主机，不把普通链接降级成明文传输。
+ */
+export async function resolveToutiaoVodTarget(
+  raw: string,
+  fetcher: HeaderFetcher = fetchWithTimeout,
+): Promise<string> {
+  let target: URL;
+  try {
+    target = new URL(raw);
+  } catch {
+    return raw;
+  }
+  if (!/(^|\.)toutiaovod\.com$/i.test(target.hostname)) return raw;
+
+  try {
+    const probe = new URL(target.toString());
+    probe.protocol = 'http:';
+    const res = await fetcher(probe.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': UA },
+    }, 8000);
+    const location = res.headers.get('location');
+    res.body?.cancel();
+    if (!location) return raw;
+    const next = new URL(location, probe);
+    next.protocol = 'https:';
+    return urlAllowed(next.toString()) ? next.toString() : raw;
+  } catch {
+    return raw;
   }
 }
 
@@ -249,6 +297,8 @@ async function fetchUpstreamMedia(opts: {
     return { ok: false, status: 403, message: `该域名不允许代理下载：${target.hostname}` };
   }
 
+  // v9 等头条 VOD 节点证书错误，先探测 301 再走可用的落地主机。
+  target = new URL(await resolveToutiaoVodTarget(target.toString()));
   const referer = refererFor(target, opts.platform);
   const accept = opts.kind === 'cover' ? 'image/avif,image/webp,image/*,*/*;q=0.8' : '*/*';
   // Cookie 只服务于 TikTok（CDN 会校验 tt_chain_token 等），其余平台一律不带，

@@ -1,5 +1,5 @@
 import { Combobox as GlisseCombobox } from 'glisse';
-import { type CSSProperties, type ReactElement, useRef, type MouseEvent } from 'react';
+import { type CSSProperties, type ReactElement, useEffect, useRef, type MouseEvent } from 'react';
 import { cn } from '@/lib/utils';
 import { useFullEffects } from '@/components/glisse-surface';
 
@@ -27,6 +27,12 @@ export type AppComboboxProps = {
   style?: CSSProperties;
   /** 低配档原控件，原样返回；调用方若已自行分流档位可不传 */
   fallback?: ReactElement;
+  /**
+   * 展开列表的最小宽度（px）。glisse 默认把列表设成触发器等宽；
+   * 竖屏三个筛选按钮均分一行时只有 70~80px，再扣掉列表内边距和勾选图标，
+   * 选项文字会被挤成一行一个字。这里给列表一个宽度下限，并贴边收口。
+   */
+  popupMinWidth?: number;
 };
 
 export function AppCombobox({
@@ -38,10 +44,85 @@ export function AppCombobox({
   className,
   style,
   fallback,
+  popupMinWidth,
 }: AppComboboxProps) {
   const fullEffects = useFullEffects();
   // glisse 把 ref 转给内部 input（useImperativeHandle → inputRef.current）。
   const inputRef = useRef<HTMLInputElement>(null);
+
+  /* glisse 的 place() 把 portal 卡片的 width 写死成 field.width、left 写死成 field.left，
+     没有任何针对视口的横向 clamp。竖屏里三个筛选按钮加起来才占满一行，列表跟着按钮
+     一样窄，勾选图标再吃掉一截，文字就只能一个字一行。这里在 glisse 定位之后把卡片
+     撑到可读宽度，并把 left 夹在视口内；scroll / resize 时 glisse 会重新定位，故重复应用。 */
+  useEffect(() => {
+    if (!fullEffects || !popupMinWidth || popupMinWidth <= 0) return;
+    const input = inputRef.current;
+    if (!input) return;
+
+    let raf = 0;
+    let card: HTMLElement | null = null;
+
+    const apply = () => {
+      raf = 0;
+      if (input.getAttribute('aria-expanded') !== 'true') {
+        card = null;
+        return;
+      }
+
+      // aria-controls 指向 portal 里的 listbox，它的父节点就是 glisse 的定位卡片。
+      const listId = input.getAttribute('aria-controls');
+      const list = listId ? document.getElementById(listId) : null;
+      card = (list?.parentElement as HTMLElement | null) ?? card;
+      if (!card) return;
+
+      const root = input.closest('.lg-combobox') as HTMLElement | null;
+      const field = (root?.querySelector('.lg-combobox-field') as HTMLElement | null) ?? input;
+      const rect = field.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const gap = 12;
+      const maxWidth = Math.max(gap * 2, vw - gap * 2);
+      const width = Math.min(maxWidth, Math.max(rect.width, popupMinWidth));
+      // 先放宽再夹：最右侧按钮的列表不能溢出屏幕，最左侧也不能贴到边缘。
+      const visualLeft = Math.min(Math.max(gap, rect.left), Math.max(gap, vw - width - gap));
+      // glisse 展开时有 scale 动画，照它的 place() 一样扣掉变换带来的偏移，
+      // 免得定位改写让卡片在动画过程中横向跳一下。
+      const computed = getComputedStyle(card);
+      const found = card.getBoundingClientRect();
+      const parsedLeft = Number.parseFloat(computed.left);
+      const dx = Number.isFinite(parsedLeft) ? found.left - parsedLeft : 0;
+      const left = visualLeft - dx;
+
+      if (card.style.width !== `${width}px`) card.style.width = `${width}px`;
+      if (card.style.left !== `${left}px`) card.style.left = `${left}px`;
+    };
+
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
+
+    // aria-expanded / aria-controls 变化时列表刚挂载或刚关闭，此时补一次定位。
+    const observer = new MutationObserver(schedule);
+    observer.observe(input, { attributes: true, attributeFilter: ['aria-expanded', 'aria-controls'] });
+
+    // glisse 自己在 capture 阶段监听 scroll、在 bubble 阶段监听 resize；
+    // 这里同样挂上，回调排到下一帧，保证在它的 place() 之后再改。
+    window.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    const view = window.visualViewport;
+    view?.addEventListener('resize', schedule);
+    view?.addEventListener('scroll', schedule);
+    schedule();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      view?.removeEventListener('resize', schedule);
+      view?.removeEventListener('scroll', schedule);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [fullEffects, popupMinWidth]);
+
   if (!fullEffects) return fallback ?? null;
 
   /* 这三个是「选择器」而非搜索框。glisse 把展开用的 onClick 只绑在原生 input 上，

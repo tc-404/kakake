@@ -5,14 +5,20 @@
 import { parse as parseBlbl } from './blbl.js';
 import { BILI_CONTENT_URL_RE, BILI_SHORT_LINK_RE } from './bili-domains.js';
 import { createCookieRef } from './media-proxy-download.js';
+import {
+  DEFAULT_USER_AGENT,
+  fetchWithTimeout,
+  isAllowedDomain,
+} from './http-utils.js';
 import { parse as parseDy } from './dy.js';
+import { parse as parseToutiao } from './toutiao.js';
 import { parse as parseXhs } from './xhs.js';
 import { parse as parseKs } from './ks.js';
 import { parse as parseTg } from './tg.js';
 import { parse as parseTt } from './tt.js';
 import { parse as parseX } from './x.js';
 
-export type MediaPlatform = 'blbl' | 'dy' | 'xhs' | 'ks' | 'tt' | 'x' | 'tg';
+export type MediaPlatform = 'blbl' | 'dy' | 'toutiao' | 'xhs' | 'ks' | 'tt' | 'x' | 'tg';
 export type MediaType = 'video' | 'image' | 'live' | 'animated' | 'unknown';
 
 /** 背景音乐（快手图集等自带配乐的作品才有） */
@@ -113,6 +119,77 @@ function isDouyinText(s: string): boolean {
   return DY_HOST_RE.test(host);
 }
 
+/** 头条直链：文章 / 视频 / 微头条 / 分享短链都归 toutiao，tt 仍留给 TikTok */
+const TOUTIAO_HOST_RE = /^(?:[\w-]+\.)*toutiao\.com$/i;
+
+function isToutiaoText(s: string): boolean {
+  const m = /https?:\/\/([^\s/?#]+)/i.exec(s);
+  if (!m) return false;
+  let host = m[1].toLowerCase();
+  const at = host.lastIndexOf('@');
+  if (at >= 0) host = host.slice(at + 1);
+  host = host.replace(/:\d+$/, '');
+  return TOUTIAO_HOST_RE.test(host);
+}
+
+/**
+ * 今日头条分享短链（m.toutiao.com/is/<token>）常被抖音作品复用：
+ * 第一跳落到 m.toutiao.com/video/{aweme_id}?from_aweme=1，第二跳才是 douyin.com。
+ * 只按原始文本判平台会把这类链接丢掉，所以先解析到抖音落地页再交给 detectPlatform。
+ *
+ * 逐跳白名单只允许头条 / 抖音官方域名，避免短链被改写成内网地址后造成 SSRF。
+ */
+const TOUTIAO_SHORT_RE = /https?:\/\/(?:m\.)?toutiao\.com\/is\/[\w-]+\/?/i;
+const TOUTIAO_REDIRECT_HOSTS = ['toutiao.com', 'douyin.com', 'iesdouyin.com'];
+const DOUYIN_HOSTS = ['douyin.com', 'iesdouyin.com'];
+// 头条中转页用移动端 UA 会直接返回 200 落地页、不再给抖音跳转；
+// 桌面 UA 才会返回 302 到 douyin.com，跟底层 dy 解析器的请求口径一致。
+const TOUTIAO_REDIRECT_UA = DEFAULT_USER_AGENT;
+
+type HeaderFetcher = (
+  url: string,
+  init?: RequestInit,
+) => Promise<{ headers: { get(name: string): string | null } }>;
+
+export async function resolveToutiaoShareLink(
+  text: string,
+  fetcher: HeaderFetcher = fetchWithTimeout,
+): Promise<string> {
+  const match = TOUTIAO_SHORT_RE.exec(text);
+  if (!match) return text;
+
+  let url = match[0];
+  for (let hop = 0; hop < 5; hop++) {
+    if (!isAllowedDomain(url, TOUTIAO_REDIRECT_HOSTS)) return text;
+
+    let location: string | null = null;
+    try {
+      const res = await fetcher(url, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { 'User-Agent': TOUTIAO_REDIRECT_UA },
+      });
+      location = res.headers.get('location');
+    } catch {
+      return text;
+    }
+    if (!location) return text;
+
+    let next: string;
+    try {
+      next = new URL(location, url).toString();
+    } catch {
+      return text;
+    }
+    if (!isAllowedDomain(next, TOUTIAO_REDIRECT_HOSTS)) return text;
+    if (isAllowedDomain(next, DOUYIN_HOSTS)) {
+      return text.replace(match[0], next);
+    }
+    url = next;
+  }
+  return text;
+}
+
 export function detectPlatform(text: string): MediaPlatform | null {
   const s = String(text || '');
   if (
@@ -129,6 +206,9 @@ export function detectPlatform(text: string): MediaPlatform | null {
   }
   if (isDouyinText(s)) {
     return 'dy';
+  }
+  if (isToutiaoText(s)) {
+    return 'toutiao';
   }
   // 小红书域名：国内 xiaohongshu.com + 国际版 rednote.com（境外账号会被自动跳到后者）；
   // 短链除老的 xhslink.com|cn 外，还有 xhsurl.com|cn 这一组，两组都要认
@@ -280,16 +360,18 @@ export async function parseMedia(text: string): Promise<NormalizedMediaResult> {
 }
 
 async function parseMediaInner(text: string): Promise<NormalizedMediaResult> {
-  const input = String(text || '').trim();
+  let input = String(text || '').trim();
   if (!input) {
     return emptyResult({ ok: false, message: '请输入链接或含链接的文本' });
   }
 
+  // 头条短链里混着抖音作品：先解析到落地页，再判平台，否则会被入口丢掉。
+  input = await resolveToutiaoShareLink(input);
   const platform = detectPlatform(input);
   if (!platform) {
     return emptyResult({
       ok: false,
-      message: '未能识别平台（支持 B站 / 抖音 / 小红书 / 快手 / TikTok / X（推特）/ Telegram）',
+      message: '未能识别平台（支持 B站 / 抖音 / 今日头条 / 小红书 / 快手 / TikTok / X（推特）/ Telegram）',
     });
   }
 
@@ -337,6 +419,42 @@ async function parseMediaInner(text: string): Promise<NormalizedMediaResult> {
 
     if (platform === 'dy') {
       const r = await parseDy(input);
+      if (r.code !== 200 || !r.data) {
+        return emptyResult({
+          ok: false,
+          platform,
+          message: r.msg || '解析失败',
+        });
+      }
+      const d = r.data;
+      const title = asStr(d.title);
+      const desc = asStr(d.desc);
+      return {
+        ok: true,
+        platform,
+        type: (d.type as MediaType) || 'unknown',
+        title,
+        author: asAuthor(d.author) || undefined,
+        duration: asNum(d.duration) ?? null,
+        publishTime: formatUnixTime(d.create_time),
+        description: distinctDesc(title, desc),
+        tags: asStrArr(d.tags),
+        stats: {
+          views: asNum(d.stats?.views),
+          likes: asNum(d.stats?.likes),
+          comments: asNum(d.stats?.comments),
+          shares: asNum(d.stats?.shares),
+          favorites: asNum(d.stats?.favorites),
+        },
+        cover: asStr(d.cover),
+        videoUrl: d.url ? asStr(d.url) : null,
+        images: asStrArr(d.images),
+        liveItems: asLiveItems(d.live_photo, 'image', 'video'),
+      };
+    }
+
+    if (platform === 'toutiao') {
+      const r = await parseToutiao(input);
       if (r.code !== 200 || !r.data) {
         return emptyResult({
           ok: false,

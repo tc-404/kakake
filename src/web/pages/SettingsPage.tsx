@@ -1829,9 +1829,12 @@ export default function SettingsPage() {
   // 顶栏放「重启」入口：清理缓存 + 自检 + 重启进程（确认弹窗里交代清理范围）
   usePageHeader(() => ({ actions: <MaintenanceRestartButton /> }), [t]);
   return (
-    <div className="flex h-full min-h-0 w-full flex-col gap-6 lg:gap-8">
+    /* 设置页是长内容流式页：根层不能 h-full/min-h-0 自锁到视口高度，
+       否则竖屏下后半段卡片会溢出滚动容器被裁掉（表现为只剩三分之一内容）。
+       高度交给 .kk-page-flow 随内容长高，滚动由外层 [data-kk-page-scroll] 负责。 */
+    <div className="flex w-full flex-col gap-6 lg:gap-8">
       {/* 「系统设置」标题已由顶栏显示，这里直接从分区开始，不再占用顶栏下方空间 */}
-      <div className="relative flex min-h-0 flex-1 flex-col gap-6 md:pb-0 lg:gap-8">
+      <div className="relative flex flex-col gap-6 md:pb-0 lg:gap-8">
         <RuntimeSection />
         <AppearanceSection />
         <StoreSection />

@@ -228,7 +228,11 @@ class ConnectionPluginService {
   }
 
   /**
-   * 仅在「从未写过 connection-plugins.json」时，把旧版全局 plugins.json 启停迁到各连接。
+   * 仅在「从未写过 connection-plugins.json」时做一次旧配置迁移。
+   *
+   * 旧实现把 plugins.json 里所有 true 的插件直接写成每个 onebot 连接的 true，
+   * 等于新装 / 无连接记录的插件在首次启动时绕过连接级确认自动运行——安全默认失效。
+   * 这里只把旧全局状态转成「显式关闭」记录，用户仍需在连接面板手动打开子开关。
    */
   migrateFromGlobalIfNeeded(): void {
     if (fs.existsSync(PATHS.connectionPlugins)) return;
@@ -238,13 +242,11 @@ class ConnectionPluginService {
     const { connections } = configService.getConnections();
 
     const migrated: ConnectionPluginsConfig = {};
-    if (enabledIds.length > 0 && connections.length > 0) {
-      for (const conn of connections) {
-        if (!isOnebotConnection(conn)) continue;
-        migrated[conn.id] = {};
-        for (const pluginId of enabledIds) {
-          migrated[conn.id][pluginId] = true;
-        }
+    for (const conn of connections) {
+      if (!isOnebotConnection(conn)) continue;
+      migrated[conn.id] = {};
+      for (const pluginId of enabledIds) {
+        migrated[conn.id]![this.resolvePluginId(pluginId, 'kakake')] = false;
       }
     }
     this.save(migrated);

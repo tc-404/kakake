@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { copyToClipboard } from '@/lib/clipboard';
+import { needsServerProxyFor } from '@/lib/media-display';
 import type { MediaParseResult, MediaPlatform, MediaStats } from '@/lib/types';
 import { ToolTextField } from '@/pages/tools/ToolTextField';
 import { cn } from '@/lib/utils';
@@ -69,38 +70,6 @@ function formatDuration(seconds: number): string {
   const s = total % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
-}
-
-/**
- * 防盗链判定：B站/抖音/小红书/快手等 CDN 校验 Referer/UA，浏览器直连原始地址会 403，
- * 这类平台的展示与「复制地址」都改走服务端代理端点（服务端补 Referer 后回源）。
- * X（twimg 被墙）与 Telegram（telesco.pe 国内不可达）原本就走代理，保持不变。
- */
-function needsServerProxyFor(
-  url: string,
-  platform?: MediaPlatform | null,
-): boolean {
-  const host = hostOf(url);
-  if (
-    /(^|\.)twimg\.(com|co)$/i.test(host)
-    || /(^|\.)telesco\.pe$/i.test(host)
-  ) {
-    return true;
-  }
-  if (platform === 'x' || platform === 'tg') return true;
-  if (platform === 'blbl' || platform === 'dy' || platform === 'xhs' || platform === 'ks') {
-    return true;
-  }
-  // 未传 platform 时按 CDN 域名兜底
-  return /bili|hdslb|douyin|iesdouyin|byteimg|snssdk|amemv|xiaohongshu|xhscdn|xhslink|kuaishou|kwimgs|yximgs|gifshow/i.test(host);
 }
 
 function proxyViewUrl(

@@ -49,17 +49,17 @@ export function MaintenanceRestartButton() {
     const android = isKakakeAndroid();
 
     if (android) {
-      // Android 没有桌面启动器接收退出码 86：先让后端做临时文件清理与自检
-      // （它返回的「不支持自动重启」在这里是预期结果，不算失败），再交给原生桥接重启应用。
-      try {
-        await api.maintenance.restart({ cleanTemp: true, clearBrowserStorage: false }).catch(() => null);
-      } catch { /* 后端清理失败也不能挡住重启，原生侧仍会给出反馈 */ }
+      // Android 没有桌面启动器接收退出码 86：先确认原生桥接可用，再让后端做清理与自检，
+      // 最后交给桥接重启应用。自检报告由新进程启动时的「启动自检」重新生成。
       const bridge = getKakakeRuntimeBridge();
       if (!bridge?.restart) {
         toast.error(t('settings.maintenanceAndroidNoBridge'));
         setBusy(false);
         return;
       }
+      try {
+        await api.maintenance.restart({ cleanTemp: true, clearBrowserStorage: false }).catch(() => null);
+      } catch { /* 后端清理失败也不能挡住重启，原生侧仍会给出反馈 */ }
       toast.message(t('settings.maintenanceAndroidStarted', { brand: brandTitle }));
       // Android 上不再亮全局「重启中」遮罩：应用马上被拉起重启，旧页面的遮罩
       // 没有关闭时机，万一进程没被杀掉就会把界面卡死。Toast + 原生通知足够反馈。
@@ -163,6 +163,23 @@ export function MaintenanceRestartButton() {
   );
 }
 
+/** 后端检查项的稳定 key → 前端文案 key；新检查项没接线时保留后端原文 */
+const CHECK_LABEL_KEYS: Record<string, string> = {
+  temp: 'settings.maintenanceCheck.temp',
+  packcache: 'settings.maintenanceCheck.packcache',
+  disk: 'settings.maintenanceCheck.disk',
+  config: 'settings.maintenanceCheck.config',
+  web: 'settings.maintenanceCheck.web',
+  plugins: 'settings.maintenanceCheck.plugins',
+  node: 'settings.maintenanceCheck.node',
+  version: 'settings.maintenanceCheck.version',
+};
+
+function checkLabel(t: ReturnType<typeof useT>, key: string, fallback: string): string {
+  const i18nKey = CHECK_LABEL_KEYS[key];
+  return i18nKey ? t(i18nKey) : fallback;
+}
+
 /** 设置页卡片内容：最近一次维护自检报告（重启动作在页面顶栏） */
 export function MaintenanceReportCard() {
   const t = useT();
@@ -181,10 +198,11 @@ export function MaintenanceReportCard() {
     <div className="space-y-3 sm:space-y-3.5">
       {/* 时间 + 总体状态（卡片标题「最近一次自检」由外层提供） */}
       <div className="text-xs text-slate-500">
-        {report ? (
-          <span>
-            {new Date(report.at).toLocaleString()}
-            <span className={cn('ml-2 font-semibold', report.ok ? 'text-emerald-600' : 'text-rose-600')}>
+        {report && Number.isFinite(report.at) ? (
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span>{new Date(report.at).toLocaleString()}</span>
+            {report.version ? <span className="text-slate-400">v{report.version}</span> : null}
+            <span className={cn('font-semibold', report.ok ? 'text-emerald-600' : 'text-rose-600')}>
               {report.ok ? t('settings.maintenanceAllOk') : t('settings.maintenanceHasIssue')}
             </span>
           </span>
@@ -194,22 +212,23 @@ export function MaintenanceReportCard() {
       </div>
 
       {report ? (
-        <ul className="space-y-1 rounded-xl border border-white/30 bg-white/20 p-3 text-xs text-slate-600">
+        <ul className="space-y-2 rounded-xl border border-white/30 bg-white/20 p-3 text-xs text-slate-600">
           {report.checks.map((c) => (
-            <li key={c.key} className="flex items-center gap-2 leading-relaxed">
-              {c.ok ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-              ) : (
-                <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
-              )}
-              <span className="shrink-0 font-medium text-slate-700">{c.label}</span>
-              <span className="truncate text-slate-400">{c.detail}</span>
+            <li key={c.key} className="flex flex-col gap-0.5 leading-relaxed sm:flex-row sm:items-center sm:gap-2">
+              <span className="flex min-w-0 items-center gap-2 sm:shrink-0">
+                {c.ok ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                )}
+                <span className="font-medium text-slate-700">{checkLabel(t, c.key, c.label)}</span>
+              </span>
+              {/* 详情常是绝对路径 / 版本号，窄屏必须整段折行；truncate 会吞掉真实内容 */}
+              <span className="min-w-0 break-all pl-[1.375rem] text-slate-400 sm:pl-0">{c.detail}</span>
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="text-xs text-slate-400">{t('settings.maintenanceHeaderHint')}</p>
-      )}
+      ) : null}
     </div>
   );
 }

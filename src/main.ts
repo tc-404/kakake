@@ -75,6 +75,7 @@ import { getFrameworkVersion } from './admin/agreement.service.js';
 import { NODE_SAFE_BASELINE, printNodeSecurityNotice } from './core/node-version-guard.js';
 import { setFrameworkActionHandler } from './proxy/runtime/facade.js';
 import { registerRestartCleanup, requestRestart } from './admin/restart.service.js';
+import { runMaintenance } from './admin/maintenance.service.js';
 import { runGracefulCleanup } from './admin/graceful-cleanup.js';
 import { browserService } from './admin/browser.service.js';
 import type { BrowserId } from './tools/browser-defs.js';
@@ -701,6 +702,14 @@ async function bootstrap() {
     }
     connectionManager.reload();
     rootLogger.info('[启动] 插件与连接加载完成');
+
+    // 启动自检：任何启动方式（手动 / 控制台重启 / 桌面壳 / Android）都跑同一轮，
+    // 报告落盘后由设置页「启动自检」卡片读取。放在插件加载后，插件扫描数量才准确。
+    try {
+      runMaintenance();
+    } catch (e) {
+      rootLogger.warn('[启动] 自检失败，不影响框架继续运行：', e instanceof Error ? e.message : String(e));
+    }
   })();
 
   // 关键信息集中在最后几行输出，避免被启动过程的日志顶走

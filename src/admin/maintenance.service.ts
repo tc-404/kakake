@@ -3,6 +3,14 @@ import path from 'node:path';
 import { PATHS } from '../paths.js';
 import { kakakeApp } from '../kakake-app.js';
 import { getFrameworkVersion } from './agreement.service.js';
+import {
+  readLastMaintenanceReport,
+  writeMaintenanceReport,
+  type MaintenanceCheck,
+  type MaintenanceReport,
+} from './maintenance-report-store.js';
+
+export { type MaintenanceCheck, type MaintenanceReport } from './maintenance-report-store.js';
 
 /**
  * 维护与重启：清理缓存（临时文件等）+ 全方面自检 + 交由启动器重启。
@@ -15,21 +23,6 @@ import { getFrameworkVersion } from './agreement.service.js';
  * 服务端进程内的内存缓存不需要单独清：重启本身就会让新进程从零开始。
  */
 
-export interface MaintenanceCheck {
-  key: string;
-  label: string;
-  ok: boolean;
-  detail: string;
-}
-
-export interface MaintenanceReport {
-  at: number;
-  version: string;
-  ok: boolean;
-  checks: MaintenanceCheck[];
-}
-
-const REPORT_FILE = path.join(PATHS.data, 'maintenance-last-report.json');
 const PROBE_FILE = path.join(PATHS.data, 'maintenance-probe.tmp');
 
 /** 递归删除目录内容（保留目录本身）；目录不存在返回 0 */
@@ -137,8 +130,7 @@ export function runMaintenance(opts: { cleanTemp?: boolean } = {}): MaintenanceR
   };
 
   try {
-    fs.mkdirSync(PATHS.data, { recursive: true });
-    fs.writeFileSync(REPORT_FILE, JSON.stringify(report, null, 2), 'utf8');
+    writeMaintenanceReport(PATHS.data, report);
   } catch {
     /* 报告写不下去也要继续重启，别让收尾卡住主流程 */
   }
@@ -152,11 +144,5 @@ export function runMaintenance(opts: { cleanTemp?: boolean } = {}): MaintenanceR
 }
 
 export function readLastReport(): MaintenanceReport | null {
-  try {
-    if (!fs.existsSync(REPORT_FILE)) return null;
-    const raw = JSON.parse(fs.readFileSync(REPORT_FILE, 'utf8')) as MaintenanceReport;
-    return raw && Array.isArray(raw.checks) ? raw : null;
-  } catch {
-    return null;
-  }
+  return readLastMaintenanceReport(PATHS.data);
 }
