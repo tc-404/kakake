@@ -18,6 +18,19 @@ const CODES: Record<string, { zh: string; en: string }> = {
   http: { zh: '服务端返回异常状态码', en: 'Server returned an unexpected status code' },
   tls: { zh: 'HTTPS 证书校验失败，请检查系统时间或网络环境', en: 'HTTPS certificate check failed. Check your system time or network.' },
   sha256_mismatch: { zh: '安装包校验未通过，文件可能被篡改或损坏', en: 'Package checksum failed; the file may be tampered with or corrupted.' },
+  // 本地上传（importZip）：连接层错误，按「发送是否完成」区分给排查建议
+  upload_network: {
+    zh: '网络连接中断，上传未完成。请检查网络后重试',
+    en: 'Network connection lost before the upload finished. Check your connection and try again.',
+  },
+  upload_connection_reset: {
+    zh: '文件已发出，但服务器没有返回结果，连接被重置。公网访问请检查反向代理的超时设置，或改用局域网直连后重试',
+    en: 'File was sent but the server returned no response; the connection was reset. For public access, check the reverse proxy timeout, or retry over a direct LAN connection.',
+  },
+  upload_timeout: {
+    zh: '上传超时，请检查网络或缩小文件后重试',
+    en: 'Upload timed out. Check your network or try a smaller file.',
+  },
 };
 
 /** 精确匹配表：后端原文 → 双语。键必须与后端字符串完全一致。 */
@@ -399,9 +412,14 @@ export function svcText(raw?: string | null, code?: string | null, lang: SvcErro
 /** 任意异常 → 当前语言的错误文案（拿不到就空串，交给调用方的兜底 key）。 */
 export function errText(e: unknown, lang: SvcErrorLang = 'zh'): string {
   if (e == null) return '';
-  if (e instanceof Error) return svcText(e.message, undefined, lang);
+  // 结构化错误码优先（如上传的 upload_connection_reset / upload_timeout）。
+  // 只认字符串 code：DOMException / XHR 的 code 是数字，传进去也不会命中 CODES。
+  const code = typeof (e as { code?: unknown })?.code === 'string'
+    ? (e as { code: string }).code
+    : undefined;
+  if (e instanceof Error) return svcText(e.message, code, lang);
   if (typeof e === 'string') return svcText(e, undefined, lang);
-  return svcText(String(e), undefined, lang);
+  return svcText(String(e), code, lang);
 }
 
 /**

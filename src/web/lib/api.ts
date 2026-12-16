@@ -1288,8 +1288,16 @@ export const api = {
         xhr.timeout = ms;
         xhr.withCredentials = true;
         for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
+        // 记录最后一次发送进度：区分「发送中断」和「字节已全部发出但没收到响应」。
+        // 后者是公网反代超时 / ERR_CONNECTION_RESET 的典型表现，文案要区别对待。
+        let lastLoaded = 0;
+        let lastTotal = 0;
         xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) onProgress?.(e.loaded, e.total);
+          if (e.lengthComputable) {
+            lastLoaded = e.loaded;
+            lastTotal = e.total;
+            onProgress?.(e.loaded, e.total);
+          }
         };
         xhr.onload = () => {
           let data: { ok?: boolean; message?: string; pluginId?: string; kind?: 'kakake' | 'gf' | 'wx' | 'ss' | 'sssx' | 'kz' | 'tg' } | null = null;
@@ -1307,8 +1315,19 @@ export const api = {
             reject(new Error(msg || `HTTP ${xhr.status}`));
           }
         };
-        xhr.onerror = () => reject(new Error('网络连接失败，上传中断'));
-        xhr.ontimeout = () => reject(new Error('上传超时'));
+        xhr.onerror = () => {
+          // 带 code 的结构化错误：errText 优先按 code 翻译，英文界面不再是硬编码中文。
+          // 字节发完才断连 = 连接被重置（多为公网反代超时），给更明确的排查提示。
+          const fullySent = lastTotal > 0 && lastLoaded >= lastTotal;
+          const err = new Error('网络连接失败，上传中断') as Error & { code?: string };
+          err.code = fullySent ? 'upload_connection_reset' : 'upload_network';
+          reject(err);
+        };
+        xhr.ontimeout = () => {
+          const err = new Error('上传超时') as Error & { code?: string };
+          err.code = 'upload_timeout';
+          reject(err);
+        };
         xhr.send(fd);
       }),
   },

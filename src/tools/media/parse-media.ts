@@ -292,7 +292,8 @@ function toMusic(v: unknown): MediaMusic | undefined {
     const o = v as Record<string, unknown>;
     const url = asStr(o.url);
     if (!url) return undefined;
-    return { name: asStr(o.name), artist: asStr(o.artist), url: toHttps(url) };
+    // 抖音给的是 {title,author}，快手等给的是 {name,artist}，两种都要认
+    return { name: asStr(o.name ?? o.title), artist: asStr(o.artist ?? o.author), url: toHttps(url) };
   }
   return undefined;
 }
@@ -450,6 +451,7 @@ async function parseMediaInner(text: string): Promise<NormalizedMediaResult> {
         videoUrl: d.url ? asStr(d.url) : null,
         images: asStrArr(d.images),
         liveItems: asLiveItems(d.live_photo, 'image', 'video'),
+        ...(toMusic(d.music) ? { music: toMusic(d.music) } : {}),
       };
     }
 

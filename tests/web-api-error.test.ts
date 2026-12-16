@@ -58,6 +58,23 @@ test('svcText：结构化错误码优先于原文匹配', () => {
   assert.equal(svc.svcText('zzz', 'made-up-code'), 'zzz');
 });
 
+test('errText：读取 Error.code（字符串）翻译上传错误，数字 code 忽略', () => {
+  // 上传连接被重置：message 是硬编码中文，靠 code 才能在英文界面正确翻译
+  const reset: any = new Error('网络连接失败，上传中断');
+  reset.code = 'upload_connection_reset';
+  assert.match(svc.errText(reset), /连接被重置/);
+  assert.match(svc.errText(reset, 'en'), /connection was reset/i);
+
+  const timeout: any = new Error('上传超时');
+  timeout.code = 'upload_timeout';
+  assert.match(svc.errText(timeout), /上传超时/);
+
+  // DOMException / XHR 的数字 code 不能被当成错误码，仍走 message 匹配
+  const numeric: any = new Error('网络连接失败，上传中断');
+  numeric.code = 20;
+  assert.equal(svc.errText(numeric), '网络连接失败，上传中断');
+});
+
 test('svcText：空串与纯空白返回空串', () => {
   assert.equal(svc.svcText(''), '');
   assert.equal(svc.svcText('   '), '');
