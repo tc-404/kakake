@@ -150,6 +150,9 @@ registerMessages({
   'settings.card2BlurLabel': { zh: '悬浮层模糊度', en: 'Overlay Blur' },
   'settings.cardShadowLabel': { zh: '阴影透明度', en: 'Shadow Opacity' },
   'settings.bgBlurLabel': { zh: '背景模糊度', en: 'Background Blur' },
+  'settings.pluginBgOpacityLabel': { zh: '插件背景透明度', en: 'Plugin BG Opacity' },
+  'settings.pluginBgShadeOpacityLabel': { zh: '插件背景白层透明度', en: 'Plugin BG Veil Opacity' },
+  'settings.pluginBgBlurLabel': { zh: '插件背景模糊度', en: 'Plugin BG Blur' },
 
   'settings.sidebarWidthPc': { zh: '侧边栏宽度 · 电脑', en: 'Sidebar Width · PC' },
 

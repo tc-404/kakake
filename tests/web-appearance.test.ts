@@ -38,6 +38,12 @@ test('APPEARANCE_RANGES 收口：normalizeAppearance 按区间表逐项夹取', 
   assert.equal(appearance.normalizeAppearance({ inkHue: -20 }).inkHue, 0);
   assert.equal(appearance.normalizeAppearance({ compSat: 120 }).compSat, 100);
   assert.equal(appearance.normalizeAppearance({ cardShadow: 1 }).cardShadow, appearance.CARD_SHADOW_MAX);
+  assert.equal(appearance.normalizeAppearance({ pluginBgOpacity: -5 }).pluginBgOpacity, 0);
+  assert.equal(appearance.normalizeAppearance({ pluginBgOpacity: 200 }).pluginBgOpacity, 100);
+  assert.equal(appearance.normalizeAppearance({ pluginBgShadeOpacity: -8 }).pluginBgShadeOpacity, 0);
+  assert.equal(appearance.normalizeAppearance({ pluginBgShadeOpacity: 300 }).pluginBgShadeOpacity, 100);
+  assert.equal(appearance.normalizeAppearance({ pluginBgBlur: -2 }).pluginBgBlur, 0);
+  assert.equal(appearance.normalizeAppearance({ pluginBgBlur: 99 }).pluginBgBlur, 30);
   // 数值字符串按 Number() 收口
   assert.equal(appearance.normalizeAppearance({ cardOpacity: '0.5' as unknown as number }).cardOpacity, 0.5);
 });
@@ -118,6 +124,9 @@ test('watermarkGap / cardShadowPercent / formatAppearanceValue', () => {
   assert.equal(appearance.formatAppearanceValue('watermarkAngle', -22), '-22°');
   assert.equal(appearance.formatAppearanceValue('watermarkSize', 16), '16px');
   assert.equal(appearance.formatAppearanceValue('sidebarWidthPc', 204), '204px');
+  assert.equal(appearance.formatAppearanceValue('pluginBgOpacity', 60), '60%');
+  assert.equal(appearance.formatAppearanceValue('pluginBgShadeOpacity', 40), '40%');
+  assert.equal(appearance.formatAppearanceValue('pluginBgBlur', 12), '12px');
 });
 
 test('normalizeWatermark / normalizeCustomTitle：控制字符与码点截断', () => {

@@ -67,7 +67,7 @@ const TUNE_VALUE: Record<keyof BackgroundTune, (v: number) => string> = {
 /** 只有这几项走滑动条，两组颜色交给色盘 */
 type SliderKey =
   | 'uiSpeed' | 'cardOpacity' | 'cardBlur' | 'card2Opacity' | 'card2Blur' | 'cardShadow'
-  | 'backgroundBlur'
+  | 'backgroundBlur' | 'pluginBgOpacity' | 'pluginBgShadeOpacity' | 'pluginBgBlur'
   | 'sidebarWidthPc' | 'sidebarWidthMobile';
 
 /**
@@ -107,6 +107,15 @@ const GROUPS: { title: string; rows: { key: SliderKey; i18nKey: string }[] }[] =
     rows: [
       { key: 'cardShadow', i18nKey: 'settings.cardShadowLabel' },
       { key: 'backgroundBlur', i18nKey: 'settings.bgBlurLabel' },
+    ],
+  },
+  {
+    // 插件列表卡片背景图：图片透明度、白层遮罩透明度与模糊度
+    title: '插件背景',
+    rows: [
+      { key: 'pluginBgOpacity', i18nKey: 'settings.pluginBgOpacityLabel' },
+      { key: 'pluginBgShadeOpacity', i18nKey: 'settings.pluginBgShadeOpacityLabel' },
+      { key: 'pluginBgBlur', i18nKey: 'settings.pluginBgBlurLabel' },
     ],
   },
   {
@@ -223,6 +232,9 @@ export function AppearancePanel({
     card2Blur: (v: number) => t('settings.valPixel', { n: Math.round(v) }),
     cardShadow: (v: number) => `${cardShadowPercent(v)}%`,
     backgroundBlur: (v: number) => t('settings.valPixel', { n: Math.round(v) }),
+    pluginBgOpacity: (v: number) => t('settings.valPercent', { n: Math.round(v) }),
+    pluginBgShadeOpacity: (v: number) => t('settings.valPercent', { n: Math.round(v) }),
+    pluginBgBlur: (v: number) => t('settings.valPixel', { n: Math.round(v) }),
     sidebarWidthPc: (v: number) => t('settings.valPixel', { n: Math.round(v) }),
     sidebarWidthMobile: (v: number) => t('settings.valPercent', { n: Math.round(v) }),
   }), [t]);

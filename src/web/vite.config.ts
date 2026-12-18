@@ -67,6 +67,18 @@ function isAntdModule(id: string): boolean {
   return ANTD_VENDOR_RE.test(id.replace(/\\/g, '/'));
 }
 
+/**
+ * mermaid（含 @mermaid-js/* 图表包）只被 Markdown 里的 ```mermaid 懒加载。
+ * 不交给它单独拆块的话，manualChunks 会把整棵依赖树塞进首屏 vendor；交回 Rollup，
+ * 它会按动态 import 边界拆成独立 chunk，打开带图表的文档时才下载对应图表。
+ */
+const MERMAID_VENDOR_RE =
+  /node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(mermaid|@mermaid-js)\//;
+
+function isMermaidModule(id: string): boolean {
+  return MERMAID_VENDOR_RE.test(id.replace(/\\/g, '/'));
+}
+
 export default defineConfig(() => {
   // Android 构建强制剔除 Web 控制台登录链：页面、守卫、会话跳转、登录字典
   // 全部换成空实现，产物里不再包含任何登录界面代码或文案。
@@ -108,6 +120,8 @@ export default defineConfig(() => {
           // antd 全家（antd / @ant-design / @rc-component / rc-*）只被懒加载的 SettingsPage
           // （经 color-panel）使用，拆成独立块随该页异步加载；其余仍进首屏 vendor。
           if (isAntdModule(id)) return 'antd-vendor';
+          // mermaid 系只随 ```mermaid 代码块动态加载，交回 Rollup 按动态 import 自动拆块
+          if (isMermaidModule(id)) return undefined;
           return 'vendor';
         },
       },

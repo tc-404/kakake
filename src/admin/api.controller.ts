@@ -29,6 +29,7 @@ import { collectSystemMetrics, collectLiveMetrics } from '../core/system-monitor
 import { SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, getSessionRecord, isValidSession, readSessionId } from './auth.middleware.js';
 import {
   resolvePluginIconPath,
+  resolvePluginBackgroundPath,
   buildPluginListItem,
   DEFAULT_PLUGIN_ICON_DATA_URI,
 } from '../plugin/plugin-meta.js';
@@ -757,8 +758,11 @@ export class PluginApiController {
       res.status(404).json({ code: -1, message: 'plugin not found' });
       return;
     }
-    const rel = resolvePluginIconPath(entry);
-    if (!rel || rel !== file.replace(/\\/g, '/')) {
+    // 仅允许清单里声明过的插件资产（图标 / 卡片背景图）；比较规范化后的相对路径，挡掉任意文件读取
+    const requested = file.replace(/\\/g, '/');
+    const rel = [resolvePluginIconPath(entry), resolvePluginBackgroundPath(entry)]
+      .find((item) => !!item && item === requested);
+    if (!rel) {
       res.status(404).json({ code: -1, message: 'asset not found' });
       return;
     }

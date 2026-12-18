@@ -38,12 +38,30 @@ export function resolvePluginVersion(entry: PluginEntry): string {
   return entry.pluginJson?.version || entry.packageJson?.version || entry.version || '0.0.0';
 }
 
+/** 插件背景图允许的位图格式（不含 svg：避免插件市场/卡片背景带入脚本） */
+const PLUGIN_BACKGROUND_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+
+/**
+ * 解析 manifest 里声明的插件内文件路径：
+ * 只接受插件根目录以内的真实普通文件，拒绝绝对路径与 `..` 逃逸。
+ */
+function resolveManifestFile(entry: PluginEntry, rel: string | undefined): string | undefined {
+  if (typeof rel !== 'string') return undefined;
+  const raw = rel.trim();
+  if (!raw) return undefined;
+  const root = path.resolve(entry.pluginPath);
+  const abs = path.resolve(root, raw);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return undefined;
+  try {
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return undefined;
+  } catch {
+    return undefined;
+  }
+  return path.relative(root, abs).replace(/\\/g, '/');
+}
+
 export function resolvePluginIconPath(entry: PluginEntry): string | undefined {
-  const rel = entry.pluginJson?.icon;
-  if (!rel) return undefined;
-  const abs = path.join(entry.pluginPath, rel);
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return undefined;
-  return rel.replace(/\\/g, '/');
+  return resolveManifestFile(entry, entry.pluginJson?.icon);
 }
 
 export function resolvePluginIconUrl(entry: PluginEntry): string {
@@ -52,6 +70,20 @@ export function resolvePluginIconUrl(entry: PluginEntry): string {
     return `/api/Plugin/Asset?id=${encodeURIComponent(entry.id)}&file=${encodeURIComponent(rel)}`;
   }
   return DEFAULT_PLUGIN_ICON;
+}
+
+/** 插件卡片背景图路径（plugin.json 的 background 字段）；不存在 / 非位图返回 undefined */
+export function resolvePluginBackgroundPath(entry: PluginEntry): string | undefined {
+  const rel = resolveManifestFile(entry, entry.pluginJson?.background);
+  if (!rel || !PLUGIN_BACKGROUND_EXT_RE.test(rel)) return undefined;
+  return rel;
+}
+
+/** 插件卡片背景图地址；没有配置背景图时返回 undefined（前端不渲染背景层） */
+export function resolvePluginBackgroundUrl(entry: PluginEntry): string | undefined {
+  const rel = resolvePluginBackgroundPath(entry);
+  if (!rel) return undefined;
+  return `/api/Plugin/Asset?id=${encodeURIComponent(entry.id)}&file=${encodeURIComponent(rel)}`;
 }
 
 /** 插件安装目录内的说明文档文件名 */
@@ -137,6 +169,7 @@ export function buildPluginListItem(
     description: entry.packageJson?.description || '',
     author: resolvePluginAuthor(entry),
     iconUrl: resolvePluginIconUrl(entry),
+    backgroundUrl: resolvePluginBackgroundUrl(entry),
     status,
     connectionEnabled: opts.connectionEnabled,
     masterEnabled,

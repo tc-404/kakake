@@ -35,6 +35,12 @@ export interface KakakePluginManifest {
   author?: string;
   version?: string;
   icon?: string;
+  /**
+   * 插件卡片背景图（相对插件根目录，如 "picture/背景.jpg"）。
+   * 支持 png（含透明通道）/ jpg / jpeg / webp / gif / avif / bmp。
+   * 列表卡片按 cover 方式铺满，保持比例、居中裁切。
+   */
+  background?: string;
   runtime?: string;
   entry?: string;
   loader?: string;

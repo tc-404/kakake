@@ -129,6 +129,8 @@ export interface PluginItem {
   description: string;
   author: string;
   iconUrl?: string;
+  /** 插件卡片背景图（plugin.json 的 background 字段，经 /api/Plugin/Asset 提供） */
+  backgroundUrl?: string;
   status: 'active' | 'stopped' | 'disabled' | 'error';
   /** 连接子开关（仅连接面板列表返回） */
   connectionEnabled?: boolean;

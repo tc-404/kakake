@@ -21,6 +21,14 @@ registerMessages({
   'components.codeCopied': { zh: '已复制代码', en: 'Code copied' },
   'components.copyFailed': { zh: '复制失败', en: 'Copy failed' },
   'components.code': { zh: '代码', en: 'Code' },
+  'components.mermaidDiagram': { zh: 'Mermaid 图表', en: 'Mermaid diagram' },
+  'components.mermaidShowSource': { zh: '查看源码', en: 'Show source' },
+  'components.mermaidShowDiagram': { zh: '查看图表', en: 'Show diagram' },
+  'components.mermaidFitWidth': { zh: '适应宽度', en: 'Fit width' },
+  'components.mermaidActualSize': { zh: '原始大小', en: 'Actual size' },
+  'components.mermaidRendering': { zh: '图表渲染中…', en: 'Rendering diagram…' },
+  'components.mermaidFailed': { zh: '图表渲染失败，已保留源码', en: 'Diagram failed to render; source kept' },
+  'components.imageUnavailable': { zh: '图片加载失败', en: 'Image failed to load' },
 
   // ───────── 页面级错误边界 ─────────
   'components.errorChunk': { zh: '界面资源已更新，需要重新加载', en: 'The interface resources have been updated; a reload is required' },

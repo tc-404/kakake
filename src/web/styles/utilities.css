@@ -35,6 +35,39 @@ html[data-kk-bg-preset='waves'] {
   --kk-jsonxml-decl: #f0abfc;
 }
 
+/* Markdown 代码块语法高亮 token 色：浅色 / 暗色两套（与上方 JSON/XML 工具保持同一套配色口径） */
+:root {
+  --kk-md-code-keyword: #cf222e;
+  --kk-md-code-string: #0a3069;
+  --kk-md-code-number: #0550ae;
+  --kk-md-code-comment: #6e7781;
+  --kk-md-code-function: #8250df;
+  --kk-md-code-builtin: #953800;
+  --kk-md-code-attr: #0550ae;
+  --kk-md-code-name: #116329;
+  --kk-md-code-meta: #6e7781;
+  --kk-md-code-addition: #116329;
+  --kk-md-code-addition-bg: rgb(17 99 41 / 0.1);
+  --kk-md-code-deletion: #82071e;
+  --kk-md-code-deletion-bg: rgb(130 7 30 / 0.1);
+}
+
+html[data-kk-bg-preset='waves'] {
+  --kk-md-code-keyword: #ff7b72;
+  --kk-md-code-string: #a5d6ff;
+  --kk-md-code-number: #79c0ff;
+  --kk-md-code-comment: #8b949e;
+  --kk-md-code-function: #d2a8ff;
+  --kk-md-code-builtin: #ffa657;
+  --kk-md-code-attr: #79c0ff;
+  --kk-md-code-name: #7ee787;
+  --kk-md-code-meta: #8b949e;
+  --kk-md-code-addition: #aff5b4;
+  --kk-md-code-addition-bg: rgb(63 185 80 / 0.14);
+  --kk-md-code-deletion: #ffdcd7;
+  --kk-md-code-deletion-bg: rgb(255 123 114 / 0.14);
+}
+
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
     display: none;
@@ -375,7 +408,6 @@ html[data-kk-bg-preset='waves'] {
   .kk-md-prose {
     @apply text-[15px] text-slate-800;
     line-height: 1.8;
-    
     overflow-wrap: anywhere;
     word-break: break-word;
   }
@@ -384,11 +416,27 @@ html[data-kk-bg-preset='waves'] {
   }
   .kk-md-prose h2 {
     @apply mb-4 mt-8 border-b pb-2 text-lg font-bold text-slate-800;
-    
     border-color: hsl(var(--border) / 0.7);
   }
   .kk-md-prose h3 {
     @apply mb-3 mt-6 text-base font-semibold text-slate-800;
+  }
+  .kk-md-prose h4 {
+    @apply mb-2 mt-5 text-[0.95rem] font-semibold text-slate-800;
+  }
+  .kk-md-prose h5,
+  .kk-md-prose h6 {
+    @apply mb-1.5 mt-4 text-sm font-semibold text-slate-700;
+  }
+  .kk-md-prose h1[id],
+  .kk-md-prose h2[id],
+  .kk-md-prose h3[id],
+  .kk-md-prose h4[id],
+  .kk-md-prose h5[id],
+  .kk-md-prose h6[id],
+  .kk-md-prose li[id],
+  .kk-md-prose section[id] {
+    scroll-margin-top: 0.75rem;
   }
   .kk-md-prose p {
     @apply mb-3.5;
@@ -413,14 +461,14 @@ html[data-kk-bg-preset='waves'] {
   .kk-md-prose li > p {
     @apply mb-1.5;
   }
-  
+
   .kk-md-prose > :first-child {
     @apply mt-0;
   }
   .kk-md-prose > :last-child {
     @apply mb-0;
   }
-  
+
   .kk-md-prose li.task-list-item {
     @apply list-none pl-0;
   }
@@ -430,6 +478,12 @@ html[data-kk-bg-preset='waves'] {
   }
   .kk-md-prose strong {
     @apply font-semibold text-slate-900;
+  }
+  .kk-md-prose em {
+    @apply italic;
+  }
+  .kk-md-prose del {
+    @apply text-slate-500;
   }
   .kk-md-prose a {
     @apply text-teal-700 underline underline-offset-2 hover:text-teal-800;
@@ -446,9 +500,113 @@ html[data-kk-bg-preset='waves'] {
     @apply my-4 rounded-r-xl border-l-4 border-teal-400/70 py-2.5 pl-4 text-slate-600;
     background: rgb(var(--kk-glass-base) / 0.35);
   }
-  
+  .kk-md-prose blockquote > :last-child {
+    @apply mb-0;
+  }
+  .kk-md-prose blockquote > :first-child {
+    @apply mt-0;
+  }
+  .kk-md-prose mark {
+    border-radius: 3px;
+    padding: 0 2px;
+    color: inherit;
+    background: rgb(250 204 21 / 0.35);
+  }
+  .kk-md-prose kbd {
+    @apply mx-0.5 inline-block rounded-md border px-1.5 py-0.5 align-middle font-mono text-[0.8em] font-medium leading-none text-slate-700;
+    border-color: hsl(var(--border) / 0.7);
+    background: rgb(var(--kk-glass-base) / 0.65);
+    box-shadow: 0 1px 0 hsl(var(--border) / 0.65);
+  }
+  .kk-md-prose sub,
+  .kk-md-prose sup {
+    @apply text-[0.75em] leading-none;
+  }
+  .kk-md-prose sup {
+    vertical-align: super;
+  }
+  .kk-md-prose sub {
+    vertical-align: sub;
+  }
+  .kk-md-prose dl dt {
+    @apply mt-3 font-semibold text-slate-700;
+  }
+  .kk-md-prose dl dd {
+    @apply ml-4 text-slate-600;
+  }
+
+  /* GitHub README 常见的居中排版与折叠块（原始 HTML 放行后需要补齐样式） */
+  .kk-md-prose [align='center'] {
+    text-align: center;
+  }
+  .kk-md-prose [align='right'] {
+    text-align: right;
+  }
+  .kk-md-prose details {
+    @apply my-4 rounded-xl border px-4 py-2.5;
+    border-color: hsl(var(--border) / 0.55);
+    background: rgb(var(--kk-glass-base) / 0.3);
+  }
+  .kk-md-prose details > summary {
+    @apply flex cursor-pointer select-none items-center gap-2 text-sm font-medium text-slate-700;
+    list-style: none;
+  }
+  .kk-md-prose details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .kk-md-prose details > summary::before {
+    content: '';
+    flex-shrink: 0;
+    width: 0;
+    height: 0;
+    border-left: 5px solid currentColor;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    opacity: 0.55;
+    transition: transform 0.15s ease;
+  }
+  .kk-md-prose details[open] > summary::before {
+    transform: rotate(90deg);
+  }
+  .kk-md-prose details[open] > summary {
+    @apply mb-2;
+  }
+
+  /* 脚注（remark-gfm / remark-rehype） */
+  .kk-md-prose .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+  .kk-md-prose [data-footnotes] {
+    @apply mt-7 border-t pt-3 text-[0.82em] text-slate-600;
+    border-color: hsl(var(--border) / 0.55);
+  }
+  .kk-md-prose [data-footnotes] ol {
+    @apply mb-0 pl-5;
+  }
+  .kk-md-prose [data-footnotes] p {
+    @apply mb-1.5;
+  }
+  .kk-md-prose sup a,
+  .kk-md-prose [data-footnote-backref],
+  .kk-md-prose .data-footnote-backref {
+    @apply no-underline;
+  }
+
   .kk-md-prose .kk-md-table-wrap {
-    @apply mb-5 overflow-x-auto;
+    @apply mb-5 overflow-x-auto rounded-lg;
+    overscroll-behavior-x: contain;
+  }
+  .kk-md-prose .kk-md-table-wrap:focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.55);
+    outline-offset: 2px;
   }
   .kk-md-prose table {
     @apply text-[0.9em];
@@ -478,8 +636,9 @@ html[data-kk-bg-preset='waves'] {
   .kk-md-prose pre code {
     @apply bg-transparent p-0 font-mono whitespace-pre text-[1em] text-foreground;
   }
-  
-  .kk-md-prose .kk-md-code {
+
+  .kk-md-prose .kk-md-code,
+  .kk-md-prose .kk-md-mermaid {
     @apply mb-5 overflow-hidden rounded-xl;
     background: rgb(var(--kk-glass-base) / 0.55);
     border: 1px solid hsl(var(--border) / 0.6);
@@ -498,18 +657,137 @@ html[data-kk-bg-preset='waves'] {
   .kk-md-prose .kk-md-code-copy:hover {
     background: rgb(var(--kk-glass-base) / 0.9);
   }
+  .kk-md-prose .kk-md-mermaid-actions {
+    @apply flex shrink-0 items-center gap-1.5;
+  }
   .kk-md-prose .kk-md-code-body {
     @apply m-0 max-h-[min(60vh,460px)] overflow-auto rounded-none border-0 p-3.5 text-[0.85em] leading-relaxed;
     background: transparent;
   }
   .kk-md-prose .kk-md-code-body code {
-    @apply bg-transparent p-0 font-mono whitespace-pre text-[1em] text-foreground;
+    @apply block bg-transparent p-0 font-mono whitespace-pre text-[1em] text-foreground;
   }
-  .kk-md-prose img {
-    @apply my-3 max-w-full rounded-xl;
+  .kk-md-prose .kk-md-mermaid-body {
+    /* 只做横向滚动，纵向交给外层文档滚动：嵌套纵向滚动会把弹窗里的滚轮困在图表里 */
+    @apply overflow-x-auto p-3;
+    background: rgb(var(--kk-glass-base) / 0.28);
+  }
+  .kk-md-prose .kk-md-mermaid-canvas svg {
+    display: block;
+    height: auto;
+    margin: 0 auto;
+    background: transparent;
+  }
+  .kk-md-prose .kk-md-mermaid-loading {
+    @apply flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground;
+  }
+  .kk-md-prose .kk-md-mermaid-error-tip {
+    @apply mb-0 flex flex-wrap items-center gap-1.5 px-3 py-2 text-xs text-amber-600;
+  }
+  .kk-md-prose .kk-md-mermaid-error-msg {
+    @apply break-all font-mono text-[11px] text-slate-400;
+  }
+  .kk-md-prose .kk-md-mermaid-error .kk-md-code-body {
+    @apply max-h-[min(40vh,300px)] border-t;
+    border-color: hsl(var(--border) / 0.55);
   }
 
-  
+  /* 代码块语法高亮 token（highlight.js class 名） */
+  .kk-md-prose .hljs-keyword,
+  .kk-md-prose .hljs-selector-tag,
+  .kk-md-prose .hljs-doctag,
+  .kk-md-prose .hljs-template-tag,
+  .kk-md-prose .hljs-meta .hljs-keyword {
+    color: var(--kk-md-code-keyword);
+  }
+  .kk-md-prose .hljs-string,
+  .kk-md-prose .hljs-regexp,
+  .kk-md-prose .hljs-char.escape_,
+  .kk-md-prose .hljs-meta .hljs-string {
+    color: var(--kk-md-code-string);
+  }
+  .kk-md-prose .hljs-number,
+  .kk-md-prose .hljs-literal,
+  .kk-md-prose .hljs-symbol,
+  .kk-md-prose .hljs-bullet,
+  .kk-md-prose .hljs-link {
+    color: var(--kk-md-code-number);
+  }
+  .kk-md-prose .hljs-comment,
+  .kk-md-prose .hljs-quote,
+  .kk-md-prose .hljs-meta {
+    color: var(--kk-md-code-comment);
+  }
+  .kk-md-prose .hljs-title,
+  .kk-md-prose .hljs-section,
+  .kk-md-prose .hljs-title.function_ {
+    color: var(--kk-md-code-function);
+  }
+  .kk-md-prose .hljs-built_in,
+  .kk-md-prose .hljs-type,
+  .kk-md-prose .hljs-class .hljs-title,
+  .kk-md-prose .hljs-variable,
+  .kk-md-prose .hljs-template-variable,
+  .kk-md-prose .hljs-params {
+    color: var(--kk-md-code-builtin);
+  }
+  .kk-md-prose .hljs-attr,
+  .kk-md-prose .hljs-attribute,
+  .kk-md-prose .hljs-property,
+  .kk-md-prose .hljs-selector-class,
+  .kk-md-prose .hljs-selector-id,
+  .kk-md-prose .hljs-selector-pseudo,
+  .kk-md-prose .hljs-selector-attr {
+    color: var(--kk-md-code-attr);
+  }
+  .kk-md-prose .hljs-name,
+  .kk-md-prose .hljs-tag {
+    color: var(--kk-md-code-name);
+  }
+  .kk-md-prose .hljs-punctuation {
+    color: hsl(var(--foreground) / 0.72);
+  }
+  .kk-md-prose .hljs-addition {
+    color: var(--kk-md-code-addition);
+    background: var(--kk-md-code-addition-bg);
+  }
+  .kk-md-prose .hljs-deletion {
+    color: var(--kk-md-code-deletion);
+    background: var(--kk-md-code-deletion-bg);
+  }
+  .kk-md-prose .hljs-emphasis {
+    font-style: italic;
+  }
+  .kk-md-prose .hljs-strong {
+    font-weight: 600;
+  }
+
+  .kk-md-prose img {
+    @apply my-3 max-w-full rounded-xl;
+    height: auto;
+    vertical-align: middle;
+  }
+  .kk-md-prose .kk-md-img-fallback {
+    @apply inline-flex items-center rounded-md border border-dashed px-2 py-0.5 text-xs text-slate-400;
+    border-color: hsl(var(--border) / 0.6);
+    background: rgb(var(--kk-glass-base) / 0.35);
+  }
+  .kk-md-prose .kk-md-anchor-flash {
+    border-radius: 6px;
+    animation: kk-md-anchor-flash 1.2s ease-out;
+  }
+
+  @keyframes kk-md-anchor-flash {
+    0% {
+      background-color: rgb(var(--kk-comp-rgb) / 0.24);
+      box-shadow: 0 0 0 4px rgb(var(--kk-comp-rgb) / 0.14);
+    }
+    100% {
+      background-color: transparent;
+      box-shadow: 0 0 0 4px transparent;
+    }
+  }
+
   @keyframes kk-agree-pop {
     0% { transform: translateY(6px); opacity: 0.7; box-shadow: 0 0 0 rgb(var(--kk-comp-soft-rgb) / 0); }
     60% { transform: translateY(-2px); }
@@ -529,6 +807,7 @@ html[data-kk-bg-preset='waves'] {
   }
 
   .kk-plugin-card {
+    isolation: isolate;
     transition:
       transform calc(0.3s * var(--kk-motion)) cubic-bezier(0.22, 1, 0.36, 1),
       box-shadow calc(0.3s * var(--kk-motion)) ease,
@@ -540,6 +819,67 @@ html[data-kk-bg-preset='waves'] {
   }
   .kk-plugin-card:active {
     transform: scale(0.985) translateY(0);
+  }
+
+  /*
+   * 有背景图的卡片去掉 .kk-glass 的 1px 描边：
+   * 绝对定位子层会被 overflow-hidden 裁在 padding box（描边内侧），描边那一圈仍露出卡片玻璃底色，
+   * 在图片边缘形成一整圈白/黑细边。描边宽度归零后裁剪边缘与圆角边界重合，背景图真正铺满整张卡片。
+   */
+  .kk-plugin-card.kk-plugin-card--has-bg {
+    border-width: 0;
+  }
+
+  /*
+   * 插件卡片背景图：等比放大铺满（cover）+ 中心裁切，禁止非等比拉伸。
+   * 图片透明度由 --kk-plugin-bg-opacity、白色遮罩层透明度由 --kk-plugin-bg-shade-opacity 分别控制。
+   *
+   * 边缘策略（简化到只有一层裁剪）：
+   * 1. 裁剪只由卡片自身 overflow-hidden + 圆角完成；背景层不再自己做圆角/裁剪，
+   *    也不再向外扩张——外扩层在 overflow-visible 时会在右侧露出一截图片；
+   * 2. 图片默认严格 inset:0，静止状态不加 transform / translateZ，避免额外合成层；
+   * 3. 只有开启模糊时才让图层按 2×模糊半径外扩，用图片压住模糊衰减区，
+   *    模糊本身会盖住亚像素接缝；模糊为 0 时用 filter:none，不产生滤镜层。
+   */
+  .kk-plugin-card-bg-layer {
+    --kk-plugin-bg-bleed: calc(var(--kk-plugin-bg-blur, 0px) * -2);
+    position: absolute;
+    inset: var(--kk-plugin-bg-bleed);
+    z-index: 0;
+    pointer-events: none;
+  }
+  .kk-plugin-card-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center center;
+    filter: var(--kk-plugin-bg-blur-filter, none);
+    opacity: var(--kk-plugin-bg-opacity, 1);
+    transition:
+      transform calc(0.5s * var(--kk-motion, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+      filter 0.2s ease,
+      opacity 0.2s ease;
+    pointer-events: none;
+    user-select: none;
+  }
+  .kk-plugin-card:hover .kk-plugin-card-bg {
+    transform: scale(1.045);
+  }
+  /* 文字可读性遮罩（白色层）：跟随全局玻璃底色，透明度由外观设置单独控制 */
+  .kk-plugin-card-bg-shade {
+    position: absolute;
+    inset: 0;
+    opacity: var(--kk-plugin-bg-shade-opacity, 1);
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    background: linear-gradient(
+      180deg,
+      rgb(var(--kk-glass-base) / 0.72) 0%,
+      rgb(var(--kk-glass-base) / 0.56) 45%,
+      rgb(var(--kk-glass-base) / 0.78) 100%
+    );
   }
 
   .kk-resource-grid {

@@ -33,6 +33,12 @@ export interface AppearanceSettings {
   cardShadow: number;
   /** 背景图模糊半径（px） */
   backgroundBlur: number;
+  /** 插件卡片背景图透明度（0–100）：0 = 完全透明不可见，100 = 不透明完整显示 */
+  pluginBgOpacity: number;
+  /** 插件卡片背景图白色遮罩层透明度（0–100）：0 = 无白层，100 = 完整白层（默认） */
+  pluginBgShadeOpacity: number;
+  /** 插件卡片背景图模糊半径（px） */
+  pluginBgBlur: number;
   /**
    * 四个可调色角色，各自一组 HSV：
    * ink = 全局字体、comp = 组件与按钮、logo = 品牌标识、watermark = 页面水印字体。
@@ -418,6 +424,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   card2Blur: 24,
   cardShadow: 0.14,
   backgroundBlur: 0,
+  // 插件卡片背景图：出厂 100% 不透明（完整显示）、100% 白色遮罩层强度、0px 模糊（保持原图清晰）
+  pluginBgOpacity: 100,
+  pluginBgShadeOpacity: 100,
+  pluginBgBlur: 0,
   // 组件与按钮出厂色 = #2ceb13（HSV 113,92,92）；品牌 Logo 出厂色 = #f1ff2e（HSV 64,82,100）。
   // 全局字体色沿用石板色 HSV(215,33,60) ≈ HSL(215,20%,50%)。
   // 仅出厂默认值：一旦用户调过色并落盘，appearance.json 里的值优先，不受这里影响。
@@ -463,6 +473,10 @@ const RANGES: Record<keyof AppearanceSettings, [number, number, number]> = {
   // 上限 0.35 = 前端 CARD_SHADOW_MAX（设置里的 100%）：0.4 太浓、0.2 太淡，折中
   cardShadow: [0, 0.35, 3],
   backgroundBlur: [0, 40, 0],
+  // 插件卡片背景图（与前端 APPEARANCE_RANGES 一致）：透明度 / 白层透明度 0–100%、模糊 0–30px
+  pluginBgOpacity: [0, 100, 0],
+  pluginBgShadeOpacity: [0, 100, 0],
+  pluginBgBlur: [0, 30, 0],
   inkHue: [0, 360, 0],
   inkSat: [0, 100, 0],
   inkVal: [0, 100, 0],

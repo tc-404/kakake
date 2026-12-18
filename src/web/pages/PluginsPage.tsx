@@ -191,6 +191,31 @@ function StatusPill({ status }: { status: PluginItem['status'] }) {
 const GLASS_CTRL =
   'kk-glass transition-all duration-300 hover:bg-white/30';
 
+/**
+ * 插件卡片背景图层：铺满整张卡片（cover 等比居中裁切），透明度与模糊度读外观设置注入的
+ * --kk-plugin-bg-opacity / --kk-plugin-bg-blur。加载失败时连同遮罩一起隐藏，卡片回到原样。
+ */
+function PluginCardBackground({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (!url || failed) return null;
+  return (
+    <div className="kk-plugin-card-bg-layer" aria-hidden="true">
+      <img
+        src={url}
+        alt=""
+        decoding="async"
+        loading="lazy"
+        className="kk-plugin-card-bg"
+        onError={() => setFailed(true)}
+      />
+      <div className="kk-plugin-card-bg-shade" />
+    </div>
+  );
+}
+
 export default function PluginsPage() {
   const navigate = useNavigate();
   const t = useT();
@@ -821,11 +846,22 @@ export default function PluginsPage() {
                   key={plugin.id}
                   style={{ animationDelay: `${Math.min(index, 14) * 0.07}s` }}
                   className={cn(
-                    'kk-plugin-card kk-stagger-item group flex flex-col gap-2.5 overflow-hidden rounded-2xl p-4',
+                    'kk-plugin-card kk-stagger-item group relative flex flex-col gap-2.5 rounded-2xl p-4',
                     'kk-glass',
+                    // 有背景图时只去掉 1px 描边；圆角裁剪统一由卡片本身完成，
+                    // 不再让背景图层自己裁剪或外扩，避免右侧多出一截图片。
+                    plugin.backgroundUrl
+                      ? 'kk-plugin-card--has-bg overflow-hidden'
+                      : 'overflow-hidden',
                     'transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[var(--glass-shadow-hover)]',
                   )}
                 >
+                  {/*
+                    插件卡片背景图：绝对定位铺满整张卡片（按比例放大到覆盖，正中心对齐卡片中心，
+                    多出来的两边直接裁掉，不拉伸变形）。PNG 透明区透出卡片自身玻璃底。
+                  */}
+                  {plugin.backgroundUrl ? <PluginCardBackground url={plugin.backgroundUrl} /> : null}
+                  <div className="relative z-10 flex min-h-0 flex-1 flex-col gap-2.5">
                   {/*
                     头部排版：图标 + 「名称 / 版本·作者 / ID」纵向三行。
                     以前 ID 放在右侧 shrink-0 的列里：一个 165px 长的小写 ID
@@ -879,8 +915,9 @@ export default function PluginsPage() {
                   {plugin.errorMessage && plugin.status === 'error' ? (
                     <p className="line-clamp-1 text-xs text-rose-500">{plugin.errorMessage}</p>
                   ) : null}
+                  </div>
 
-                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/30 pt-2.5">
+                  <div className="relative z-10 mt-auto flex items-center justify-between gap-2 border-t border-white/30 pt-2.5">
                     <div className="flex min-w-0 items-center gap-1.5">
                       {/* 说明按钮固定左下角：没有文档时淡色且不可点 */}
                       <button

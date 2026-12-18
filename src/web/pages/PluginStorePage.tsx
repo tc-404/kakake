@@ -1243,7 +1243,12 @@ export default function PluginStorePage() {
         <DialogContent
           hideClose
           data-tour="store-detail"
-          className="flex max-h-[min(88dvh,100dvh-2rem)] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:p-0 landscape:max-w-2xl"
+          className={cn(
+            'flex max-h-[min(88dvh,100dvh-2rem)] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:p-0 landscape:max-w-2xl',
+            // 带 README 文档的详情页放宽一档：窄弹窗里表格、代码块、Mermaid 图表全在挤
+            detail?.origin === 'github' && (readmeLoading || !!readme)
+              && 'sm:max-w-2xl lg:max-w-3xl landscape:max-w-3xl',
+          )}
         >
           {detail ? (
             /*
@@ -1371,8 +1376,8 @@ export default function PluginStorePage() {
                 ) : readme ? (
                   <section data-tour="store-detail-doc" className="relative z-0 space-y-2">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t('plugin-store.docs')}</h3>
-                    <div className="rounded-2xl border border-white/30 bg-white/15 p-3.5 backdrop-blur-sm">
-                      <MarkdownContent markdown={readme} />
+                    <div className="rounded-2xl border border-white/30 bg-white/15 p-3.5 backdrop-blur-sm sm:p-4">
+                      <MarkdownContent markdown={readme} baseUrl={detail.homepage} />
                     </div>
                   </section>
                 ) : null}

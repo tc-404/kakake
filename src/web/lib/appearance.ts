@@ -78,6 +78,12 @@ export interface AppearanceSettings {
    */
   cardShadow: number;
   backgroundBlur: number;
+  /** 插件卡片背景图透明度（0–100）：0 = 完全透明不可见，100 = 不透明完整显示 */
+  pluginBgOpacity: number;
+  /** 插件卡片背景图白色遮罩层透明度（0–100）：0 = 无白层，100 = 完整白层（默认） */
+  pluginBgShadeOpacity: number;
+  /** 插件卡片背景图模糊半径（px） */
+  pluginBgBlur: number;
   /** 全局字体色（HSV） */
   inkHue: number;
   inkSat: number;
@@ -285,6 +291,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   card2Blur: 24,
   cardShadow: 0.14,
   backgroundBlur: 0,
+  // 插件卡片背景图：出厂 100% 不透明（完整显示）、100% 白色遮罩层强度、0px 模糊（保持原图清晰）
+  pluginBgOpacity: 100,
+  pluginBgShadeOpacity: 100,
+  pluginBgBlur: 0,
   // 全局字体色：石板色
   inkHue: 215,
   inkSat: 33,
@@ -353,6 +363,10 @@ export const APPEARANCE_RANGES: Record<
   // 阴影：0–CARD_SHADOW_MAX，步长取满格的 1/100，滑块正好是 0–100% 一百档
   cardShadow: { min: 0, max: CARD_SHADOW_MAX, step: CARD_SHADOW_MAX / 100 },
   backgroundBlur: { min: 0, max: 40, step: 1 },
+  // 插件卡片背景图：透明度 / 白层透明度百分比、模糊半径（与后端 RANGES 一致）
+  pluginBgOpacity: { min: 0, max: 100, step: 1 },
+  pluginBgShadeOpacity: { min: 0, max: 100, step: 1 },
+  pluginBgBlur: { min: 0, max: 30, step: 1 },
   inkHue: { min: 0, max: 360, step: 1 },
   inkSat: { min: 0, max: 100, step: 1 },
   inkVal: { min: 0, max: 100, step: 1 },
@@ -1017,6 +1031,13 @@ export function applyAppearanceTokens(state: AppearanceState): void {
    */
   style.setProperty('--kk-shadow-alpha', String(shadow));
   style.setProperty('--kk-bg-blur', `${clamp('backgroundBlur', settings.backgroundBlur)}px`);
+  // 插件卡片背景图：透明度 / 白层透明度给 CSS 做无单位系数（0–1），模糊度给 px；
+  // 模糊为 0 时不输出 blur(0px)，避免无谓的滤镜合成层在圆角裁剪处留下底边接缝
+  style.setProperty('--kk-plugin-bg-opacity', String(clamp('pluginBgOpacity', settings.pluginBgOpacity) / 100));
+  style.setProperty('--kk-plugin-bg-shade-opacity', String(clamp('pluginBgShadeOpacity', settings.pluginBgShadeOpacity) / 100));
+  const pluginBgBlur = clamp('pluginBgBlur', settings.pluginBgBlur);
+  style.setProperty('--kk-plugin-bg-blur', `${pluginBgBlur}px`);
+  style.setProperty('--kk-plugin-bg-blur-filter', pluginBgBlur > 0 ? `blur(${pluginBgBlur}px)` : 'none');
   updateBackgroundOverscan();
   ensureOverscanListener();
 
@@ -1313,6 +1334,10 @@ export function formatAppearanceValue(key: keyof AppearanceSettings, value: numb
     case 'watermarkSize':
       return `${Math.round(value)}px`;
     case 'watermarkAlpha':
+      return `${Math.round(value)}%`;
+    case 'pluginBgOpacity':
+      return `${Math.round(value)}%`;
+    case 'pluginBgShadeOpacity':
       return `${Math.round(value)}%`;
     case 'cursorSpin':
       return `${value.toFixed(1)}s`;
