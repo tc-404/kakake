@@ -25,7 +25,7 @@ const openPlatformMessages = {
   'open-platform.dauToday': { zh: '今日', en: 'Today' },
   'open-platform.dauYesterday': { zh: '昨日', en: 'Yesterday' },
   'open-platform.dau7d': { zh: '近7天', en: '7 days' },
-  'open-platform.dauTotal': { zh: '累计', en: 'Total' },
+  'open-platform.dauTotal': { zh: '近60天', en: '60 days' },
 
   // ───────── 扫码接入 ─────────
   'open-platform.qrAlt': { zh: '接入二维码', en: 'Connection QR code' },
@@ -43,7 +43,7 @@ const openPlatformMessages = {
 
   // ───────── 统计概览 ─────────
   'open-platform.statBots': { zh: '机器人账号', en: 'Bot accounts' },
-  'open-platform.statConnected': { zh: '连接中', en: 'Connecting' },
+  'open-platform.statConnected': { zh: '已连接', en: 'Connected' },
   'open-platform.statDauToday': { zh: '今日日活', en: "Today's DAU" },
 
   // ───────── 账号列表 ─────────
@@ -59,6 +59,7 @@ const openPlatformMessages = {
   'open-platform.sandboxEnv': { zh: '沙箱环境', en: 'Sandbox environment' },
   'open-platform.officialEnv': { zh: '正式环境', en: 'Production environment' },
   'open-platform.websocketGateway': { zh: 'WebSocket 网关', en: 'WebSocket gateway' },
+  'open-platform.httpsWebhook': { zh: 'HTTPS Webhook', en: 'HTTPS Webhook' },
   'open-platform.pendingDetailNote': { zh: '该账号只登记了 AppID，还没有接入{brand}，因此无法拉取机器人资料、频道列表与日活。补上 AppSecret 后即可接入并解锁全部能力。', en: 'This account only has its AppID registered and is not yet connected to {brand}, so bot profile, channel list and DAU cannot be fetched. Add the AppSecret to connect and unlock all features.' },
   'open-platform.dauTitle': { zh: '日活（DAU）', en: 'Daily active (DAU)' },
   'open-platform.noDau': { zh: '暂无日活数据（收到消息后自动统计）', en: 'No DAU data yet (auto-counted after messages are received)' },
@@ -204,6 +205,23 @@ const openPlatformMessages = {
   'open-platform.interactive.panelDesc': { zh: '单聊 / 群聊 / 频道指令', en: 'DM / group / channel commands' },
   'open-platform.interactive.menuDialogDesc': { zh: '展示在机器人单聊窗口底部，设置后对所有用户生效', en: 'Shown at the bottom of the bot DM window; applies to all users once set' },
   'open-platform.interactive.panelDialogDesc': { zh: '按场景分别配置，用户可在输入框旁唤起面板查看指令', en: 'Configured per scope; users can summon the panel beside the input box to view commands' },
+  // 自动建议（suggest_prompt，官方 2026-12-18 新增）
+  'open-platform.interactive.suggestTitle': { zh: '自动建议', en: 'Auto suggestions' },
+  'open-platform.interactive.suggestDesc': { zh: '单聊消息的快捷建议', en: 'Quick replies on DM messages' },
+  'open-platform.interactive.suggestDialogDesc': { zh: '在单聊的文本、Markdown 消息中附带自动建议，最多 3 条、每条最多 20 个汉字；用户点击后直接作为消息发送', en: 'Attach auto-suggestions to direct text and Markdown messages — up to 3 items, 20 Chinese characters each; tapping one sends it as the user\'s message' },
+  'open-platform.interactive.suggestHint': { zh: '最多 3 条，每条最多 20 个汉字；留空即关闭', en: 'Up to 3 items, 20 Chinese characters each; leave empty to turn off' },
+  'open-platform.interactive.suggestPlaceholder': { zh: '建议内容，如：帮我查一下天气', en: 'Suggestion text, e.g. Check the weather for me' },
+  'open-platform.interactive.suggestAdd': { zh: '添加建议', en: 'Add suggestion' },
+  'open-platform.interactive.suggestSaved': { zh: '自动建议已保存', en: 'Auto suggestions saved' },
+  'open-platform.interactive.errGetSuggest': { zh: '查询自动建议失败', en: 'Failed to fetch auto suggestions' },
+  'open-platform.interactive.errSuggestLen': { zh: '每条建议最多 20 个汉字', en: 'Each suggestion must be 20 Chinese characters or fewer' },
+  'open-platform.interactive.errSuggestDup': { zh: '建议内容不能重复', en: 'Suggestions must be unique' },
+  // 未保存修改关闭确认 / 指定对象数量校验
+  'open-platform.interactive.confirmDiscardTitle': { zh: '放弃未保存的修改？', en: 'Discard unsaved changes?' },
+  'open-platform.interactive.confirmDiscardDesc': { zh: '关闭后本次编辑内容将丢失，不会保存。', en: 'Closing now discards your edits; they will not be saved.' },
+  'open-platform.interactive.discardBtn': { zh: '放弃修改', en: 'Discard' },
+  'open-platform.interactive.keepEditingBtn': { zh: '继续编辑', en: 'Keep editing' },
+  'open-platform.interactive.errOpenidMax': { zh: '最多指定 20 个 openid', en: 'Up to 20 openids' },
   // 占位符
   'open-platform.interactive.phButtonName': { zh: '按钮名称', en: 'Button name' },
   'open-platform.interactive.phSubItemName': { zh: '子项名称', en: 'Sub-item name' },

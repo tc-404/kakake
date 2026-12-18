@@ -2,7 +2,12 @@ import { Controller, Get, Post, Put, Delete, Body, Query, Param, Req } from '@ne
 import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { configService } from '../core/config.service.js';
-import { isQqOfficialConnection } from '../core/types.js';
+import {
+  isQqOfficialConnection,
+  normalizeSuggestPrompts,
+  QQ_SUGGEST_MAX_CHARS,
+  QQ_SUGGEST_MAX_ITEMS,
+} from '../core/types.js';
 import { kakakeApp } from '../kakake-app.js';
 import { getDauStats } from '../core/dau.js';
 import { PATHS } from '../paths.js';
@@ -193,16 +198,23 @@ export class OpenPlatformController {
   state() {
     const s = readState();
     const bind = s.bind;
+    const accounts = this.buildAccounts();
+    // 绑定记录只在对应 AppID 仍有现存账号时才算数：删掉机器人后不能继续显示
+    // 「已通过扫码接入 AppID xxx」，也不能继续展示已不存在账号的 openid / 绑定 IP
+    const boundAppId = String(bind?.appId ?? '').trim();
+    const bound = !!boundAppId && accounts.some(
+      (a) => !a.pending && String(a.appId ?? '').trim() === boundAppId,
+    );
     return {
       ok: true,
       login: {
-        bound: !!bind?.appId,
-        openid: bind?.openid ?? '',
-        appId: bind?.appId ?? '',
-        boundAt: bind?.boundAt ?? 0,
-        bindIp: bind?.bindIp ?? '',
+        bound,
+        openid: bound ? (bind?.openid ?? '') : '',
+        appId: bound ? boundAppId : '',
+        boundAt: bound ? (bind?.boundAt ?? 0) : 0,
+        bindIp: bound ? (bind?.bindIp ?? '') : '',
       },
-      accounts: this.buildAccounts(),
+      accounts,
     };
   }
 
@@ -226,6 +238,7 @@ export class OpenPlatformController {
         unionOpenid: st?.botProfile?.unionOpenid,
         sandbox: c.sandbox ?? true,
         intents: c.intents,
+        suggestPrompts: normalizeSuggestPrompts(c.suggestPrompts),
         enable: c.enable,
         connected: st?.connected ?? false,
         shareUrl: st?.botProfile?.shareUrl,
@@ -256,6 +269,7 @@ export class OpenPlatformController {
         mode: 'forward',
         hasSecret: false,
         pending: true,
+        suggestPrompts: [],
         addedAt: p.addedAt ?? 0,
         dau: null,
       });
@@ -661,6 +675,14 @@ export class OpenPlatformController {
     if (!auth.ok) return auth.res;
     const scope = PANEL_SCOPES.has(String(body.scope ?? '')) ? String(body.scope) : 'c2c';
     const specific = body.targetType === 'specific' && (scope === 'c2c' || scope === 'group');
+    // 指定对象最多 20 个（与界面提示一致，服务端也校验，避免超限请求打到官方接口才报错）
+    const rawOpenids = specific ? (scope === 'c2c' ? body.userOpenids : body.groupOpenids) : [];
+    const openids = Array.isArray(rawOpenids)
+      ? rawOpenids.map((x) => String(x ?? '').trim()).filter(Boolean)
+      : [];
+    if (specific && openids.length > 20) {
+      return { ok: false, message: '最多指定 20 个 openid' };
+    }
     try {
       const data = await qqOfficialApiRequest<{ panel_id?: string }>({
         method: 'POST',
@@ -671,8 +693,8 @@ export class OpenPlatformController {
         body: {
           scope,
           target_type: specific ? 'specific' : 'all',
-          ...(specific && scope === 'c2c' ? { user_openids: body.userOpenids ?? [] } : {}),
-          ...(specific && scope === 'group' ? { group_openids: body.groupOpenids ?? [] } : {}),
+          ...(specific && scope === 'c2c' ? { user_openids: openids } : {}),
+          ...(specific && scope === 'group' ? { group_openids: openids } : {}),
           panel: { items: Array.isArray(body.items) ? body.items : [], ...(body.remark ? { remark: body.remark } : {}) },
         },
         onRetry: RETRY_LOGGER,
@@ -725,5 +747,48 @@ export class OpenPlatformController {
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : '删除指令面板失败' };
     }
+  }
+
+  /* ---------- 自动建议（单聊消息 suggest_prompt，官方 2026-12-18 新增） ---------- */
+
+  /** GET /api/open-platform/suggest — 查询账号的自动建议配置（本地 connections.json） */
+  @Get('suggest')
+  getSuggest(@Query('id') id: string) {
+    const conn = configService.getConnection(String(id ?? '').trim());
+    if (!conn || !isQqOfficialConnection(conn)) return { ok: false, message: '账号不存在' };
+    return { ok: true, prompts: normalizeSuggestPrompts(conn.suggestPrompts) };
+  }
+
+  /**
+   * PUT /api/open-platform/suggest — 保存账号的自动建议配置。
+   * 只改 connections.json 的 suggestPrompts，不重启连接（保存后下一条消息即生效）。
+   * 校验：最多 3 条、每条最多 20 个汉字、不能重复；空列表 = 关闭自动建议。
+   */
+  @Put('suggest')
+  putSuggest(@Body() body: { id?: string; prompts?: unknown } = {}) {
+    const id = String(body.id ?? '').trim();
+    const conn = configService.getConnection(id);
+    if (!conn || !isQqOfficialConnection(conn)) return { ok: false, message: '账号不存在' };
+    const list = Array.isArray(body.prompts) ? body.prompts : [];
+    const cleaned: string[] = [];
+    for (const raw of list) {
+      const text = String(raw ?? '').trim();
+      if (!text) continue;
+      if (Array.from(text).length > QQ_SUGGEST_MAX_CHARS) {
+        return { ok: false, message: `每条自动建议最多 ${QQ_SUGGEST_MAX_CHARS} 个汉字` };
+      }
+      if (cleaned.includes(text)) return { ok: false, message: '自动建议内容不能重复' };
+      cleaned.push(text);
+    }
+    if (cleaned.length > QQ_SUGGEST_MAX_ITEMS) {
+      return { ok: false, message: `最多配置 ${QQ_SUGGEST_MAX_ITEMS} 条自动建议` };
+    }
+    configService.mutateConnections((data) => {
+      const target = data.connections.find((c) => c.id === id);
+      if (!target) return;
+      if (cleaned.length) target.suggestPrompts = cleaned;
+      else delete target.suggestPrompts;
+    });
+    return { ok: true, prompts: cleaned };
   }
 }

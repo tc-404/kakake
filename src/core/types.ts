@@ -147,6 +147,12 @@ export interface ConnectionConfig {
   requireValidationSignature?: boolean;
   /** QQ 官方：Gateway Intents 位标志；留空（或 0）用内置默认组合 */
   intents?: number;
+  /**
+   * QQ 官方：单聊「自动建议」（suggest_prompt，官方 2026-12-18 新增）。
+   * 单聊文本 / Markdown 消息发出时附带，最多 3 条、每条最多 20 个汉字；
+   * 空数组或不填 = 不附带。
+   */
+  suggestPrompts?: string[];
   /** QQ 官方：缓存的机器人资料（GET /users/@me） */
   botProfile?: {
     id: string;
@@ -286,6 +292,29 @@ export function isQqOfficialConnection(
   conn: Pick<ConnectionConfig, 'type'>,
 ): conn is ConnectionConfig & { type: 'qq_official' } {
   return (conn.type ?? 'onebot') === 'qq_official';
+}
+
+/** QQ 官方单聊「自动建议」上限：单条消息最多 3 条、每条建议最多 20 个汉字 */
+export const QQ_SUGGEST_MAX_ITEMS = 3;
+export const QQ_SUGGEST_MAX_CHARS = 20;
+
+/**
+ * 清洗自动建议配置：去首尾空白、丢空项、按 Unicode 码点截断到 20 字、去重、最多保留 3 条。
+ * 保存端点与发送前注入共用同一套规则，避免非法值进入官方请求体。
+ */
+export function normalizeSuggestPrompts(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const out: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') continue;
+    const text = String(raw).trim();
+    if (!text) continue;
+    const clipped = Array.from(text).slice(0, QQ_SUGGEST_MAX_CHARS).join('');
+    if (!clipped || out.includes(clipped)) continue;
+    out.push(clipped);
+    if (out.length >= QQ_SUGGEST_MAX_ITEMS) break;
+  }
+  return out;
 }
 
 export function isWeixinBotConnection(conn: Pick<ConnectionConfig, 'type'>): boolean {
@@ -451,6 +480,7 @@ export function normalizeConnection(conn: StoredConnectionConfig): ConnectionCon
   }
 
   if (type === 'qq_official') {
+    const suggestPrompts = normalizeSuggestPrompts(conn.suggestPrompts);
     return {
       id: conn.id,
       name: conn.name,
@@ -463,6 +493,7 @@ export function normalizeConnection(conn: StoredConnectionConfig): ConnectionCon
       appSecret: conn.appSecret ?? '',
       sandbox: conn.sandbox ?? true,
       intents: conn.intents,
+      ...(suggestPrompts.length ? { suggestPrompts } : {}),
       reconnectIntervalMs: conn.reconnectIntervalMs,
       reconnectMaxAttempts: conn.reconnectMaxAttempts,
       botProfile: conn.botProfile,

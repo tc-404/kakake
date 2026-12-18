@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  Plus, Trash2, RefreshCw, Save, Loader2, ListTree, LayoutPanelTop, ChevronRight,
+  Plus, Trash2, RefreshCw, Save, Loader2, ListTree, LayoutPanelTop, ChevronRight, Sparkles,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -17,6 +17,10 @@ import { errText, resText } from '@/lib/server-error';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
@@ -43,6 +47,14 @@ const SCOPES: Array<{ value: PanelScope; i18nKey: string }> = [
 const MENU_MAX = 10;
 const SUB_MENU_MAX = 5;
 const PANEL_ITEM_MAX = 20;
+/** 自动建议：单条消息最多 3 条、每条最多 20 个汉字（官方 2026-12-18 规则） */
+const SUGGEST_MAX = 3;
+const SUGGEST_MAX_CHARS = 20;
+
+/** 按 Unicode 码点计长（一个汉字 / emoji 记 1），与服务端校验一致 */
+function charLen(s: string): number {
+  return Array.from(s).length;
+}
 
 function blankMenuItem(type: MenuItemType = 'send_message'): MenuItem {
   const base: MenuItem = { name: '', type };
@@ -283,13 +295,21 @@ function SubMenuRow({
   );
 }
 
-function MenuSection({ accountId }: { accountId: string }) {
+function MenuSection({
+  accountId,
+  onDirtyChange,
+}: {
+  accountId: string;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const t = useT();
   const [items, setItems] = useState<MenuItem[]>([]);
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -485,10 +505,12 @@ function PanelCard({
   accountId,
   record,
   onChanged,
+  onDirtyChange,
 }: {
   accountId: string;
   record: PanelRecord;
   onChanged: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -496,7 +518,10 @@ function PanelCard({
   const [remark, setRemark] = useState(record.panel?.remark ?? '');
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const panelId = String(record.panel_id ?? '');
+
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   async function save() {
     if (items.some((i) => !String(i.name ?? '').trim())) {
@@ -507,6 +532,7 @@ function PanelCard({
     try {
       const res = await api.openPlatform.updatePanel(panelId, accountId, items, remark.trim() || undefined);
       if (!res.ok) { toast.error(resText(res) || t('open-platform.interactive.errSave')); return; }
+      setDirty(false);
       toast.success(t('open-platform.interactive.panelUpdated'));
       onChanged();
     } catch (e) {
@@ -521,6 +547,7 @@ function PanelCard({
     try {
       const res = await api.openPlatform.deletePanel(panelId, accountId);
       if (!res.ok) { toast.error(resText(res) || t('open-platform.interactive.errDelete')); return; }
+      setDirty(false);
       toast.success(t('open-platform.interactive.panelDeleted'));
       onChanged();
     } catch (e) {
@@ -550,7 +577,12 @@ function PanelCard({
             t('open-platform.interactive.fRemark'),
             t('open-platform.interactive.hDevOnly'),
             (
-              <Input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={t('open-platform.interactive.phPanelUsage')} className="h-8" />
+              <Input
+                value={remark}
+                onChange={(e) => { setRemark(e.target.value); setDirty(true); }}
+                placeholder={t('open-platform.interactive.phPanelUsage')}
+                className="h-8"
+              />
             ),
           )}
           <div className="flex flex-col gap-2">
@@ -558,8 +590,8 @@ function PanelCard({
               <PanelItemRow
                 key={i}
                 item={item}
-                onChange={(next) => setItems(items.map((x, xi) => (xi === i ? next : x)))}
-                onRemove={() => setItems(items.filter((_, xi) => xi !== i))}
+                onChange={(next) => { setItems(items.map((x, xi) => (xi === i ? next : x))); setDirty(true); }}
+                onRemove={() => { setItems(items.filter((_, xi) => xi !== i)); setDirty(true); }}
               />
             ))}
           </div>
@@ -569,7 +601,7 @@ function PanelCard({
                 size="sm"
                 className="h-8"
                 disabled={items.length >= PANEL_ITEM_MAX}
-                onClick={() => setItems([...items, blankPanelItem()])}
+                onClick={() => { setItems([...items, blankPanelItem()]); setDirty(true); }}
               >
                 <Plus className="h-3.5 w-3.5" /> {t('open-platform.interactive.element')}
               </Button>
@@ -594,7 +626,13 @@ function PanelCard({
   );
 }
 
-function PanelSection({ accountId }: { accountId: string }) {
+function PanelSection({
+  accountId,
+  onDirtyChange,
+}: {
+  accountId: string;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const t = useT();
   const [scope, setScope] = useState<PanelScope>('c2c');
   const [records, setRecords] = useState<PanelRecord[]>([]);
@@ -605,8 +643,30 @@ function PanelSection({ accountId }: { accountId: string }) {
   const [items, setItems] = useState<PanelItem[]>([]);
   const [remark, setRemark] = useState('');
   const [creating, setCreating] = useState(false);
+  /** 「新建面板」草稿是否有未保存修改 */
+  const [draftDirty, setDraftDirty] = useState(false);
+  /** 已展开面板卡片各自的未保存状态：panelId -> dirty */
+  const [dirtyCards, setDirtyCards] = useState<Record<string, boolean>>({});
+  // 只统计当前列表里仍存在的面板：已删除 / 已随场景切换移除的卡片不参与未保存判定
+  const livePanelIds = new Set(records.map((r) => String(r.panel_id ?? '')));
+  const anyDirty = draftDirty
+    || Object.entries(dirtyCards).some(([pid, d]) => d && livePanelIds.has(pid));
+
+  useEffect(() => { onDirtyChange?.(anyDirty); }, [anyDirty, onDirtyChange]);
 
   const specificAllowed = scope === 'c2c' || scope === 'group';
+
+  /** 切换生效场景：停掉旧场景的新建草稿与卡片脏状态，避免把单聊草稿带进群聊 */
+  function changeScope(next: PanelScope) {
+    if (next === scope) return;
+    setScope(next);
+    setTargetType('all');
+    setOpenids('');
+    setItems([]);
+    setRemark('');
+    setDraftDirty(false);
+    setDirtyCards({});
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -632,14 +692,18 @@ function PanelSection({ accountId }: { accountId: string }) {
     if (items.length === 0) { toast.error(t('open-platform.interactive.errAtLeastOne')); return; }
     if (items.some((i) => !String(i.name ?? '').trim())) { toast.error(t('open-platform.interactive.errPanelName')); return; }
     const list = openids.split(/[\s,，]+/).map((s) => s.trim()).filter(Boolean);
+    if (effectiveTarget === 'specific' && list.length > 20) {
+      toast.error(t('open-platform.interactive.errOpenidMax'));
+      return;
+    }
     setCreating(true);
     try {
       const res = await api.openPlatform.createPanel({
         id: accountId,
         scope,
         targetType: effectiveTarget,
-        ...(scope === 'c2c' ? { userOpenids: list } : {}),
-        ...(scope === 'group' ? { groupOpenids: list } : {}),
+        ...(effectiveTarget === 'specific' && scope === 'c2c' ? { userOpenids: list } : {}),
+        ...(effectiveTarget === 'specific' && scope === 'group' ? { groupOpenids: list } : {}),
         items,
         ...(remark.trim() ? { remark: remark.trim() } : {}),
       });
@@ -648,6 +712,8 @@ function PanelSection({ accountId }: { accountId: string }) {
       setItems([]);
       setOpenids('');
       setRemark('');
+      setTargetType('all');
+      setDraftDirty(false);
       await load();
     } catch (e) {
       toast.error(errText(e));
@@ -661,7 +727,7 @@ function PanelSection({ accountId }: { accountId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-slate-500">{t('open-platform.interactive.effectiveScope')}</span>
-          <Select value={scope} onValueChange={(v) => setScope(v as PanelScope)}>
+          <Select value={scope} onValueChange={(v) => changeScope(v as PanelScope)}>
             <SelectTrigger className="h-8 w-32">
               <SelectValue />
             </SelectTrigger>
@@ -681,9 +747,18 @@ function PanelSection({ accountId }: { accountId: string }) {
         <p className="py-4 text-center text-[11px] text-slate-400">{t('open-platform.loading')}</p>
       ) : (
         <div className="flex flex-col gap-2">
-          {records.map((r) => (
-            <PanelCard key={String(r.panel_id ?? '')} accountId={accountId} record={r} onChanged={() => void load()} />
-          ))}
+          {records.map((r) => {
+            const panelKey = String(r.panel_id ?? '');
+            return (
+              <PanelCard
+                key={panelKey}
+                accountId={accountId}
+                record={r}
+                onChanged={() => void load()}
+                onDirtyChange={(d) => setDirtyCards((prev) => (prev[panelKey] === d ? prev : { ...prev, [panelKey]: d }))}
+              />
+            );
+          })}
           {records.length === 0 ? (
             <p className="rounded-xl border border-white/30 bg-white/10 px-3 py-3 text-center text-[11px] text-slate-400">
               {t('open-platform.interactive.noPanelInScope')}
@@ -699,7 +774,7 @@ function PanelSection({ accountId }: { accountId: string }) {
             <span className="text-[11px] text-slate-500">{t('open-platform.interactive.scope')}</span>
             <Select
               value={effectiveTarget}
-              onValueChange={(v) => setTargetType(v as 'all' | 'specific')}
+              onValueChange={(v) => { setTargetType(v as 'all' | 'specific'); setDraftDirty(true); }}
               disabled={!specificAllowed}
             >
               <SelectTrigger className="h-8 w-32">
@@ -723,7 +798,7 @@ function PanelSection({ accountId }: { accountId: string }) {
                 (
                   <Input
                     value={openids}
-                    onChange={(e) => setOpenids(e.target.value)}
+                    onChange={(e) => { setOpenids(e.target.value); setDraftDirty(true); }}
                     placeholder="openid1, openid2"
                     className="h-8"
                   />
@@ -736,7 +811,12 @@ function PanelSection({ accountId }: { accountId: string }) {
             t('open-platform.interactive.fRemark'),
             t('open-platform.interactive.hDevOnlyOpt'),
             (
-              <Input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={t('open-platform.interactive.phPanelUsage')} className="h-8" />
+              <Input
+                value={remark}
+                onChange={(e) => { setRemark(e.target.value); setDraftDirty(true); }}
+                placeholder={t('open-platform.interactive.phPanelUsage')}
+                className="h-8"
+              />
             ),
           )}
 
@@ -745,8 +825,8 @@ function PanelSection({ accountId }: { accountId: string }) {
               <PanelItemRow
                 key={i}
                 item={item}
-                onChange={(next) => setItems(items.map((x, xi) => (xi === i ? next : x)))}
-                onRemove={() => setItems(items.filter((_, xi) => xi !== i))}
+                onChange={(next) => { setItems(items.map((x, xi) => (xi === i ? next : x))); setDraftDirty(true); }}
+                onRemove={() => { setItems(items.filter((_, xi) => xi !== i)); setDraftDirty(true); }}
               />
             ))}
           </div>
@@ -757,7 +837,7 @@ function PanelSection({ accountId }: { accountId: string }) {
               size="sm"
               className="h-8"
               disabled={items.length >= PANEL_ITEM_MAX}
-              onClick={() => setItems([...items, blankPanelItem()])}
+              onClick={() => { setItems([...items, blankPanelItem()]); setDraftDirty(true); }}
             >
               <Plus className="h-3.5 w-3.5" /> {t('open-platform.interactive.element')}
             </Button>
@@ -771,12 +851,177 @@ function PanelSection({ accountId }: { accountId: string }) {
   );
 }
 
+/* ------------------------------ 自动建议 ------------------------------ */
+
+function SuggestSection({
+  accountId,
+  onDirtyChange,
+}: {
+  accountId: string;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
+  const t = useT();
+  const [prompts, setPrompts] = useState<string[]>(['']);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.openPlatform.getSuggest(accountId);
+      if (!res.ok) {
+        toast.error(resText(res) || t('open-platform.interactive.errGetSuggest'));
+        return;
+      }
+      const list = (res.prompts ?? []).slice(0, SUGGEST_MAX);
+      setPrompts(list.length ? list : ['']);
+      setDirty(false);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [accountId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  function update(i: number, value: string) {
+    const clipped = Array.from(value).slice(0, SUGGEST_MAX_CHARS).join('');
+    setPrompts((prev) => prev.map((p, idx) => (idx === i ? clipped : p)));
+    setDirty(true);
+  }
+
+  function remove(i: number) {
+    setPrompts((prev) => {
+      const next = prev.filter((_, idx) => idx !== i);
+      return next.length ? next : [''];
+    });
+    setDirty(true);
+  }
+
+  async function save() {
+    const cleaned = prompts.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.some((s) => charLen(s) > SUGGEST_MAX_CHARS)) {
+      toast.error(t('open-platform.interactive.errSuggestLen'));
+      return;
+    }
+    if (new Set(cleaned).size !== cleaned.length) {
+      toast.error(t('open-platform.interactive.errSuggestDup'));
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.openPlatform.putSuggest(accountId, cleaned);
+      if (!res.ok) {
+        toast.error(resText(res) || t('open-platform.interactive.errSave'));
+        return;
+      }
+      const saved = res.prompts ?? cleaned;
+      setPrompts(saved.length ? saved : ['']);
+      setDirty(false);
+      toast.success(t('open-platform.interactive.suggestSaved'));
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          {t('open-platform.interactive.suggestHint')}
+          {dirty ? <span className="ml-1 text-amber-700">{t('open-platform.interactive.unsaved')}</span> : null}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={loading || saving} onClick={() => void load()}>
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /> {t('open-platform.refetch')}
+          </Button>
+          <Button size="sm" disabled={loading || saving || !dirty} onClick={() => void save()}>
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} {t('open-platform.interactive.save')}
+          </Button>
+        </div>
+      </div>
+
+      {loading ? (
+        <p className="py-4 text-center text-[11px] text-slate-400">{t('open-platform.loading')}</p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {prompts.map((value, i) => (
+            <div key={i} className="flex items-center gap-2 rounded-xl border border-white/30 bg-white/15 px-3 py-2">
+              <span className="w-4 shrink-0 text-center text-[11px] tabular-nums text-slate-400">{i + 1}</span>
+              <Input
+                value={value}
+                onChange={(e) => update(i, e.target.value)}
+                placeholder={t('open-platform.interactive.suggestPlaceholder')}
+                className="h-8 flex-1"
+              />
+              <span className={cn(
+                'w-9 shrink-0 text-right text-[10px] tabular-nums',
+                charLen(value) >= SUGGEST_MAX_CHARS ? 'text-amber-700' : 'text-slate-400',
+              )}>
+                {charLen(value)}/{SUGGEST_MAX_CHARS}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 shrink-0 text-slate-400 hover:text-rose-600"
+                onClick={() => remove(i)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            disabled={prompts.length >= SUGGEST_MAX}
+            onClick={() => { setPrompts([...prompts, '']); setDirty(true); }}
+          >
+            <Plus className="h-4 w-4" /> {t('open-platform.interactive.suggestAdd')}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ------------------------------ 入口 ------------------------------ */
 
-/** 详情弹窗里的两个入口，各自打开一个独立子窗口 */
+/** 详情弹窗里的三个入口，各自打开一个独立子窗口 */
 export function BotInteractiveConfig({ accountId }: { accountId: string }) {
   const t = useT();
-  const [open, setOpen] = useState<'menu' | 'panel' | null>(null);
+  const [open, setOpen] = useState<'menu' | 'panel' | 'suggest' | null>(null);
+  /** 当前子窗口内是否有未保存修改（由三个编辑器上报） */
+  const [dirty, setDirty] = useState(false);
+  /** 有未保存修改时点了关闭：弹出确认，避免直接丢编辑 */
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const handleDirty = useCallback((d: boolean) => setDirty(d), []);
+
+  function openEditor(kind: 'menu' | 'panel' | 'suggest') {
+    setDirty(false);
+    setOpen(kind);
+  }
+
+  function requestClose() {
+    if (dirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setOpen(null);
+  }
+
+  function discardAndClose() {
+    setConfirmDiscard(false);
+    setDirty(false);
+    setOpen(null);
+  }
 
   return (
     <>
@@ -785,17 +1030,25 @@ export function BotInteractiveConfig({ accountId }: { accountId: string }) {
           icon={ListTree}
           title={t('open-platform.interactive.menuTitle')}
           desc={t('open-platform.interactive.menuDesc')}
-          onClick={() => setOpen('menu')}
+          onClick={() => openEditor('menu')}
         />
         <EntryButton
           icon={LayoutPanelTop}
           title={t('open-platform.interactive.panelTitle')}
           desc={t('open-platform.interactive.panelDesc')}
-          onClick={() => setOpen('panel')}
+          onClick={() => openEditor('panel')}
         />
+        <div className="col-span-2">
+          <EntryButton
+            icon={Sparkles}
+            title={t('open-platform.interactive.suggestTitle')}
+            desc={t('open-platform.interactive.suggestDesc')}
+            onClick={() => openEditor('suggest')}
+          />
+        </div>
       </div>
 
-      <Dialog open={open === 'menu'} onOpenChange={(v) => { if (!v) setOpen(null); }}>
+      <Dialog open={open === 'menu'} onOpenChange={(v) => { if (!v) requestClose(); }}>
         <DialogContent className="max-w-xl">
           <DialogHeader className="pr-6 text-left">
             <DialogTitle className="flex items-center gap-2">
@@ -805,11 +1058,11 @@ export function BotInteractiveConfig({ accountId }: { accountId: string }) {
               {t('open-platform.interactive.menuDialogDesc')}
             </DialogDescription>
           </DialogHeader>
-          {open === 'menu' ? <MenuSection accountId={accountId} /> : null}
+          {open === 'menu' ? <MenuSection accountId={accountId} onDirtyChange={handleDirty} /> : null}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={open === 'panel'} onOpenChange={(v) => { if (!v) setOpen(null); }}>
+      <Dialog open={open === 'panel'} onOpenChange={(v) => { if (!v) requestClose(); }}>
         <DialogContent className="max-w-xl">
           <DialogHeader className="pr-6 text-left">
             <DialogTitle className="flex items-center gap-2">
@@ -819,9 +1072,43 @@ export function BotInteractiveConfig({ accountId }: { accountId: string }) {
               {t('open-platform.interactive.panelDialogDesc')}
             </DialogDescription>
           </DialogHeader>
-          {open === 'panel' ? <PanelSection accountId={accountId} /> : null}
+          {open === 'panel' ? <PanelSection accountId={accountId} onDirtyChange={handleDirty} /> : null}
         </DialogContent>
       </Dialog>
+
+      <Dialog open={open === 'suggest'} onOpenChange={(v) => { if (!v) requestClose(); }}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader className="pr-6 text-left">
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-teal-700" /> {t('open-platform.interactive.suggestTitle')}
+            </DialogTitle>
+            <DialogDescription>
+              {t('open-platform.interactive.suggestDialogDesc')}
+            </DialogDescription>
+          </DialogHeader>
+          {open === 'suggest' ? <SuggestSection accountId={accountId} onDirtyChange={handleDirty} /> : null}
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('open-platform.interactive.confirmDiscardTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('open-platform.interactive.confirmDiscardDesc')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('open-platform.interactive.keepEditingBtn')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => { e.preventDefault(); discardAndClose(); }}
+            >
+              {t('open-platform.interactive.discardBtn')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

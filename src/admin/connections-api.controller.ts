@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { kakakeApp } from '../kakake-app.js';
 import { configService } from '../core/config.service.js';
 import { PATHS } from '../paths.js';
+import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
 import { createSession, destroySession, isRequestAuthed, sessionCookieValue, clearSessionCookie, clearAllSessions, touchSession, readSessionId, getSessionRecord, SESSION_IDLE_MS, SESSION_ABSOLUTE_MS } from './auth.middleware.js';
 import { ensureAuthKey, isInitialAuthKey, matchesAuthKey, setCustomAuthKey } from './auth-key.js';
 import { remoteAddressOf } from '../core/net-address.js';
@@ -690,6 +691,18 @@ export class ConnectionsApiController {
     connectionPluginService.removeConnection(id);
     pluginAccountService.cleanupConnectionAccount(conn, wipeData);
     removeConnectionAvatar(id);
+
+    // 开放平台扫码绑定记录跟着账号走：删掉被绑定的机器人后清掉 open-platform.json 的 bind，
+    // 否则登录卡会一直留着已不存在账号的 AppID / 绑定 IP（state 接口也会二次校验兜底）
+    if ((conn.type ?? 'onebot') === 'qq_official' && String(conn.appId ?? '').trim()) {
+      try {
+        const state = readJsonSafe<{ bind?: { appId?: string } }>(PATHS.openPlatform, {}, { label: 'open-platform.json' });
+        if (state.bind && String(state.bind.appId ?? '').trim() === String(conn.appId).trim()) {
+          delete state.bind;
+          writeJsonAtomic(PATHS.openPlatform, state, { trailingNewline: true });
+        }
+      } catch { /* 清理失败不影响删除连接 */ }
+    }
 
     syncAllPluginManagers();
     return { ok: true, clearData: wipeData };

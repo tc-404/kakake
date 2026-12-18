@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { getAppearanceSnapshot, subscribeAppearance } from '@/lib/appearance';
-import { useT } from '@/lib/i18n';
+import { t, useT } from '@/lib/i18n';
 
 /**
  * 应用显示名：自定义标题优先，没设过就按语言回落到「咔咔珂 / Kakake」。

@@ -1749,6 +1749,16 @@ export const api = {
         `/api/open-platform/panels/${encodeURIComponent(panelId)}?id=${encodeURIComponent(id)}`,
         { method: 'DELETE' },
       ),
+    getSuggest: (id: string) =>
+      request<{ ok: boolean; message?: string; prompts?: string[] }>(
+        `/api/open-platform/suggest?id=${encodeURIComponent(id)}`,
+      ),
+    putSuggest: (id: string, prompts: string[]) =>
+      request<{ ok: boolean; message?: string; prompts?: string[] }>('/api/open-platform/suggest', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, prompts }),
+      }),
   },
 
   simulate: {

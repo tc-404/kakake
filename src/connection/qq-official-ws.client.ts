@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { configService } from '../core/config.service.js';
 import type { ConnectionConfig } from '../core/types.js';
 import { isQqOfficialConnection } from '../core/types.js';
 import { eventBus } from '../event/event-bus.js';
@@ -29,6 +30,7 @@ import {
   type QqOfficialRawResult,
   mapQqOfficialMeToProfile,
 } from './qq-official-api.js';
+import { withQqOfficialSuggest } from './qq-official-suggest.js';
 
 /** WebSocket 握手超时：不设的话握手卡死会让 connecting 永久为 true，重连彻底停摆 */
 const WS_HANDSHAKE_TIMEOUT_MS = 20_000;
@@ -308,13 +310,15 @@ export class QqOfficialWsClient implements QqOfficialEndpoint {
     }
     try {
       await this.ensureAccessToken();
+      // 自动建议取最新配置（刚在开放平台页保存后无需重连即可生效）
+      const live = configService.getConnection(this.id) ?? conn;
       return await qqOfficialApiRawRequest({
         method: request.method,
         path: request.path,
         appId: conn.appId,
         accessToken: this.accessToken,
         sandbox: conn.sandbox,
-        body: request.body,
+        body: withQqOfficialSuggest(live, request.method, request.path, request.body),
         onRetry: (m) => this.logNetRetry(m),
       });
     } catch (err: unknown) {
@@ -365,10 +369,13 @@ export class QqOfficialWsClient implements QqOfficialEndpoint {
     const p = { ...(params ?? {}) };
     const method = (p.__method as string) || 'POST';
     delete p.__method;
-    const body = method === 'GET' || Object.keys(p).length === 0 ? undefined : p;
+    const path = action.startsWith('/') ? action : `/${action}`;
+    const rawBody = method === 'GET' || Object.keys(p).length === 0 ? undefined : p;
+    const live = configService.getConnection(this.id) ?? conn;
+    const body = withQqOfficialSuggest(live, method, path, rawBody);
     return qqOfficialApiRequest({
       method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-      path: action.startsWith('/') ? action : `/${action}`,
+      path,
       appId: conn.appId,
       accessToken: this.accessToken,
       sandbox: conn.sandbox,

@@ -410,6 +410,8 @@ export interface OpenPlatformAccount {
   unionOpenid?: string;
   sandbox: boolean;
   intents?: number;
+  /** 单聊「自动建议」（connections.json 的 suggestPrompts，最多 3 条、每条最多 20 字） */
+  suggestPrompts?: string[];
   enable: boolean;
   connected: boolean;
   shareUrl?: string;

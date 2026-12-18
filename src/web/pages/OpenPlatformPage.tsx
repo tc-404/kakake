@@ -51,9 +51,11 @@ function StatPill({ label, value, accent }: { label: string; value: number; acce
 function DauChart({ daily }: { daily: Array<{ date: string; count: number }> }) {
   const max = Math.max(1, ...daily.map((d) => d.count));
   return (
-    <div className="flex h-20 items-end gap-1.5">
+    <div className="flex h-24 items-end gap-1.5">
       {daily.map((d) => (
         <div key={d.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+          {/* 柱顶数值常显：移动端没有 hover，不能只靠 title 才看得到具体数字 */}
+          <span className="text-[9px] leading-none tabular-nums text-slate-500">{d.count}</span>
           {/* 柱子高度是百分比，父级必须有确定高度，否则浏览器按 auto 解析成 0 */}
           <div className="flex w-full max-w-8 flex-1 items-end">
             <div
@@ -78,6 +80,7 @@ function AccountCard({
   onClick: () => void;
 }) {
   const t = useT();
+  const brandTitle = useBrandTitle();
   const dau = account.dau;
   const title = account.username || account.name || (account.pending ? t('open-platform.unnamedAccount') : t('open-platform.unnamedBot'));
   return (
@@ -174,7 +177,11 @@ export default function OpenPlatformPage() {
   const [scanNote, setScanNote] = useState('');
   const qrIdRef = useRef<string>('');
   const qrVersionRef = useRef<number>(0);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 轮询代际令牌：每次停止 / 重启轮询都会递增，在途请求回来时代际不对就丢弃 */
+  const pollTokenRef = useRef(0);
+  /** 生成二维码请求的代际令牌：取消或重新发起后，旧的 qr() 响应作废 */
+  const qrLoadTokenRef = useRef(0);
 
   // 详情弹窗
   const [selected, setSelected] = useState<OpenPlatformAccount | null>(null);
@@ -221,39 +228,33 @@ export default function OpenPlatformPage() {
   }, [load]);
 
   function stopPolling() {
+    // 递增代际令牌：已经发出的 poll 请求即使稍后返回，也会因令牌不匹配被丢弃
+    pollTokenRef.current += 1;
     if (pollRef.current) {
-      clearInterval(pollRef.current);
+      clearTimeout(pollRef.current);
       pollRef.current = null;
     }
   }
 
   useEffect(() => () => stopPolling(), []);
 
-  async function loadQr() {
-    setQrLoading(true);
-    try {
-      const res = await api.openPlatform.qr();
-      if (!res.ok || !res.qrDataUrl || !res.id) {
-        toast.error(resText(res) || t('open-platform.qrGenFailed'));
-        return;
-      }
-      qrIdRef.current = res.id;
-      qrVersionRef.current = res.version ?? 1;
-      setQrDataUrl(res.qrDataUrl);
-      setQrTip(t('open-platform.waitingScan'));
-      setQrOpen(true);
-      stopPolling();
-      pollRef.current = setInterval(() => {
-        void api.openPlatform.poll(qrIdRef.current).then((r) => {
-          if (r.stage === 'pending') {
-            setQrTip(resText(r) || t('open-platform.waitingScan'));
-            // 二维码过期后官方会自动换新，把新图推给前端
-            if (r.qrDataUrl && r.version && r.version !== qrVersionRef.current) {
-              qrVersionRef.current = r.version;
-              setQrDataUrl(r.qrDataUrl);
-            }
-            return;
+  /** 串行轮询扫码结果：上一条 poll 返回（或失败）后才排下一次，不会并发堆积 */
+  function startPolling(id: string) {
+    stopPolling();
+    const token = pollTokenRef.current;
+    const tick = async () => {
+      if (pollTokenRef.current !== token || qrIdRef.current !== id) return;
+      try {
+        const r = await api.openPlatform.poll(id);
+        if (pollTokenRef.current !== token || qrIdRef.current !== id) return;
+        if (r.stage === 'pending') {
+          setQrTip(resText(r) || t('open-platform.waitingScan'));
+          // 二维码过期后官方会自动换新，把新图推给前端
+          if (r.qrDataUrl && r.version && r.version !== qrVersionRef.current) {
+            qrVersionRef.current = r.version;
+            setQrDataUrl(r.qrDataUrl);
           }
+        } else {
           stopPolling();
           setQrDataUrl(null);
           qrIdRef.current = '';
@@ -272,18 +273,54 @@ export default function OpenPlatformPage() {
             );
           }
           void load();
-        }).catch(() => { /* 忽略单次轮询错误 */ });
-      }, 2000);
+          return;
+        }
+      } catch { /* 忽略单次轮询错误，下面照常排下一次 */ }
+      if (pollTokenRef.current === token && qrIdRef.current === id) {
+        pollRef.current = setTimeout(() => { void tick(); }, 2000);
+      }
+    };
+    void tick();
+  }
+
+  async function loadQr() {
+    // 刷新 / 重新扫码前，先停掉旧轮询并取消旧会话，避免两个定时器同时轮询或后端残留会话
+    stopPolling();
+    const loadToken = ++qrLoadTokenRef.current;
+    const prevId = qrIdRef.current;
+    qrIdRef.current = '';
+    if (prevId) void api.openPlatform.cancelQr(prevId).catch(() => { /* 忽略 */ });
+    setQrLoading(true);
+    try {
+      const res = await api.openPlatform.qr();
+      // 等待期间被取消或又发起了一次新的扫码：这次响应作废
+      if (qrLoadTokenRef.current !== loadToken) return;
+      if (!res.ok || !res.qrDataUrl || !res.id) {
+        // 旧会话已取消，旧二维码不能再留在界面上
+        setQrDataUrl(null);
+        toast.error(resText(res) || t('open-platform.qrGenFailed'));
+        return;
+      }
+      qrIdRef.current = res.id;
+      qrVersionRef.current = res.version ?? 1;
+      setQrDataUrl(res.qrDataUrl);
+      setQrTip(t('open-platform.waitingScan'));
+      setQrOpen(true);
+      startPolling(res.id);
     } catch (e) {
+      if (qrLoadTokenRef.current !== loadToken) return;
+      setQrDataUrl(null);
       toast.error(errText(e));
     } finally {
-      setQrLoading(false);
+      if (qrLoadTokenRef.current === loadToken) setQrLoading(false);
     }
   }
 
   function cancelQr() {
     const id = qrIdRef.current;
+    qrLoadTokenRef.current += 1;
     stopPolling();
+    setQrLoading(false);
     setQrDataUrl(null);
     qrIdRef.current = '';
     if (id) void api.openPlatform.cancelQr(id).catch(() => { /* 忽略 */ });
@@ -347,7 +384,7 @@ export default function OpenPlatformPage() {
     setBusy(true);
     try {
       if (addSecret.trim()) {
-        await api.connections.add({
+        const addRes = await api.connections.add({
           type: 'qq_official',
           appId,
           appSecret: addSecret.trim(),
@@ -355,6 +392,9 @@ export default function OpenPlatformPage() {
           name: addName.trim() || undefined,
           enable: true,
         });
+        // 双保险：api.connections.add 本身会对 { ok:false } 抛错，这里再显式判一次，
+        // 确保失败时绝不删 pending 登记、也不弹「已接入」成功提示
+        if (addRes && addRes.ok === false) throw new Error(addRes.message || t('open-platform.opFailed'));
         try {
           await api.openPlatform.removePending(appId);
         } catch { /* 本来就没登记过 */ }
@@ -398,7 +438,8 @@ export default function OpenPlatformPage() {
     if (!selected) return;
     setBusy(true);
     try {
-      await api.connections.refreshBotProfile(selected.id);
+      const res = await api.connections.refreshBotProfile(selected.id);
+      if (res && res.ok === false) throw new Error(res.message || t('open-platform.fetchFailed'));
       await loadAndSyncSelected(selected.id);
       toast.success(t('open-platform.profileRefreshed'));
       await loadInsight(selected.id);
@@ -583,7 +624,7 @@ export default function OpenPlatformPage() {
                     <DialogDescription className="mt-1 text-[11px]">
                       {selected.pending
                         ? t('open-platform.detailPendingDesc')
-                        : `${selected.sandbox ? t('open-platform.sandboxEnv') : t('open-platform.officialEnv')} · ${selected.mode === 'https' ? 'HTTPS Webhook' : t('open-platform.websocketGateway')}`}
+                        : `${selected.sandbox ? t('open-platform.sandboxEnv') : t('open-platform.officialEnv')} · ${selected.mode === 'https' ? t('open-platform.httpsWebhook') : t('open-platform.websocketGateway')}`}
                     </DialogDescription>
                   </div>
                 </div>
