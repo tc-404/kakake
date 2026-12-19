@@ -369,6 +369,73 @@ html:not(.kk-lowtier) .kk-app-menu .lg-menu-content::-webkit-scrollbar-corner {
   background: transparent;
 }
 
+/* ======================================================================
+ * 统一菜单收起动画（AppMenu）：不再走 glisse 的「缩成圆形水滴 + 末尾快速交叉淡出」。
+ *
+ * 症状：更新中心「选择其他版本」展开顺滑，收起时最后几帧像秒复位——卡片先被压成
+ * 一条窄竖条、列表文字挤在一起，最后缩成一个直径等于触发器宽度的圆形玻璃块，
+ * 在约 50ms 内（3~4 帧）和触发文字交叉淡出后突然消失。
+ *
+ * 根因：glisse Menu 收起时把形状弹簧从 1 收向 0，且
+ *   surface.opacity = clamp(t / .08)；trigger.opacity = 1 - clamp(t / .08)
+ * 交叉淡入淡出只覆盖最后 t < 0.08 的约 50ms；同时 t → 0 时高度被拉成
+ * min(width, ...) = width，也就是 width×width 的圆。本项目的菜单触发器是
+ * 96×18 的裸文字链接，收尾就得到一个 96×96 的圆块，和触发器形状完全不符；
+ * 收缩过程中 content 的 clipPath/scale 又把版本列表文字压进窄条里。
+ *
+ * 修法：data-phase="leaving" 期间用纯 CSS 动画接管视觉（!important 压过 glisse
+ * 逐帧写入的内联样式）——卡片保持完整矩形与完整内容，朝触发器方向轻微缩小并淡出；
+ * 触发按钮立即恢复显示（卡片盖在它上面，淡出即自然交叉）；表面与内容的内联形变
+ * 全部中和。动画只跑 opacity / scale，走合成层，收起期间即使主线程卡顿
+ * （选中版本触发重渲染）也不会跳帧。glisse 在弹簧归零后照常卸载卡片。
+ * ====================================================================== */
+@keyframes kk-menu-leave {
+  from {
+    opacity: 1;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-phase="leaving"] {
+  animation: kk-menu-leave calc(180ms * var(--kk-motion, 1)) cubic-bezier(0.4, 0, 0.2, 1) both !important;
+  pointer-events: none;
+}
+/* 缩放原点贴着触发器一侧：向下展开贴右上角、向上展开贴右下角、左对齐贴左上角 */
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-side="top"][data-phase="leaving"] {
+  transform-origin: calc(100% - 20px) calc(100% - 20px);
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-held="start"][data-phase="leaving"] {
+  transform-origin: 20px 20px;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-side="top"][data-held="start"][data-phase="leaving"] {
+  transform-origin: 20px calc(100% - 20px);
+}
+/* 中和 glisse 逐帧写入的形变内联样式：表面保持铺满整张卡片，内容不缩放不裁剪 */
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-phase="leaving"] .lg-menu-surface {
+  width: 100% !important;
+  height: 100% !important;
+  transform: none !important;
+  border-radius: inherit !important;
+  opacity: 1 !important;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-phase="leaving"] .lg-menu-content {
+  opacity: 1 !important;
+  transform: none !important;
+  clip-path: none !important;
+  filter: none !important;
+}
+html:not(.kk-lowtier) .kk-app-menu .lg-menu-card[data-phase="leaving"] .lg-menu-glyph {
+  opacity: 0 !important;
+  filter: none !important;
+}
+/* 触发按钮立即恢复显示（glisse 只在 t < 0.08 的末尾才把它淡入） */
+html:not(.kk-lowtier) .kk-app-menu:has(.lg-menu-card[data-phase="leaving"]) > .lg-button {
+  opacity: 1 !important;
+}
+
 /* glisse 给玻璃按钮默认留了一圈 0.5px 的 rim（外描边 + 左右 shade），
    在顶栏那一排小图标上就是多余的轮廓；只留材质与轻投影。 */
 html:not(.kk-lowtier) .kk-app-menu[data-trigger-sized] > .lg-button {

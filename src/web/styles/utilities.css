@@ -841,9 +841,18 @@ html[data-kk-bg-preset='waves'] {
    * 有背景图的卡片去掉 .kk-glass 的 1px 描边：
    * 绝对定位子层会被 overflow-hidden 裁在 padding box（描边内侧），描边那一圈仍露出卡片玻璃底色，
    * 在图片边缘形成一整圈白/黑细边。描边宽度归零后裁剪边缘与圆角边界重合，背景图真正铺满整张卡片。
+   *
+   * contain: paint —— 修「悬停 / 点击过后卡片底边多出一条白线，离开悬停也不消失，刷新才恢复」：
+   * 卡片高度常是小数（文字行高凑出 193.5px 这类半像素高）。悬停的 transform: translateY(-2px)
+   * 过渡会把卡片提升为合成层，Chromium 按整像素对齐合成层边界后，卡片自身的背景与投影落在比布局
+   * 边界多出 1px 的位置，而 overflow-hidden 裁剪的背景图层仍停在布局边界内；中间露出的这 1px
+   * 就是卡片玻璃底（白底 + backdrop-filter 提亮），夹在图片与阴影之间看着就是一条白线。
+   * 悬停结束合成层不会立刻降级，这条线便一直留到刷新重绘。contain: paint 让卡片从首次绘制起
+   * 就按独立绘制层对齐边界，背景图与卡片边界始终落在同一像素格上，不再出现这 1px 缝隙。
    */
   .kk-plugin-card.kk-plugin-card--has-bg {
     border-width: 0;
+    contain: paint;
   }
 
   /*
