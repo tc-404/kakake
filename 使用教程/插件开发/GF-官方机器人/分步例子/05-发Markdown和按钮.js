@@ -53,7 +53,9 @@ async function sendMarkdownWithButtons(ctx, event, markdownText, seq) {
   if (event.group_openid) {
     return ctx.actions.call(`/v2/groups/${event.group_openid}/messages`, body);
   }
-  const openid = event.author && (event.author.user_openid || event.author.member_openid);
+  // 单聊只认 event.author.user_openid，不能拿 member_openid 兜底
+  const isC2C = String(event.t || '').startsWith('C2C');
+  const openid = isC2C ? event.author?.user_openid : '';
   if (openid) {
     return ctx.actions.call(`/v2/users/${openid}/messages`, body);
   }

@@ -1,5 +1,5 @@
 /**
- * QQ 官方 OpenAPI 错误码表（对齐 2026-10-28 版官方文档）。
+ * QQ 官方 OpenAPI 错误码表（对齐 2026-12-18 版官方文档）。
  *
  * 数据来源：
  *   - 发送群聊消息 / 发送单聊消息 autogen 接口页的「错误码」表
@@ -30,7 +30,7 @@ export interface QqOfficialApiErrorInfo {
   hint?: string;
   group: QqOfficialErrorGroup;
   /** 随官方哪一批变更新增/明确；历史码不填 */
-  since?: '20260810' | '20260916' | '20261021' | '20261026' | '20261028';
+  since?: '20260810' | '20260916' | '20261021' | '20261026' | '20261028' | '20261117' | '20261127' | '20261211' | '20261218';
 }
 
 export const QQ_OFFICIAL_ERROR_CODES: readonly QqOfficialApiErrorInfo[] = [
@@ -43,7 +43,7 @@ export const QQ_OFFICIAL_ERROR_CODES: readonly QqOfficialApiErrorInfo[] = [
   { code: 304103, desc: '消息 ID 已过期，不能回复', hint: '收到消息后尽快回复', group: 'message' },
   { code: 340067, desc: '获取机器人信息失败', hint: '检查机器人状态', group: 'message' },
   { code: 340069, desc: '消息类型无效', hint: '检查 msg_type 取值（群 0/2/7/8，单聊 0/2/6/7/8）', group: 'message', since: '20261028' },
-  { code: 40034005, desc: '回复消息 msg_id 已过期', hint: '群 5 分钟 / 单聊 60 分钟内回复', group: 'message' },
+  { code: 40034005, desc: '回复消息 msg_id 已过期', hint: '群聊 / 单聊均 60 分钟内回复（2026-11-17 起群消息由 5 分钟延长到 60 分钟）', group: 'message', since: '20261117' },
   { code: 40034006, desc: '消息内容违规', hint: '修改内容后重试', group: 'message' },
   { code: 40034024, desc: '请求参数 msg_id 无效或越权', hint: '检查是否拿了别的账号/会话的 id', group: 'message' },
   { code: 40034025, desc: '请求参数 event_id 无效', hint: '检查事件类型是否在支持列表', group: 'message' },
@@ -54,7 +54,7 @@ export const QQ_OFFICIAL_ERROR_CODES: readonly QqOfficialApiErrorInfo[] = [
   { code: 40034105, desc: '主动消息发送失败，无权限', hint: '检查机器人权限设置 / 用户是否关闭主动消息', group: 'message' },
   { code: 40034122, desc: '召回消息已达区间上限', hint: '同一周期内只能下发 1 条 is_wakeup 消息', group: 'message', since: '20260810' },
   { code: 40034123, desc: '不支持召回消息', hint: '该消息不能使用 is_wakeup', group: 'message', since: '20260810' },
-  { code: 40034128, desc: '被动回复时间或次数超限', hint: '群 5 次 / 单聊 4 次', group: 'message' },
+  { code: 40034128, desc: '被动回复时间或次数超限', hint: '群最多 5 次（开发者是群主/管理员时 50 次）/ 单聊最多 4 次', group: 'message', since: '20261117' },
   { code: 40054002, desc: '机器人被禁言', hint: '等解禁后再发送', group: 'message' },
   { code: 40054003, desc: '机器人不是群成员', hint: '先把机器人加入群聊', group: 'message' },
   { code: 40054004, desc: '无好友关系', hint: '先添加好友后再发送私信', group: 'message' },
@@ -65,6 +65,9 @@ export const QQ_OFFICIAL_ERROR_CODES: readonly QqOfficialApiErrorInfo[] = [
   { code: 40054013, desc: '用户拒收消息', hint: '无解', group: 'message' },
   { code: 40054016, desc: '机器人已下线', hint: '检查机器人状态', group: 'message' },
   { code: 40054018, desc: '消息过长或异常', hint: '缩短消息内容', group: 'message' },
+  { code: 40007, desc: '已下发内容前缀不可修改', hint: '流式发送 replace 模式要求 content_raw 以已下发前缀开头；不确定就用 append', group: 'message', since: '20261218' },
+  { code: 50001, desc: '服务内部错误', hint: '流式发送服务端异常，稍后重试', group: 'message' },
+  { code: 50002, desc: '频率限制', hint: '流式发送降频（接口限频 50 QPS）', group: 'message' },
   { code: 50055001, desc: '消息发送异常', hint: '稍后重试', group: 'message' },
   { code: 50055002, desc: '消息发送异常', hint: '稍后重试', group: 'message' },
   { code: 50055006, desc: 'ARK 消息发送异常', hint: '稍后重试', group: 'message' },
@@ -106,6 +109,10 @@ export const QQ_OFFICIAL_ERROR_CODES: readonly QqOfficialApiErrorInfo[] = [
 
   /* ── 群管理 / 权限 ── */
   { code: 11253, desc: '应用无接口访问权限', hint: '该接口仅白名单机器人可用，联系平台运营申请权限', group: 'permission' },
+  { code: 40103011, desc: '操作失败，机器人已关闭操作权限', hint: '到开放平台 WEB 管理端给机器人打开「移除群成员」开关', group: 'group' },
+  { code: 40103012, desc: '操作失败，群主已关闭操作权限', hint: '需群主给机器人打开「移除群成员」权限开关', group: 'group' },
+  { code: 40184001, desc: '无好友关系', hint: '用户与机器人不是好友：查用户资料（GET /v2/users/{openid}/info）与群消息私聊回复都要求好友关系', group: 'permission' },
+  { code: 40011028, desc: '请求的资源不存在', hint: '用户/群已注销或群已解散', group: 'group' },
   { code: 40064004, desc: '已超出撤回时限', hint: '只能撤回 2 分钟内、机器人自己发的消息', group: 'recall' },
   { code: 40062003, desc: '无操作权限', hint: '机器人不是管理员且撤回的是别人的消息', group: 'recall' },
 ];

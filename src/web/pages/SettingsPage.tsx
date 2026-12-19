@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ExternalLink, Github, Loader2, Compass, Eye, EyeOff, CheckCircle2, AlertTriangle, RotateCcw, FileText, Globe } from 'lucide-react';
+import { ExternalLink, Github, Loader2, Compass, Eye, EyeOff, CheckCircle2, AlertTriangle, FileText, Globe } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, setApiTimeoutMs } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -21,6 +21,7 @@ import {
   normalizeAppearance,
   normalizeCustomTitle,
   readCachedAppearance,
+  type AppearanceResetSection,
   type AppearanceSettings,
   type AppearanceState,
   type BackgroundFit,
@@ -39,18 +40,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { AppearancePanel } from '@/components/appearance-panel';
+import { AppearanceResetControl } from '@/components/appearance-reset-popover';
 import { BackgroundPresetPanel } from '@/components/background-preset-panel';
 import type { BackgroundPreview, BackgroundUploadProgress } from '@/components/background-picker';
 import { ColorPanel } from '@/components/color-panel';
@@ -85,6 +76,7 @@ function SettingsCard({
   tourId,
   extra,
   compact = false,
+  inlineExtra = false,
 }: {
   title: string;
   description?: string;
@@ -95,6 +87,8 @@ function SettingsCard({
   extra?: ReactNode;
   /** 紧凑版：给字段少、希望与同排卡片等高的卡片用 */
   compact?: boolean;
+  /** 窄屏下 extra 也强制与标题同行（标题可截断，extra 不换行）；默认窄屏下 extra 单独占一行 */
+  inlineExtra?: boolean;
 }) {
   return (
     <section
@@ -106,14 +100,32 @@ function SettingsCard({
       )}
     >
       <header className={cn('shrink-0', compact ? 'mb-3' : 'mb-5')}>
-        {/* 窄屏（手机竖屏）下标题与 extra 各占一行，避免配额徽章/说明文字把标题挤到截断；
-            宽屏（sm 及以上）仍保持标题在左、extra 在右的同一行布局 */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <h2 className="min-w-0 basis-full truncate text-lg font-semibold tracking-tight text-slate-800 sm:basis-auto">
+        {/* 默认窄屏（手机竖屏）下标题与 extra 各占一行，避免配额徽章/说明文字把标题挤到截断；
+            宽屏（sm 及以上）仍保持标题在左、extra 在右的同一行布局。
+            inlineExtra 卡片（如界面外观的「恢复默认」）窄屏也不换行：标题 flex-1 截断、extra 固定在右侧 */}
+        <div
+          className={cn(
+            'flex items-center justify-between gap-x-3',
+            inlineExtra ? 'flex-nowrap' : 'flex-wrap gap-y-2',
+          )}
+        >
+          <h2
+            className={cn(
+              'min-w-0 truncate text-lg font-semibold tracking-tight text-slate-800',
+              inlineExtra ? 'flex-1' : 'basis-full sm:basis-auto',
+            )}
+          >
             {title}
           </h2>
           {extra ? (
-            <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto">{extra}</div>
+            <div
+              className={cn(
+                'flex min-w-0 items-center gap-2',
+                inlineExtra ? 'shrink-0' : 'basis-full sm:basis-auto',
+              )}
+            >
+              {extra}
+            </div>
           ) : null}
         </div>
         {description ? (
@@ -627,6 +639,7 @@ function LoginGuardCard() {
       title={t('settings.loginGuard')}
       tourId="settings-login-guard"
       compact
+      inlineExtra
       extra={
         loginGuard ? (
           <span
@@ -711,6 +724,8 @@ function AppearanceSection() {
   const deviceTier = useSyncExternalStore(subscribeDeviceTier, getDeviceTier, getDeviceTier);
   /** 自定义标题名（手机置顶栏 / 电脑侧边栏顶部品牌字）；输入即存，刷新后生效 */
   const [titleText, setTitleText] = useState('');
+  /** 按节点重置外观进行中（悬浮窗确认按钮的忙碌态） */
+  const [resettingAppearance, setResettingAppearance] = useState(false);
   const titleSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleTextRef = useRef('');
   titleTextRef.current = titleText;
@@ -972,10 +987,27 @@ function AppearanceSection() {
     }, 500);
   };
 
-  /** 恢复默认外观：数值 / 渐变 / 背景 / 标题 / 水印全部回出厂（后端已有接口，此前没有入口） */
-  const resetAppearance = () => {
+  /**
+   * 按节点恢复默认外观：只重置悬浮窗里勾选的项，未勾选的保持当前设置。
+   * 重置前先作废挂起的防抖写入，否则旧草稿会在重置请求之后落库把结果冲回去。
+   */
+  const resetAppearance = (sections: AppearanceResetSection[]) => {
+    if (sections.length === 0 || resettingAppearance) return;
+    if (appearanceSaveTimer.current) {
+      clearTimeout(appearanceSaveTimer.current);
+      appearanceSaveTimer.current = null;
+    }
+    if (appearanceCacheTimer.current) {
+      clearTimeout(appearanceCacheTimer.current);
+      appearanceCacheTimer.current = null;
+    }
+    if (titleSaveTimer.current) {
+      clearTimeout(titleSaveTimer.current);
+      titleSaveTimer.current = null;
+    }
+    setResettingAppearance(true);
     void api.appearance
-      .reset()
+      .reset(sections)
       .then((r) => {
         if (!r.ok) {
           toast.error(resText(r) || t('settings.resetAppearanceFailed'));
@@ -985,10 +1017,12 @@ function AppearanceSection() {
           pendingUploads.current.clear();
           commitAppearance(r.appearance);
           setTitleText(r.appearance.customTitle);
+          document.title = r.appearance.customTitle || t('brand.kakake');
         }
         toast.success(t('settings.resetAppearanceDone'));
       })
-      .catch((e) => toast.error(errText(e) || t('settings.resetAppearanceFailed')));
+      .catch((e) => toast.error(errText(e) || t('settings.resetAppearanceFailed')))
+      .finally(() => setResettingAppearance(false));
   };
 
   return (
@@ -1021,34 +1055,13 @@ function AppearanceSection() {
         className="kk-stagger-item kk-stagger-slow-4 lg:col-span-2"
         title={t('settings.appearance')}
         tourId="settings-appearance"
+        inlineExtra
         extra={
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                {t('settings.resetAppearance')}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{t('settings.resetAppearanceTitle')}</AlertDialogTitle>
-                <AlertDialogDescription>
-                  {t('settings.resetAppearanceDesc')}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>{t('btn.cancel')}</AlertDialogCancel>
-                <AlertDialogAction onClick={resetAppearance}>
-                  {t('settings.resetAppearanceConfirm')}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <AppearanceResetControl
+            testFeatureOn={testFeatureOn}
+            resetting={resettingAppearance}
+            onConfirm={resetAppearance}
+          />
         }
       >
         <AppearancePanel

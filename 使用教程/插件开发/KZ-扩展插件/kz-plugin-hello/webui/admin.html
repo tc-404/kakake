@@ -166,7 +166,13 @@
 
     async function removeNote(id) {
       try {
-        await fetch(`${API}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const res = await fetch(`${API}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body || body.code !== 0) {
+          fail((body && body.message) || `删除失败（HTTP ${res.status}）`);
+          return;
+        }
+        fail('');
         await load();
       } catch (e) {
         fail(`删除失败：${e.message}`);

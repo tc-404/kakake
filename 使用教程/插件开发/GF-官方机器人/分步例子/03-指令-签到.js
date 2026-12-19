@@ -38,13 +38,17 @@ async function handleCheckin(ctx, event) {
   // 只处理这两条指令，其它一律不管（避免误触发）
   if (text !== '签到' && text !== '查积分') return;
 
-  // 用 openid 当用户主键——官方拿不到 QQ 号，openid 就是「这个用户」的稳定标识
-  const userOpenid =
-    (event.author && (event.author.user_openid || event.author.member_openid)) || '';
+  // 按场景取 openid：群聊 member_openid、单聊 user_openid，不要互兜底
+  const userOpenid = event.t === 'C2C_MESSAGE_CREATE'
+    ? String(event.author?.user_openid || '')
+    : String(event.author?.member_openid || '');
   if (!userOpenid) return;
 
   const data = loadData(ctx);
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  // 用本地时区日期，别用 toISOString().slice(0,10)（UTC，东八区早 8 点前会算成昨天）
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
   if (text === '查积分') {
     const score = (data[userOpenid] && data[userOpenid].score) || 0;

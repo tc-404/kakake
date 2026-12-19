@@ -3,17 +3,18 @@
   "introCard": {
     "title": "总览",
     "subtitle": "前言 · 先读这一页",
-    "description": "插件目录规则、一次消息的一生、事件字段与接口速查、装载与排错，以及本教程的边界。"
+    "description": "目录规则、事件与接口速查、装载与排错。"
   },
   "tracks": [
     {
       "id": "typescript",
       "label": "野鸡TS开发",
-      "cardTitle": "野鸡TS开发",
-      "cardSubtitle": "TypeScript · 源码 → 构建 → 装产物",
-      "cardDescription": "写 src/index.ts，npm run build 出产物夹再装进 plugins/。要和「其他插件源码」的写法保持一致，选这条。",
+      "cardTitle": "野鸡 TS 开发",
+      "cardSubtitle": "TypeScript · 构建后装产物",
+      "cardDescription": "写 src/index.ts，npm run build 出产物夹再装进 plugins/。",
       "dir": "TypeScript",
       "guide": "说明.md",
+      "example": "hello-src/kakake-plugin-hello",
       "files": [
         {
           "heading": "分步 ①：取出对方文字（片段）",
@@ -132,11 +133,12 @@
     {
       "id": "javascript-esm",
       "label": "野鸡JS开发（ESM 版）",
-      "cardTitle": "野鸡JS开发（ESM 版）",
-      "cardSubtitle": "JavaScript · ESM · 改完存盘就生效",
-      "cardDescription": "用 export / import 写 index.mjs，不用编译，改完覆盖文件、重载插件即可。新写插件选这条。",
+      "cardTitle": "野鸡 JS 开发（ESM）",
+      "cardSubtitle": "JavaScript · 免构建 · 改完即生效",
+      "cardDescription": "export / import 写 index.mjs，覆盖文件后重载即可。新插件首选。",
       "dir": "JavaScript/ESM",
       "guide": "说明.md",
+      "example": "kakake-plugin-hello",
       "files": [
         {
           "heading": "分步 ①：取出对方文字（片段）",
@@ -220,11 +222,12 @@
     {
       "id": "javascript-cjs",
       "label": "野鸡JS开发（CJS 版）",
-      "cardTitle": "野鸡JS开发（CJS 版）",
-      "cardSubtitle": "JavaScript · CommonJS · 老插件写法，直接跑",
-      "cardDescription": "用 require / module.exports 写 index.js，同样不用编译。老插件移植、或习惯 CommonJS 写法，选这条；宿主有兼容层，不改代码也能跑。",
+      "cardTitle": "野鸡 JS 开发（CJS）",
+      "cardSubtitle": "JavaScript · 老插件 / CommonJS",
+      "cardDescription": "require / module.exports 写 index.js，免构建；老插件移植选这条。",
       "dir": "JavaScript/CJS",
       "guide": "说明.md",
+      "example": "kakake-plugin-hello-cjs",
       "files": [
         {
           "heading": "分步 ①：取出对方文字（片段）",
@@ -309,10 +312,11 @@
       "id": "sssx-twin",
       "label": "双生插件（sssx-）",
       "cardTitle": "双生插件（sssx-）",
-      "cardSubtitle": "OneBot + QQ 官方 · 一份代码挂两条协议",
-      "cardDescription": "想让同一个插件既能跑 OneBot 又能跑 QQ 官方机器人，选这条。文件夹必须以 sssx-plugin- 开头；框架只负责双路由和「告诉你这次是哪条协议」，两套事件与发送怎么兼容由插件自己处理。",
+      "cardSubtitle": "OneBot + QQ 官方 · 一份代码双协议",
+      "cardDescription": "一份代码同时兼容 OneBot 与 QQ 官方，按连接协议自动分路。",
       "dir": "SS-双生插件",
       "guide": "说明.md",
+      "example": "sssx-plugin-hello",
       "files": [
         {
           "heading": "分步 ①：认协议（frameworkEnv.protocol / 事件标记键）",
@@ -362,6 +366,13 @@
           "title": "plugin.json",
           "downloadName": "plugin.json",
           "language": "json"
+        },
+        {
+          "heading": "完整插件 · 插件文档.md（列表「查看说明」读它）",
+          "path": "sssx-plugin-hello/插件文档.md",
+          "title": "插件文档.md",
+          "downloadName": "插件文档.md",
+          "language": "markdown"
         }
       ]
     },
@@ -369,10 +380,11 @@
       "id": "gf-official",
       "label": "QQ 官方机器人（GF-）",
       "cardTitle": "QQ 官方机器人（GF-）",
-      "cardSubtitle": "QQ 开放平台 · 事件与发消息都跟 OneBot 不一样",
-      "cardDescription": "写 QQ 官方机器人插件选这条，文件夹必须以 GF- 开头。事件与发消息接口和 OneBot 完全是两套，别混用；说明.md 里有事件总表、发送全形态和错误码速查。",
+      "cardSubtitle": "QQ 开放平台 · 独立事件与接口",
+      "cardDescription": "写 GF- 插件：事件结构与发送接口和 OneBot 完全不同，勿混用。",
       "dir": "GF-官方机器人",
       "guide": "说明.md",
+      "example": "GF-plugin-hello",
       "files": [
         {
           "heading": "分步 ①：取出对方文字（片段）",
@@ -450,6 +462,13 @@
           "title": "plugin.json",
           "downloadName": "plugin.json",
           "language": "json"
+        },
+        {
+          "heading": "完整插件 · 插件文档.md（列表「查看说明」读它）",
+          "path": "GF-plugin-hello/插件文档.md",
+          "title": "插件文档.md",
+          "downloadName": "插件文档.md",
+          "language": "markdown"
         }
       ]
     },
@@ -457,10 +476,11 @@
       "id": "kz-extension",
       "label": "扩展插件（kz-）",
       "cardTitle": "扩展插件（kz-）",
-      "cardSubtitle": "不绑连接 · 不接消息 · 只有总开关",
-      "cardDescription": "想挂一个本机网页后台、定时任务或对外小工具，而不是「群里发指令机器人」，选这条。文件夹必须以 kz-plugin- 开头；数据目录直接是 data/<插件ID>，没有账号层，也没有连接子开关——列表上的总开关就是唯一开关。",
+      "cardSubtitle": "不绑连接 · 只有总开关",
+      "cardDescription": "本机网页后台、定时任务或小工具；数据目录 data/<插件ID>。",
       "dir": "KZ-扩展插件",
       "guide": "说明.md",
+      "example": "kz-plugin-hello",
       "files": [
         {
           "heading": "分步 ①：最小可运行（plugin_init + dataPath）",
@@ -531,10 +551,11 @@
       "id": "tg-telegram",
       "label": "Telegram 机器人（TG-）",
       "cardTitle": "Telegram 机器人（TG-）",
-      "cardSubtitle": "Telegram Bot · getUpdates / setWebhook",
-      "cardDescription": "写 Telegram Bot 插件选这条，文件夹必须以 TG-plugin- 开头。事件带 telegram: true 标记，发消息用 actions.call('sendMessage', { chat_id, text })，任意 Bot API 方法名都能直接透传。说明.md 里有事件形状、键盘与回调、Inline Mode、限频与排错。",
+      "cardSubtitle": "Bot API · 长轮询 / Webhook",
+      "cardDescription": "TG-plugin- 插件：原生 Bot API 方法名直接透传，支持键盘与回调。",
       "dir": "TG-Telegram机器人",
       "guide": "说明.md",
+      "example": "TG-plugin-hello",
       "files": [
         {
           "heading": "分步 ①：认协议与取出对方文字（event.telegram === true）",
@@ -605,6 +626,63 @@
           "title": "插件文档.md",
           "downloadName": "插件文档.md",
           "language": "markdown"
+        }
+      ]
+    },
+    {
+      "id": "api-reference",
+      "label": "API 参考",
+      "cardTitle": "API 参考",
+      "cardSubtitle": "插件类型 / 钩子 / 路由 / 配置",
+      "cardDescription": "按宿主源码整理的完整 API 速查表，写插件卡住时来这里查。",
+      "dir": "API参考",
+      "guide": "说明.md",
+      "files": []
+    },
+    {
+      "id": "advanced-panel",
+      "label": "进阶示例：配置 / 路由 / 后台",
+      "cardTitle": "进阶示例：后台面板",
+      "cardSubtitle": "配置 + 路由 + WebUI + 权限",
+      "cardDescription": "功能最全的完整示例插件，可复刻运行并改造成自己的插件。",
+      "dir": "进阶/sssx-plugin-panel",
+      "guide": "说明.md",
+      "example": ".",
+      "files": [
+        {
+          "heading": "完整插件入口 · 配置 / 路由 / 消息处理",
+          "path": "index.mjs",
+          "title": "index.mjs",
+          "downloadName": "index.mjs",
+          "language": "javascript"
+        },
+        {
+          "heading": "远程 React 后台组件（ESM 默认导出，宿主 importmap 注入 react）",
+          "path": "webui/remote.js",
+          "title": "webui/remote.js",
+          "downloadName": "remote.js",
+          "language": "javascript"
+        },
+        {
+          "heading": "经典 HTML 后台页面（远程模块不可用时的 iframe 回退）",
+          "path": "webui/admin.html",
+          "title": "webui/admin.html",
+          "downloadName": "admin.html",
+          "language": "html"
+        },
+        {
+          "heading": "package.json（入口 main、type: module、webui / webuiModule）",
+          "path": "package.json",
+          "title": "package.json",
+          "downloadName": "package.json",
+          "language": "json"
+        },
+        {
+          "heading": "plugin.json（显示名与入口）",
+          "path": "plugin.json",
+          "title": "plugin.json",
+          "downloadName": "plugin.json",
+          "language": "json"
         }
       ]
     }

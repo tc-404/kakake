@@ -12,7 +12,12 @@
 
 // String(...) = 强制转成字符串，避免偶发空值/数字
 // .trim()     = 去掉首尾空格（这样 "  签到 " 也能匹配"签到"）
-const text = String(event.content || '').trim();
+// 先全局剥 @ 标记：旧格式 <@openid> / <@!openid> 与新格式 <qqbot-at-user ... /> 都可能出现在句尾
+const text = String(event.content || '')
+  .replace(/<@!?[^>]*>/g, '')
+  .replace(/<qqbot-at-user[^>]*\/?>/gi, '')
+  .replace(/^(?:@\S+\s*)+/, '')
+  .trim();
 
 // ========== 顺便把「谁、在哪、这条消息 id」也取出来 ==========
 //
@@ -22,10 +27,11 @@ const text = String(event.content || '').trim();
 // 群聊事件才有 group_openid；单聊（C2C_MESSAGE_CREATE）没有
 const groupOpenid = event.group_openid || '';
 
-// 发送者的 openid：不同事件里字段名略有差异，按顺序兜底取
-// event.author = 发言人对象；user_openid / member_openid / union_openid 都是它的字段
-const userOpenid =
-  (event.author && (event.author.user_openid || event.author.member_openid || event.author.union_openid)) || '';
+// 发送者 openid 按场景取：群聊只能用 author.member_openid，单聊只能用 author.user_openid；
+// 不要写 user_openid || member_openid 互兜底，union_openid 也不能拿去发消息
+const userOpenid = event.t === 'C2C_MESSAGE_CREATE'
+  ? String((event.author && event.author.user_openid) || '')
+  : String((event.author && event.author.member_openid) || '');
 
 // 这条触发消息的 id：被动回复**必须**把它带上（msg_id），否则消息发不出去
 const msgId = event.id || '';

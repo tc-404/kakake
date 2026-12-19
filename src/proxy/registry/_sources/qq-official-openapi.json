@@ -1,12 +1,10 @@
 {
   "source": "tencent-connect/bot-docs: docs/develop/api-v2 + official wiki changelog (autogen/api)",
-  "fetchedAt": "2026-11-14",
-  "actionCount": 89,
-  "disabledCount": 1,
-  "disabledEntries": [
-    "POST /v2/groups/{group_openid}/members"
-  ],
-  "manualAdditionsNote": "2026-11-14 补录官方 20260810 / 20260812 / 20261021 三批新增接口（共 24 条，源自 bot.qq.com 变更记录页；bot-docs 仓库快照不含 autogen/api 目录，必须在此显式登记）",
+  "fetchedAt": "2026-12-19",
+  "actionCount": 101,
+  "disabledCount": 0,
+  "disabledEntries": [],
+  "manualAdditionsNote": "2026-12-19 补录官方 20260810—20261218 新增接口（共 37 条，并剔除 1 条已改路径 / 下线旧条目；源自 bot.qq.com 文档与变更记录页；bot-docs 仓库快照不含 autogen/api 目录，必须在此显式登记）",
   "entries": [
     {
       "method": "DELETE",
@@ -370,6 +368,15 @@
     },
     {
       "method": "GET",
+      "path": "/v2/groups/{group_openid}/announces",
+      "title": "查询群公告列表",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "GET",
       "path": "/v2/groups/{group_openid}/bot_state",
       "title": "获取机器人群内状态",
       "group": "autogen/api",
@@ -379,8 +386,44 @@
     },
     {
       "method": "GET",
+      "path": "/v2/groups/{group_openid}/info",
+      "title": "获取群基本信息",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "GET",
       "path": "/v2/groups/{group_openid}/join_request_list",
       "title": "拉取入群申请列表",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "GET",
+      "path": "/v2/groups/{group_openid}/member_blacklist",
+      "title": "群黑名单查询",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "GET",
+      "path": "/v2/groups/{group_openid}/members",
+      "title": "获取群成员列表",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "GET",
+      "path": "/v2/groups/{group_openid}/members/{member_openid}",
+      "title": "获取群成员信息",
       "group": "autogen/api",
       "file": "official-wiki changelog (manual addition)",
       "line": 0,
@@ -435,6 +478,15 @@
       "method": "GET",
       "path": "/v2/panels/{panel_id}",
       "title": "查询指令面板详情",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "GET",
+      "path": "/v2/users/{openid}/info",
+      "title": "获取用户基本信息",
       "group": "autogen/api",
       "file": "official-wiki changelog (manual addition)",
       "line": 0,
@@ -604,6 +656,15 @@
     },
     {
       "method": "POST",
+      "path": "/v2/groups/{group_openid}/batch_remove_members",
+      "title": "群成员批量移除",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "POST",
       "path": "/v2/groups/{group_openid}/files",
       "title": "用于群聊",
       "disabled": false,
@@ -614,13 +675,12 @@
     },
     {
       "method": "POST",
-      "path": "/v2/groups/{group_openid}/members",
-      "title": "获取群内成员列表",
-      "disabled": true,
-      "group": "server-inter/group/manage",
-      "file": "server-inter/group/manage/README.md",
-      "line": 28,
-      "via": "table"
+      "path": "/v2/groups/{group_openid}/member_blacklist",
+      "title": "群黑名单操作",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
     },
     {
       "method": "POST",
@@ -636,6 +696,24 @@
       "method": "POST",
       "path": "/v2/groups/{group_openid}/restrict_chat_setting",
       "title": "设置群成员禁言",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "POST",
+      "path": "/v2/groups/{group_openid}/upload_part_finish",
+      "title": "群聊分片上传完成",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "POST",
+      "path": "/v2/groups/{group_openid}/upload_prepare",
+      "title": "群聊富媒体预上传",
       "group": "autogen/api",
       "file": "official-wiki changelog (manual addition)",
       "line": 0,
@@ -714,6 +792,33 @@
       "file": "server-inter/message/send-receive/send.md",
       "line": 53,
       "via": "table"
+    },
+    {
+      "method": "POST",
+      "path": "/v2/users/{openid}/stream_messages",
+      "title": "流式发送单聊消息",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "POST",
+      "path": "/v2/users/{openid}/upload_part_finish",
+      "title": "单聊分片上传完成",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
+    },
+    {
+      "method": "POST",
+      "path": "/v2/users/{openid}/upload_prepare",
+      "title": "单聊富媒体预上传",
+      "group": "autogen/api",
+      "file": "official-wiki changelog (manual addition)",
+      "line": 0,
+      "via": "manual-addition"
     },
     {
       "method": "PUT",

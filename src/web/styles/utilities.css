@@ -412,14 +412,20 @@ html[data-kk-bg-preset='waves'] {
     word-break: break-word;
   }
   .kk-md-prose h1 {
-    @apply mb-5 text-[1.35rem] font-bold tracking-tight text-slate-900;
+    @apply mb-6 text-[1.45rem] font-bold tracking-tight text-slate-900;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid hsl(var(--border) / 0.7);
   }
   .kk-md-prose h2 {
-    @apply mb-4 mt-8 border-b pb-2 text-lg font-bold text-slate-800;
-    border-color: hsl(var(--border) / 0.7);
+    @apply mb-4 mt-10 border-b pb-2 text-lg font-bold text-slate-900;
+    padding-left: 0.65rem;
+    border-left: 3px solid hsl(173 65% 42% / 0.85);
+    border-bottom-color: hsl(var(--border) / 0.65);
   }
   .kk-md-prose h3 {
-    @apply mb-3 mt-6 text-base font-semibold text-slate-800;
+    @apply mb-2.5 mt-7 text-base font-semibold text-slate-900;
+    padding-left: 0.55rem;
+    border-left: 2px solid hsl(173 65% 42% / 0.45);
   }
   .kk-md-prose h4 {
     @apply mb-2 mt-5 text-[0.95rem] font-semibold text-slate-800;
@@ -443,7 +449,7 @@ html[data-kk-bg-preset='waves'] {
   }
   .kk-md-prose ul,
   .kk-md-prose ol {
-    @apply mb-4 list-outside space-y-1 pl-5;
+    @apply mb-4 list-outside space-y-1.5 pl-5;
   }
   .kk-md-prose ul {
     @apply list-disc;
@@ -491,14 +497,16 @@ html[data-kk-bg-preset='waves'] {
   .kk-md-prose code {
     @apply rounded-md px-1 py-0.5 font-mono text-[0.85em] text-slate-800;
     background: rgb(var(--kk-glass-base) / 0.55);
+    border: 1px solid hsl(var(--border) / 0.45);
   }
   .kk-md-prose hr {
-    @apply my-6;
-    border-color: hsl(var(--border) / 0.7);
+    @apply my-7;
+    border-color: hsl(var(--border) / 0.6);
   }
   .kk-md-prose blockquote {
-    @apply my-4 rounded-r-xl border-l-4 border-teal-400/70 py-2.5 pl-4 text-slate-600;
-    background: rgb(var(--kk-glass-base) / 0.35);
+    @apply my-4 rounded-r-xl border-l-4 py-3 pl-4 pr-3 text-slate-700;
+    border-left-color: hsl(173 65% 42% / 0.65);
+    background: rgb(var(--kk-glass-base) / 0.42);
   }
   .kk-md-prose blockquote > :last-child {
     @apply mb-0;
@@ -601,7 +609,9 @@ html[data-kk-bg-preset='waves'] {
   }
 
   .kk-md-prose .kk-md-table-wrap {
-    @apply mb-5 overflow-x-auto rounded-lg;
+    @apply mb-5 overflow-x-auto rounded-xl;
+    border: 1px solid hsl(var(--border) / 0.6);
+    background: rgb(var(--kk-glass-base) / 0.32);
     overscroll-behavior-x: contain;
   }
   .kk-md-prose .kk-md-table-wrap:focus-visible {
@@ -609,21 +619,27 @@ html[data-kk-bg-preset='waves'] {
     outline-offset: 2px;
   }
   .kk-md-prose table {
-    @apply text-[0.9em];
+    @apply text-[0.88em];
     width: max-content;
     min-width: 100%;
     border-collapse: collapse;
   }
   .kk-md-prose thead {
-    background: rgb(var(--kk-glass-base) / 0.55);
+    background: rgb(var(--kk-glass-base) / 0.72);
   }
   .kk-md-prose th {
-    @apply whitespace-nowrap px-3 py-2 text-left font-semibold text-slate-700;
-    border-bottom: 1px solid hsl(var(--border) / 0.75);
+    @apply whitespace-nowrap px-3.5 py-2.5 text-left font-semibold text-slate-800;
+    border-bottom: 1px solid hsl(var(--border) / 0.7);
   }
   .kk-md-prose td {
-    @apply px-3 py-2 align-top text-slate-700;
-    border-bottom: 1px solid hsl(var(--border) / 0.5);
+    @apply px-3.5 py-2.5 align-top text-slate-700;
+    border-bottom: 1px solid hsl(var(--border) / 0.36);
+  }
+  .kk-md-prose tbody tr:nth-child(even) {
+    background: rgb(var(--kk-glass-base) / 0.28);
+  }
+  .kk-md-prose tbody tr:hover {
+    background: rgb(20 184 166 / 0.07);
   }
   .kk-md-prose tbody tr:last-child td {
     border-bottom: 0;

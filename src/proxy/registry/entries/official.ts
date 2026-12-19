@@ -44,6 +44,12 @@ export const officialEntries: ProxyApiEntry[] = [
       { key: 'msg_id', label: '被动回复的消息 ID', type: 'string' },
       { key: 'msg_seq', label: '消息序号', type: 'number' },
       { key: 'event_id', label: '事件 ID', type: 'string' },
+      {
+        key: 'suggest_prompt', label: '自动建议', type: 'array',
+        sample: [{ text: '把这段总结成三点' }],
+        desc: '单聊 Markdown 自动建议（2026-12-18 新增）：仅 private 场景支持，最多 3 条、每条最多 20 个汉字，格式 [{ text }]；'
+          + '群聊 / 子频道 / 频道私信不支持。未显式传时宿主可能按连接配置自动注入，显式传值优先。',
+      },
     ],
     impl: {
       official: {
@@ -821,12 +827,13 @@ export const officialEntries: ProxyApiEntry[] = [
   {
     name: 'create_guild_announce',
     title: '创建频道公告',
-    summary: '创建频道全局公告：消息类型（设某条消息为成员公告）或推荐子频道类型。',
+    summary: '创建频道全局公告：消息类型（设某条消息为成员公告）或推荐子频道类型。'
+      + '⚠️ 官方 2026-12-18 变更记录标注本接口此前已下线（仅补充下线说明），新代码请改用 mark_pin / unmark_pin。',
     category: 'announce',
     scope: 'official-only',
     support: ['official'],
     risk: 'write',
-    status: 'stable',
+    status: 'stub',
     alias: ['/guilds/{guild_id}/announces'],
     params: [
       {
@@ -860,8 +867,10 @@ export const officialEntries: ProxyApiEntry[] = [
           '*': {
             verb: 'POST',
             path: '/guilds/{guild_id}/announces',
-            notes: '这是「频道公告」，和野生的群公告 _send_group_notice 不是同一套实体，不合并。'
-              + '推荐子频道与消息类型公告互相顶替，不能同时存在',
+            stub: true,
+            notes: '官方 2026-12-18 变更记录明确标注该接口此前已下线，调用将失败；'
+              + '这是「频道公告」，和野生的群公告 _send_group_notice 不是同一套实体，不合并。'
+              + '频道公告能力请改用 mark_pin / unmark_pin；新代码不要再调用本接口。',
           },
         },
       },
@@ -887,12 +896,13 @@ export const officialEntries: ProxyApiEntry[] = [
   {
     name: 'delete_guild_announce',
     title: '删除频道公告',
-    summary: '删除频道下指定 message_id 的全局公告；传 all 表示不校验 message_id 直接删除。',
+    summary: '删除频道下指定 message_id 的全局公告；传 all 表示不校验 message_id 直接删除。'
+      + '⚠️ 官方 2026-12-18 变更记录标注本接口此前已下线（仅补充下线说明），新代码请改用 unmark_pin。',
     category: 'announce',
     scope: 'official-only',
     support: ['official'],
     risk: 'write',
-    status: 'stable',
+    status: 'stub',
     alias: ['/guilds/{guild_id}/announces/{message_id}'],
     params: [
       {
@@ -911,8 +921,8 @@ export const officialEntries: ProxyApiEntry[] = [
           '*': {
             verb: 'DELETE',
             path: '/guilds/{guild_id}/announces/{message_id}',
-            notes: '删除推荐子频道类型的频道公告同样走这个接口，message_id 设为 all。'
-              + '成功返回 HTTP 204，无响应体',
+            stub: true,
+            notes: '官方 2026-12-18 变更记录明确标注该接口此前已下线，调用将失败；请改用 unmark_pin。',
           },
         },
       },

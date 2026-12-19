@@ -1,10 +1,13 @@
 /**
- * kakake-plugin-panel —— 配置项 / 插件路由 / 网页后台 / 权限 四合一完整示例
+ * sssx-plugin-panel —— 配置项 / 插件路由 / 网页后台 / 权限 四合一完整示例
  *
- * 适用范围：咔咔珂认的**全部四类连接协议的插件**——
- *   OneBot11（kakake- 前缀）、QQ 官方（GF- 前缀）、微信（WX- 前缀）、KOOK（ss-plugin- 前缀）。
+ * 适用范围：咔咔珂多类连接协议插件——
+ *   默认目录名 sssx-plugin-panel 走双生（OneBot11 + QQ 官方两条协议都能挂）；
+ *   代码也兼容微信（把文件夹改名为 WX-plugin-panel）与 KOOK（ss-plugin-panel），
+ *   前缀决定归属，代码本身不用改。Telegram（TG-plugin-）事件字段与调用方式不同，
+ *   请按「TG-Telegram机器人/说明.md」单独分支，本示例未包含 telegram。
  *
- * 为什么一份代码能同时给四类用：
+ * 为什么一份代码能同时给多类协议用：
  *   宿主给每类插件构造的 ctx 都是同一个形状——router / NapCatConfig / configPath /
  *   actions.call / frameworkEnv 全都在（见宿主 src/plugin/plugin.types.ts 的
  *   NapCatPluginContext）。所以「配置项、路由、网页后台、权限」这四件事**一字不用改**。
@@ -12,10 +15,10 @@
  *     ① 事件字段（文字从哪个字段取、会话怎么标识）
  *     ② 发消息要调的接口名
  *
- * 装载：把整个 kakake-plugin-panel 文件夹拷到  <咔咔珂项目根目录>/plugins/ 下，
- *       控制台 → 插件 → 打开总开关 → 连接里打开本插件的子开关。
+ * 装载：把整个 sssx-plugin-panel 文件夹拷到  <咔咔珂项目根目录>/plugins/ 下，
+ *       控制台 → 插件 → 打开总开关（新装插件默认关闭）→ 连接里打开本插件的子开关。
  *
- * 打开后台：控制台 → 插件 → 本插件右上角「打开控制台」。
+ * 打开后台：控制台 → 插件 → 本插件「打开控制台」。
  */
 
 import fs from 'node:fs';
@@ -41,6 +44,43 @@ let config = { ...DEFAULTS };
 /** 控制台「插件配置」弹窗读的就是这个导出。先用 const 数组，init 里往里 push。 */
 const plugin_config_ui = [];
 
+/** 静态兜底 Schema：插件尚未加载 / plugin_init 未跑时，宿主可直接读这份声明渲染配置入口 */
+export const plugin_config_schema = [
+  { key: 'enableReply', type: 'boolean', label: '启用消息回复', default: DEFAULTS.enableReply },
+  {
+    key: 'welcomeText',
+    type: 'string',
+    label: '欢迎语',
+    default: DEFAULTS.welcomeText,
+    description: '群里发「面板」时回复的内容。说明文字只有文本框类型才显示得出来。',
+  },
+  {
+    key: 'replyPrefix',
+    type: 'string',
+    label: '回复前缀',
+    default: DEFAULTS.replyPrefix,
+    description: '每条自动回复前都加上这段文字；留空就不加。',
+  },
+  { key: 'cooldownMs', type: 'number', label: '回复冷却（毫秒）', default: DEFAULTS.cooldownMs },
+  {
+    key: 'targetType',
+    type: 'select',
+    label: '主动发送目标类型',
+    options: [
+      { label: '群聊 / 频道', value: 'group' },
+      { label: '私聊', value: 'private' },
+    ],
+    default: DEFAULTS.targetType,
+  },
+  {
+    key: 'targetId',
+    type: 'string',
+    label: '主动发送目标 ID',
+    default: DEFAULTS.targetId,
+    description: 'OneBot 填群号或 QQ 号；KOOK 填频道 ID 或用户 ID；微信填用户 ID；QQ 官方填 group_openid 或 user_openid。留空则后台的「主动发送」按钮不可用。',
+  },
+];
+
 /** 插件上下文，路由处理器和事件回调里都要用 */
 let ctx = null;
 
@@ -64,33 +104,53 @@ function writeConfigFile(value) {
   fs.writeFileSync(ctx.configPath, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
 }
 
-/** 读配置：文件里的值覆盖默认值，缺字段就用默认值 */
-function readConfig() {
-  const next = { ...DEFAULTS };
-  try {
-    if (fs.existsSync(ctx.configPath)) {
-      const raw = JSON.parse(fs.readFileSync(ctx.configPath, 'utf-8'));
-      for (const key of Object.keys(DEFAULTS)) {
-        if (raw[key] !== undefined && raw[key] !== null) next[key] = raw[key];
-      }
-    } else {
-      // 第一次加载：落一份模板，方便用户直接改文件
-      writeConfigFile(next);
-      ctx.logger.info(`已生成配置模板：${ctx.configPath}`);
-    }
-  } catch (err) {
-    ctx.logger.warn('config.json 解析失败，先按默认值跑：', err);
+/** 配置清洗：只接受声明过的键，并做类型 / 范围归一化；非法值保留 base 里的原值 */
+function normalizeConfig(input, base) {
+  const src = input && typeof input === 'object' ? input : {};
+  const next = { ...base };
+  if ('enableReply' in src && typeof src.enableReply === 'boolean') {
+    next.enableReply = src.enableReply;
+  }
+  if ('welcomeText' in src && typeof src.welcomeText === 'string') {
+    next.welcomeText = src.welcomeText.slice(0, 2000);
+  }
+  if ('replyPrefix' in src && typeof src.replyPrefix === 'string') {
+    next.replyPrefix = src.replyPrefix.slice(0, 200);
+  }
+  if ('cooldownMs' in src) {
+    const n = Number(src.cooldownMs);
+    if (Number.isFinite(n)) next.cooldownMs = Math.min(86400000, Math.max(0, Math.round(n)));
+  }
+  if ('targetType' in src && (src.targetType === 'group' || src.targetType === 'private')) {
+    next.targetType = src.targetType;
+  }
+  if ('targetId' in src && (typeof src.targetId === 'string' || typeof src.targetId === 'number')) {
+    next.targetId = String(src.targetId).trim().slice(0, 200);
   }
   return next;
 }
 
-/** 合并式保存：只覆盖传进来的字段，其它字段保持不动 */
-function applyConfig(patch) {
-  const clean = {};
-  for (const key of Object.keys(DEFAULTS)) {
-    if (patch && patch[key] !== undefined) clean[key] = patch[key];
+/** 读配置：文件里的值覆盖默认值，缺字段 / 非法值用默认值 */
+function readConfig() {
+  try {
+    if (fs.existsSync(ctx.configPath)) {
+      const raw = JSON.parse(fs.readFileSync(ctx.configPath, 'utf-8'));
+      return normalizeConfig(raw, DEFAULTS);
+    }
+    // 第一次加载：落一份模板，方便用户直接改文件
+    const next = normalizeConfig({}, DEFAULTS);
+    writeConfigFile(next);
+    ctx.logger.info(`已生成配置模板：${ctx.configPath}`);
+    return next;
+  } catch (err) {
+    ctx.logger.warn('config.json 解析失败，先按默认值跑：', err);
+    return { ...DEFAULTS };
   }
-  config = { ...config, ...clean };
+}
+
+/** 合并式保存：只覆盖传进来的合法字段，其它字段保持不动 */
+function applyConfig(patch) {
+  config = normalizeConfig(patch, config);
   writeConfigFile(config);
   return config;
 }
@@ -180,7 +240,7 @@ function detectProtocol(event) {
   return 'ob';
 }
 
-/** 取出对方发的纯文字（四类协议字段不同，这里统一成字符串） */
+/** 取出对方发的纯文字（多类协议字段不同，这里统一成字符串） */
 function eventText(event) {
   // OneBot：message 是 JSON 消息段数组
   if (Array.isArray(event.message)) {
@@ -192,9 +252,13 @@ function eventText(event) {
     }
     return text.trim();
   }
-  // QQ 官方：content 是字符串，@ 会写成 <@!openid>，顺手去掉
+  // QQ 官方：content 是字符串，@ 标记可能出现在开头或句尾（旧格式 <@openid> / 新格式 <qqbot-at-user ... />），全局剥
   if (typeof event.content === 'string') {
-    return event.content.replace(/<@!?[A-Za-z0-9_-]+>/g, '').trim();
+    return event.content
+      .replace(/<@!?[^>]*>/g, '')
+      .replace(/<qqbot-at-user[^>]*\/?>/gi, '')
+      .replace(/^(?:@\S+\s*)+/, '')
+      .trim();
   }
   // KOOK / 微信：message 和 raw_message 直接就是字符串
   const raw = event.message !== undefined ? event.message : event.raw_message;
@@ -213,100 +277,113 @@ function sessionKey(event) {
   if (proto === 'wx') {
     return `${proto}:${event.from_user_id ?? event.user_id ?? ''}`;
   }
-  // QQ 官方
-  const gid = event.group_openid ?? event.group_open_id ?? 'private';
-  const uid = (event.author && (event.author.user_openid || event.author.member_openid))
-    ?? event.user_openid
-    ?? event.user_id
-    ?? '';
+  // QQ 官方：群聊取 group_openid + author.member_openid；单聊取 author.user_openid；不要互兜底
+  const isC2C = String(event?.t ?? '').startsWith('C2C');
+  const gid = isC2C ? 'private' : String(event.group_openid ?? event.group_open_id ?? 'private');
+  const uid = isC2C
+    ? String(event.author?.user_openid ?? event.user_openid ?? '')
+    : String(event.author?.member_openid ?? '');
   return `${proto}:${gid}:${uid}`;
 }
 
+/** QQ 官方同一条消息多次回复：msg_seq 必须按 msg_id 递增 */
+const officialSeqMap = new Map();
+function nextOfficialSeq(messageId) {
+  const key = String(messageId ?? '');
+  const n = (officialSeqMap.get(key) ?? 0) + 1;
+  officialSeqMap.set(key, n);
+  if (officialSeqMap.size > 500) {
+    for (const k of officialSeqMap.keys()) {
+      officialSeqMap.delete(k);
+      if (officialSeqMap.size <= 200) break;
+    }
+  }
+  return n;
+}
+
 /** 一条纯文字消息，回给「发来这条事件的那个会话」 */
-async function replyTo(event, text) {
+async function replyTo(context, event, text) {
   const proto = detectProtocol(event);
 
   if (proto === 'ob') {
     const message = [{ type: 'text', data: { text } }];
     if (event.message_type === 'private') {
-      await ctx.actions.call('send_private_msg', { user_id: event.user_id, message });
+      await context.actions.call('send_private_msg', { user_id: event.user_id, message });
     } else {
-      await ctx.actions.call('send_group_msg', { group_id: event.group_id, message });
+      await context.actions.call('send_group_msg', { group_id: event.group_id, message });
     }
     return;
   }
 
   if (proto === 'kook') {
     if (event.message_type === 'private') {
-      await ctx.actions.call('send_private_msg', { user_id: event.user_id, content: text });
+      await context.actions.call('send_private_msg', { user_id: event.user_id, content: text });
     } else {
-      await ctx.actions.call('send_msg', { target_id: event.channel_id, content: text });
+      await context.actions.call('send_msg', { target_id: event.channel_id, content: text });
     }
     return;
   }
 
   if (proto === 'wx') {
-    await ctx.actions.call('send_msg', {
+    await context.actions.call('send_msg', {
       to_user_id: event.from_user_id ?? event.user_id,
       text,
     });
     return;
   }
 
-  // QQ 官方：接口名就是官方 REST 路径，主动消息必须带 msg_id + msg_seq
-  const groupOpenid = String(event.group_openid ?? event.group_open_id ?? '');
-  const userOpenid = String(
-    (event.author && (event.author.user_openid || event.author.member_openid))
-    ?? event.user_openid
-    ?? '',
-  );
+  // QQ 官方：接口名就是官方 REST 路径；被动回复带 msg_id，msg_seq 按 msg_id 递增
+  const isC2C = String(event?.t ?? '').startsWith('C2C');
   const body = { content: text, msg_type: 0 };
   if (event.id) {
     body.msg_id = String(event.id);
-    body.msg_seq = 1;
+    body.msg_seq = nextOfficialSeq(String(event.id));
   }
+  if (isC2C) {
+    const userOpenid = String(event.author?.user_openid ?? event.user_openid ?? '');
+    if (!userOpenid) throw new Error('QQ 官方单聊：拿不到 author.user_openid');
+    await context.actions.call(`/v2/users/${userOpenid}/messages`, body);
+    return;
+  }
+  const groupOpenid = String(event.group_openid ?? event.group_open_id ?? '');
   if (groupOpenid) {
-    await ctx.actions.call(`/v2/groups/${groupOpenid}/messages`, body);
+    await context.actions.call(`/v2/groups/${groupOpenid}/messages`, body);
     return;
   }
-  if (userOpenid) {
-    await ctx.actions.call(`/v2/users/${userOpenid}/messages`, body);
-    return;
-  }
-  throw new Error('QQ 官方：拿不到发送目标（group_openid / user_openid 都是空）');
+  throw new Error('QQ 官方：既不是群聊也不是单聊消息，无法回复');
 }
 
 /**
  * 主动往配置里那个目标发文字——给网页后台的「主动发送」按钮用。
  * 注意区别：replyTo 是「回给发消息的人」，这个是「发给配置里写死的目标」。
  */
-async function sendToConfiguredTarget(text) {
+async function sendToConfiguredTarget(context, text) {
   const targetId = String(config.targetId || '').trim();
   if (!targetId) throw new Error('还没配置「主动发送目标 ID」');
 
   // 当前连接是哪类协议，看宿主给的 adapterName / ob11Mode
-  const mode = String(ctx.frameworkEnv?.ob11Mode || '');
+  const mode = String(context.frameworkEnv?.ob11Mode || '');
 
   if (mode === 'kook-gateway') {
     if (config.targetType === 'private') {
-      await ctx.actions.call('send_private_msg', { user_id: targetId, content: text });
+      await context.actions.call('send_private_msg', { user_id: targetId, content: text });
     } else {
-      await ctx.actions.call('send_msg', { target_id: targetId, content: text });
+      await context.actions.call('send_msg', { target_id: targetId, content: text });
     }
     return;
   }
 
   if (mode === 'weixin-ilink') {
-    await ctx.actions.call('send_msg', { to_user_id: targetId, text });
+    await context.actions.call('send_msg', { to_user_id: targetId, text });
     return;
   }
 
   if (mode.includes('qq-official') || mode.includes('official')) {
     const body = { content: text, msg_type: 0 };
     if (config.targetType === 'private') {
-      await ctx.actions.call(`/v2/users/${targetId}/messages`, body);
+      await context.actions.call(`/v2/users/${targetId}/messages`, body);
     } else {
-      await ctx.actions.call(`/v2/groups/${targetId}/messages`, body);
+      await context.actions.call(`/v2/groups/${targetId}/messages`, body);
     }
     return;
   }
@@ -314,9 +391,9 @@ async function sendToConfiguredTarget(text) {
   // OneBot11
   const message = [{ type: 'text', data: { text } }];
   if (config.targetType === 'private') {
-    await ctx.actions.call('send_private_msg', { user_id: targetId, message });
+    await context.actions.call('send_private_msg', { user_id: targetId, message });
   } else {
-    await ctx.actions.call('send_group_msg', { group_id: targetId, message });
+    await context.actions.call('send_group_msg', { group_id: targetId, message });
   }
 }
 
@@ -324,7 +401,7 @@ async function sendToConfiguredTarget(text) {
 // ④ 消息处理：认指令 → 查开关 → 过冷却 → 回复
 // ============================================================================
 
-async function handleMessage(event) {
+async function handleMessage(context, event) {
   stats.messages += 1;
   stats.lastMessageAt = Date.now();
 
@@ -336,7 +413,7 @@ async function handleMessage(event) {
   if (!isPanel) return;
 
   if (!config.enableReply) {
-    ctx.logger.debug('enableReply = false，跳过回复');
+    context.logger.debug('enableReply = false，跳过回复');
     return;
   }
 
@@ -345,7 +422,7 @@ async function handleMessage(event) {
   const cooldown = Math.max(0, Number(config.cooldownMs) || 0);
   const prev = lastReplyAt.get(key) || 0;
   if (cooldown > 0 && now - prev < cooldown) {
-    ctx.logger.debug(`冷却中（${now - prev}ms / ${cooldown}ms），本次不回复`);
+    context.logger.debug(`冷却中（${now - prev}ms / ${cooldown}ms），本次不回复`);
     return;
   }
   lastReplyAt.set(key, now);
@@ -368,11 +445,11 @@ async function handleMessage(event) {
   }
 
   try {
-    await replyTo(event, `${config.replyPrefix || ''}${body}`);
+    await replyTo(context, event, `${config.replyPrefix || ''}${body}`);
     stats.replies += 1;
   } catch (err) {
     // 接口失败会抛错，不接住就什么都看不到
-    ctx.logger.error('回复失败：', err);
+    context.logger.error('回复失败：', err);
   }
 }
 
@@ -420,8 +497,8 @@ export async function plugin_init(context) {
   ]);
 
   // ---- 需要控制台登录的路由：给网页后台自己用 ----
-  // 实际地址：/api/Plugin/ext/kakake-plugin-panel/<路径>
-  //          带账号：/api/Plugin/ext/kakake-plugin-panel/a/<账号>/<路径>
+  // 实际地址：/api/Plugin/ext/sssx-plugin-panel/<路径>
+  //          带账号：/api/Plugin/ext/sssx-plugin-panel/a/<账号>/<路径>
   ctx.router.get('/stats', (req, res) => {
     stats.apiCalls += 1;
     res.json({
@@ -465,7 +542,7 @@ export async function plugin_init(context) {
       return;
     }
     try {
-      await sendToConfiguredTarget(text);
+      await sendToConfiguredTarget(ctx, text);
       res.json({ code: 0, message: '已发送', data: { text } });
     } catch (err) {
       res.status(500).json({ code: -1, message: String(err && err.message ? err.message : err) });
@@ -473,7 +550,7 @@ export async function plugin_init(context) {
   });
 
   // ---- 免登录路由：给外部调用（公网可达，别放敏感数据） ----
-  // 实际地址：/plugin/kakake-plugin-panel/api/<路径>
+  // 实际地址：/plugin/sssx-plugin-panel/api/<路径>
   ctx.router.getNoAuth('/ping', (req, res) => {
     stats.apiCalls += 1;
     res.json({
@@ -516,9 +593,9 @@ export async function plugin_init(context) {
 
 export async function plugin_onmessage(context, event) {
   try {
-    await handleMessage(event);
+    await handleMessage(context, event);
   } catch (err) {
-    ctx.logger.error('处理消息出错：', err);
+    context.logger.error('处理消息出错：', err);
   }
 }
 
@@ -542,5 +619,6 @@ export function plugin_set_config(_context, next) {
   return { ...config };
 }
 
-// 配置表单本身——控制台读的就是这个导出
+// 配置表单本身——控制台读的就是这个导出；同时导出静态 plugin_config_schema，
+// 让宿主在插件尚未加载时也能拿到声明（已加载时优先用 plugin_init 填充的 plugin_config_ui）。
 export { plugin_config_ui };

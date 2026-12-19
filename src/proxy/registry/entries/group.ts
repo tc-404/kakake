@@ -144,21 +144,39 @@ export const groupEntries: ProxyApiEntry[] = [
   {
     name: 'get_group_info',
     title: '获取群信息',
-    summary: '按群号拉取单个群的基础信息（群名、成员数、容量等）。',
+    summary: '拉取单个群的基础信息。野生侧按群号查（群名、成员数、容量等）；'
+      + '官方侧按 group_openid 查（群名、简介、分类、标签、成员数、群主 openid 等；'
+      + '2026-11-16 起新增 owner_openid / owner_union_openid，白名单开放，未获权限返回 11253）。',
     category: 'group',
-    scope: 'wild-only',
-    support: ['napcat', 'snowluma'],
+    scope: 'common',
+    support: ['napcat', 'snowluma', 'official'],
     risk: 'read',
     status: 'stable',
     readOnly: true,
-    alias: ['get_group_info'],
+    alias: ['get_group_info', '/v2/groups/{group_openid}/info'],
     params: [
-      { key: 'group_id', label: '群号', type: 'number', idSpace: 'qq_number', required: true, sample: 123456 },
+      { key: 'group_id', label: '群号', type: 'number', idSpace: 'qq_number', required: true, only: ['napcat', 'snowluma'], sample: 123456 },
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid',
+        required: true, only: ['official'], sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+        desc: '官方连接必填，取自群消息事件的 group_openid',
+      },
       { key: 'no_cache', label: '不使用缓存', type: 'boolean', only: ['snowluma'], sample: false },
     ],
     impl: {
       napcat: { variants: { '*': { action: 'get_group_info' } } },
       snowluma: { variants: { '*': { action: 'get_group_info' } } },
+      official: {
+        variants: {
+          '*': {
+            verb: 'GET',
+            path: '/v2/groups/{group_openid}/info',
+            notes: '官方文档标注白名单开放（11253）；限频 30 次/秒（2026-12-11 由 30 次/分钟调整）。'
+              + '响应字段：group_openid / group_name / group_finger_memo / group_class_text / group_tags / '
+              + 'group_member_num / union_group_openid / owner_openid / owner_union_openid',
+          },
+        },
+      },
     },
     examples: {
       request: { group_id: 123456 },
@@ -172,7 +190,26 @@ export const groupEntries: ProxyApiEntry[] = [
         status: 'failed', retcode: 1200, data: null,
         message: '群不存在或机器人不在该群内', wording: '群不存在', echo: null,
       },
+      byProtocol: {
+        official: {
+          request: { group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D' },
+          success: {
+            group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+            group_name: '读书分享会',
+            group_finger_memo: '每周共读一本好书',
+            group_class_text: '文化',
+            group_tags: ['阅读', '文学', '成长'],
+            group_member_num: 256,
+            union_group_openid: 'C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6',
+            owner_openid: 'B5D2C8A1E4F6A2C8D0E2F4A6B8C0D2E4',
+            owner_union_openid: 'U_9F3A7C21B4D5E6F7A8B9C0D1E2F3A4B5',
+          },
+          error: { code: 11253, message: '应用无接口访问权限（白名单开放，需联系平台运营申请）' },
+        },
+      },
     },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html',
+    notes: '官方接口对白名单机器人开放；错误码 11253 表示未获接口访问权限。',
   },
 
   {

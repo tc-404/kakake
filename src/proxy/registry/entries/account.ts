@@ -182,16 +182,23 @@ export const accountEntries: ProxyApiEntry[] = [
   {
     name: 'get_user_info',
     title: '获取用户资料',
-    summary: '按 QQ 号查询一个用户（含非好友/陌生人）的详细资料：昵称、等级、QID、注册时间、VIP 等。',
+    summary: '查询单个用户的资料。野生侧按 QQ 号查（含非好友/陌生人）的昵称、等级、QID、注册时间、VIP 等；'
+      + '官方侧按 openid 查基本信息（2026-11-16 新增：username / avatar / allow_proactive_msg / union_openid，'
+      + '要求用户与机器人为好友，否则 40184001）。',
     category: 'account',
-    scope: 'wild-only',
-    support: ['napcat', 'snowluma'],
+    scope: 'common',
+    support: ['napcat', 'snowluma', 'official'],
     risk: 'read',
     status: 'stable',
     readOnly: true,
-    alias: ['get_user_info', 'get_stranger_info'],
+    alias: ['get_user_info', 'get_stranger_info', '/v2/users/{openid}/info'],
     params: [
-      { key: 'user_id', label: '目标 QQ 号', type: 'number', idSpace: 'qq_number', required: true, sample: 10001 },
+      { key: 'user_id', label: '目标 QQ 号', type: 'number', idSpace: 'qq_number', required: true, only: ['napcat', 'snowluma'], sample: 10001 },
+      {
+        key: 'openid', label: '用户 openid', type: 'string', idSpace: 'openid', required: true, only: ['official'],
+        sample: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D',
+        desc: '官方连接必填：取自单聊事件的 author.user_openid；必须与机器人是好友，否则返回 40184001',
+      },
       {
         key: 'no_cache', label: '不使用缓存', type: 'boolean', only: ['napcat'], sample: false,
         desc: 'NapCat 侧默认 false，其 payload schema 标注为必填（带默认值）；SnowLuma 无此参数',
@@ -214,6 +221,16 @@ export const accountEntries: ProxyApiEntry[] = [
             drop: ['no_cache'],
             notes: 'SnowLuma 文档：返回含账号标识、等级别名与可用的注册时间/会员信息，'
               + '注册时间或会员信息拿不到时省略对应字段，登录天数不返回占位值',
+          },
+        },
+      },
+      official: {
+        variants: {
+          '*': {
+            verb: 'GET',
+            path: '/v2/users/{openid}/info',
+            notes: '官方 2026-11-16 新增；限频 10 QPS；非好友返回 40184001。'
+              + '响应：union_openid（可选）/ username / avatar（原图 URL）/ allow_proactive_msg',
           },
         },
       },
@@ -246,7 +263,19 @@ export const accountEntries: ProxyApiEntry[] = [
         status: 'failed', retcode: 1200, data: null,
         message: '无法获取用户信息', wording: '无法获取用户信息', echo: null,
       },
+      byProtocol: {
+        official: {
+          request: { openid: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D' },
+          success: {
+            username: '笑😊心❤️',
+            allow_proactive_msg: false,
+            avatar: 'https://thirdqq.qlogo.cn/bqqthird?key=AwviarjcoNVXmyUAEwW0xtGErhFibuWOzWYdUST20wEvz18MYo293c78BvRFt2s5Is&s=640',
+          },
+          error: { code: 40184001, message: '无好友关系，无法查询/发送消息' },
+        },
+      },
     },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_info.get.html',
   },
 
   {

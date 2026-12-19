@@ -30,6 +30,16 @@ export type PluginDevTrackPayload = {
   guide: string;
   guideMarkdown: string;
   files: PluginDevFilePayload[];
+  /** 该教程是否带可一键复刻到 plugins/ 的完整示例插件 */
+  canReplicate: boolean;
+};
+
+export type PluginDevExampleSource = {
+  trackId: string;
+  /** 示例插件目录的绝对路径 */
+  sourceDir: string;
+  /** 示例插件目录名（复刻到 plugins/ 时的基础名字） */
+  pluginName: string;
 };
 
 export type PluginDevTutorialPayload = {
@@ -57,6 +67,8 @@ type ManifestTrack = {
   cardDescription?: string;
   dir: string;
   guide: string;
+  /** 完整示例插件目录（相对 track.dir；"." 表示目录本身就是插件） */
+  example?: string;
   files: ManifestFile[];
 };
 
@@ -84,19 +96,39 @@ function readTextFile(abs: string): string {
   return fs.readFileSync(abs, 'utf-8');
 }
 
-export function loadPluginDevTutorial(): PluginDevTutorialPayload {
-  const root = tutorialsPluginDevRoot();
+function readManifest(root: string): Manifest {
   const manifestPath = path.join(root, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
     throw new Error('教程文件未找到：manifest.json');
   }
-
-  let manifest: Manifest;
   try {
-    manifest = JSON.parse(readTextFile(manifestPath)) as Manifest;
+    return JSON.parse(readTextFile(manifestPath)) as Manifest;
   } catch {
     throw new Error('教程 manifest.json 解析失败');
   }
+}
+
+/** 解析某条教程的完整示例插件目录（没有声明 example 或目录不存在时返回 null） */
+export function resolvePluginDevExample(trackId: string): PluginDevExampleSource | null {
+  const root = tutorialsPluginDevRoot();
+  const manifest = readManifest(root);
+  const track = (manifest.tracks || []).find((t) => String(t.id || t.dir || '') === String(trackId || ''));
+  if (!track?.example) return null;
+  const exampleRel = path.posix.join(String(track.dir || ''), String(track.example));
+  const abs = resolveUnderRoot(root, exampleRel);
+  if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw new Error(`教程示例插件目录未找到：${exampleRel}`);
+  }
+  return {
+    trackId: String(trackId),
+    sourceDir: abs,
+    pluginName: path.basename(abs),
+  };
+}
+
+export function loadPluginDevTutorial(): PluginDevTutorialPayload {
+  const root = tutorialsPluginDevRoot();
+  const manifest = readManifest(root);
 
   const introRel = String(manifest.intro || '前言.md');
   const introAbs = resolveUnderRoot(root, introRel);
@@ -130,6 +162,14 @@ export function loadPluginDevTutorial(): PluginDevTutorialPayload {
       });
     }
 
+    let canReplicate = false;
+    if (track.example) {
+      const exampleAbs = resolveUnderRoot(root, path.posix.join(trackDir, String(track.example)));
+      if (exampleAbs && fs.existsSync(exampleAbs) && fs.statSync(exampleAbs).isDirectory()) {
+        canReplicate = true;
+      }
+    }
+
     tracks.push({
       id: String(track.id || trackDir),
       label: String(track.label || trackDir),
@@ -140,6 +180,7 @@ export function loadPluginDevTutorial(): PluginDevTutorialPayload {
       guide: String(track.guide || '说明.md'),
       guideMarkdown: readTextFile(guideAbs),
       files,
+      canReplicate,
     });
   }
 

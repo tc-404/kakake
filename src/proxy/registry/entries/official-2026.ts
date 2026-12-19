@@ -1,20 +1,25 @@
 /**
- * QQ 官方机器人 2026-08-10 / 2026-08-12 / 2026-10-21 三批新增能力。
+ * QQ 官方机器人 2026 年新增 / 变更能力（2026-08-10 — 2026-12-18）。
  *
  * 对齐 <https://bot.qq.com/wiki/develop/api-v2/changelog.html>：
  *   - 20260810 群禁言查询、入群申请审批、入群自动审批策略、用户入群申请事件、
  *              Markdown 图片转存校验开关（force_verify_image_resource 见 official.ts）
  *   - 20260812 全局自定义菜单、指令面板管理
+ *   - 20260903 群成员管理（成员列表 / 成员信息 / 批量移除 / 黑名单，2026-12 仍标注内邀白名单）
  *   - 20261021 素材管理（qqbot-media:// 图片引用）
+ *   - 20261116 获取用户基本信息（见 account.ts get_user_info）
+ *   - 20261211 查询群公告列表（get_group_announces）、群信息 / 机器人状态字段扩展
+ *   - 20261218 单聊自动建议 suggest_prompt（send_msg / send_markdown 参数 + 流式发送支持）
  *
- * 顺带补录 20260916 修正过字段说明的「生成分享链接」。
+ * 另外 2026 下半年公开了单聊流式发送（send_stream_msg）与大文件分片上传
+ * （upload_prepare / upload_part_finish），原旧快照未收录，一并补在这里。
  *
  * 这些接口都在官方 `autogen/api` 目录，本地 `_botdocs` 快照里没有；
  * `scripts/build-proxy-sources.mjs` 用 OFFICIAL_MANUAL_ADDITIONS 把它们补进源快照，
  * 否则 `npm run check:proxy` 会报 ORPHAN（注册表引用了源里没有的接口）。
  *
  * 写法约定见 `_CONVENTIONS.md`。**未在 params 里列出的键会原样透传给官方**，
- * 所以官方新增的细字段（策略规则、面板项等）可以直接按官方字段名传，代理层不改结构。
+ * 所以官方新增的细字段（策略规则、面板项、自动建议等）可以直接按官方字段名传，代理层不改结构。
  */
 import type { ProxyApiEntry } from '../../proxy.types.js';
 
@@ -571,5 +576,243 @@ export const official2026Entries: ProxyApiEntry[] = [
       error: { code: 11253, message: '应用无接口访问权限' },
     },
     docUrl: `${DOC_BASE}v2_generate_url_link.post.html`,
+  },
+
+  /* ───────────────── 20261211 查询群公告列表 ───────────────── */
+  {
+    name: 'get_group_announces',
+    title: '查询群公告列表',
+    summary: '分页查询群公告与入群须知合并列表（按时间倒序；入群须知仅在首页出现且排最前）。'
+      + 'cursor 分页，limit 默认 10、最大 50。官方文档标注仅白名单机器人可用（11253）。',
+    category: 'group',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'read',
+    status: 'experimental',
+    readOnly: true,
+    alias: ['/v2/groups/{group_openid}/announces'],
+    params: [
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', required: true, only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+      },
+      { key: 'cursor', label: '分页游标', type: 'string', sample: '', desc: '首次请求可不传或传空串，后续传 next_cursor' },
+      { key: 'limit', label: '单页数量', type: 'number', sample: 10, desc: '默认 10，最大 50' },
+    ],
+    impl: {
+      official: { variants: { '*': { verb: 'GET', path: '/v2/groups/{group_openid}/announces' } } },
+    },
+    examples: {
+      request: { group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', cursor: '', limit: 10 },
+      success: {
+        announces: [
+          {
+            content: '入群须知测试',
+            publish_time: '2026-12-03T16:20:34+08:00',
+            pinned: false,
+            publisher_openid: 'B5D2C8A1E4F6A2C8D0E2F4A6B8C0D2E4',
+            publisher_name: 'abcdef',
+            read_count: 0,
+            images: [],
+            type: 'instruction',
+          },
+          {
+            content: '公告测试',
+            publish_time: '2026-12-03T16:31:08+08:00',
+            pinned: true,
+            publisher_openid: 'B5D2C8A1E4F6A2C8D0E2F4A6B8C0D2E4',
+            publisher_name: 'xxx',
+            read_count: 2,
+            images: ['https://gdynamic.qpic.cn/gdynamic/fPbP01GTfeHw2iaJTNckH61SxZ3wMHCSKERzS5LjGRGw/628'],
+            type: 'announcement',
+          },
+        ],
+        next_cursor: '',
+      },
+      error: { code: 11253, message: '应用无接口访问权限（白名单开放，需联系平台运营申请）' },
+    },
+    docUrl: `${DOC_BASE}v2_groups_group_openid_announces.get.html`,
+    notes: '2026-12-11 新增；限频 30 QPS；白名单开放（11253）。type：announcement=公告 / instruction=入群须知（pinned 恒 false、read_count 恒 0）。',
+  },
+
+  /* ───────────────── 2026 下半年：单聊流式发送 ───────────────── */
+  {
+    name: 'send_stream_msg',
+    title: '流式发送单聊消息',
+    summary: '分片流式发送单聊消息（仅单聊，群聊不支持）。每片使用相同 stream_msg_id，index 从 0 递增；'
+      + '首片由服务端返回 id 作为后续分片的 stream_msg_id，input_state=10 表示生成结束。'
+      + '2026-12-18 起支持自动建议 suggest_prompt（只在 input_state=20 的结束片携带）。',
+    category: 'message',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'write',
+    status: 'stable',
+    alias: ['/v2/users/{openid}/stream_messages'],
+    params: [
+      {
+        key: 'openid', label: '用户 openid', type: 'string', idSpace: 'openid', required: true,
+        sample: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D', desc: '取自单聊事件的 author.user_openid',
+      },
+      {
+        key: 'input_mode', label: '输入模式', type: 'string', sample: 'append',
+        desc: 'append（默认）：content_raw 拼接到待发内容；replace：content_raw 为当前全量正文，须以上次已下发内容开头',
+      },
+      {
+        key: 'input_state', label: '输入状态', type: 'number', required: true, sample: 1,
+        desc: '1=生成中 / 10=生成结束 / 11=自动建议生成中 / 20=消息发送完成。'
+          + '需发送自动建议时：正文最后一片不要发 10，改在 input_state=20 的片里带 suggest_prompt',
+      },
+      { key: 'index', label: '分片序号', type: 'number', required: true, sample: 0, desc: '从 0 递增' },
+      { key: 'content_type', label: '内容格式', type: 'string', required: true, sample: 'markdown', desc: 'text / markdown' },
+      { key: 'content_raw', label: '分片正文', type: 'string', required: true, sample: '正在生成回答…' },
+      { key: 'msg_id', label: '被动回复消息 ID', type: 'string', desc: '与 event_id 二选一' },
+      { key: 'event_id', label: '被动回复事件 ID', type: 'string' },
+      { key: 'stream_msg_id', label: '流式消息 ID', type: 'string', desc: '首片响应返回的 id，后续分片必带' },
+      { key: 'msg_seq', label: '消息序号', type: 'number', desc: '用于去重' },
+      { key: 'is_wakeup', label: '召回消息', type: 'boolean', desc: 'true 时不校验 msg_id / event_id 有效期' },
+      {
+        key: 'suggest_prompt', label: '自动建议', type: 'array', sample: [{ text: '继续展开讲讲' }],
+        desc: '2026-12-18 新增：仅 input_state=20 的消息可携带；最多 3 条、每条最多 20 个汉字，格式 [{ text }]',
+      },
+    ],
+    impl: {
+      official: { variants: { '*': { verb: 'POST', path: '/v2/users/{openid}/stream_messages' } } },
+    },
+    examples: {
+      request: {
+        openid: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D',
+        input_mode: 'append', input_state: 1, index: 0, content_type: 'markdown',
+        content_raw: '正在生成回答…', msg_id: 'ROBOT1.0_xxx', msg_seq: 1,
+      },
+      success: {
+        id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+        timestamp: '2026-07-21T10:00:00+08:00',
+        ext_info: { ref_idx: 'REFIDX_xxxxxxxxxxxxxxx==' },
+        remain_msg_len: 2000,
+      },
+      error: { code: 40007, message: '已下发内容前缀不可修改（replace 模式须保持已下发前缀一致）' },
+    },
+    docUrl: `${DOC_BASE}v2_users_user_openid_stream_messages.post.html`,
+    notes: '限频 50 QPS。首片返回的 id 即 stream_msg_id；群聊没有流式发送能力。',
+  },
+
+  /* ───────────────── 2026 下半年：大文件分片上传 ───────────────── */
+  {
+    name: 'prepare_file_upload',
+    title: '大文件分片预上传',
+    summary: '官方大文件分片上传第一步（私聊 / 群聊各一套路径）：传入文件大小、MD5 / SHA1 等，'
+      + '返回 upload_id、block_size 与各分片预签名 URL（parts）。按 block_size 切片逐片 HTTP PUT 到 presigned_url，'
+      + '每片完成后调 finish_file_upload 通知，全部完成后带 upload_id 调对应场景的 /files 接口完成合并。',
+    category: 'media',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'write',
+    status: 'stable',
+    alias: ['/v2/users/{openid}/upload_prepare', '/v2/groups/{group_openid}/upload_prepare'],
+    params: [
+      {
+        key: 'scene', label: '场景', type: 'string', required: true, sample: 'group',
+        desc: 'group=群聊 / private=单聊（指定使用群聊还是单聊上传接口）',
+      },
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', desc: 'scene=group 时必填',
+      },
+      {
+        key: 'openid', label: '用户 openid', type: 'string', idSpace: 'openid', only: ['official'],
+        sample: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D', desc: 'scene=private 时必填',
+      },
+      { key: 'file_type', label: '业务类型', type: 'number', required: true, sample: 2, desc: '1=图片 / 2=视频 / 3=语音 / 4=文件' },
+      { key: 'file_size', label: '文件大小（字节）', type: 'string', required: true, sample: '31457280' },
+      { key: 'file_name', label: '文件名', type: 'string', required: true, sample: 'demo.mp4' },
+      { key: 'md5', label: '整文件 MD5', type: 'string', required: true, sample: 'd41d8cd98f00b204e9800998ecf8427e' },
+      { key: 'sha1', label: '整文件 SHA1', type: 'string', required: true, sample: 'da39a3ee5e6b4b0d3255bfef95601890afd80709' },
+      {
+        key: 'md5_10m', label: '前 10MB MD5', type: 'string', required: true,
+        sample: 'c4d8c5f3a2b1e0f9a8b7c6d5e4f3a2b1',
+        desc: '文件前 10002432 字节（约 10MB）的 MD5 校验值',
+      },
+    ],
+    impl: {
+      official: {
+        variantBy: 'scene',
+        variants: {
+          group: { verb: 'POST', path: '/v2/groups/{group_openid}/upload_prepare', notes: '群聊富媒体预上传，限频 10 QPS' },
+          private: { verb: 'POST', path: '/v2/users/{openid}/upload_prepare', notes: '单聊富媒体预上传，限频 10 QPS' },
+        },
+      },
+    },
+    examples: {
+      request: {
+        scene: 'private', openid: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D',
+        file_type: 2, file_size: '31457280', file_name: 'demo.mp4',
+        md5: 'd41d8cd98f00b204e9800998ecf8427e',
+        sha1: 'da39a3ee5e6b4b0d3255bfef95601890afd80709',
+        md5_10m: 'c4d8c5f3a2b1e0f9a8b7c6d5e4f3a2b1',
+      },
+      success: {
+        upload_id: 'upload_a1b2c3d4e5f6',
+        block_size: '10485760',
+        parts: [
+          { index: 0, presigned_url: 'https://cos.example.com/upload?partNumber=1&sign=aaa', block_size: '10485760' },
+          { index: 1, presigned_url: 'https://cos.example.com/upload?partNumber=2&sign=bbb', block_size: '10485760' },
+        ],
+        upload_config: { concurrency: 1, retry_timeout: 300, retry_delay: 1 },
+      },
+      error: { code: 850031, message: '上传文件超过大小限制' },
+    },
+    docUrl: `${DOC_BASE}v2_users_user_id_upload_prepare.post.html`,
+    notes: '分片 PUT 走响应返回的预签名 URL（不是代理接口路径）；全部分片完成后带 upload_id 调 /v2/users/{openid}/files 或 /v2/groups/{group_openid}/files 合并。',
+  },
+
+  {
+    name: 'finish_file_upload',
+    title: '分片上传完成通知',
+    summary: '大文件分片上传第二步：某个分片 PUT 到预签名 URL 成功后调用，通知服务端该分片已上传完成。'
+      + '全部分片完成后带 upload_id 调对应场景的 /files 接口完成合并。成功时响应体为空对象 {}。',
+    category: 'media',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'write',
+    status: 'stable',
+    alias: ['/v2/users/{openid}/upload_part_finish', '/v2/groups/{group_openid}/upload_part_finish'],
+    params: [
+      {
+        key: 'scene', label: '场景', type: 'string', required: true, sample: 'group',
+        desc: 'group=群聊 / private=单聊（须与 prepare_file_upload 一致）',
+      },
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', desc: 'scene=group 时必填',
+      },
+      {
+        key: 'openid', label: '用户 openid', type: 'string', idSpace: 'openid', only: ['official'],
+        sample: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D', desc: 'scene=private 时必填',
+      },
+      { key: 'upload_id', label: '上传任务 ID', type: 'string', required: true, sample: 'upload_a1b2c3d4e5f6', desc: 'prepare_file_upload 返回' },
+      { key: 'part_index', label: '分片序号', type: 'number', required: true, sample: 0, desc: '从 0 开始' },
+      { key: 'block_size', label: '分块大小（字节）', type: 'string', sample: '10485760' },
+      { key: 'md5', label: '分片 MD5', type: 'string', sample: 'c4d8c5f3a2b1e0f9a8b7c6d5e4f3a2b1' },
+    ],
+    impl: {
+      official: {
+        variantBy: 'scene',
+        variants: {
+          group: { verb: 'POST', path: '/v2/groups/{group_openid}/upload_part_finish', notes: '群聊分片完成通知，限频 10 QPS' },
+          private: { verb: 'POST', path: '/v2/users/{openid}/upload_part_finish', notes: '单聊分片完成通知，限频 10 QPS' },
+        },
+      },
+    },
+    examples: {
+      request: {
+        scene: 'private', openid: 'AF4C2B8D1E5F4A6B8C0D2E4F6A8B0C2D',
+        upload_id: 'upload_a1b2c3d4e5f6', part_index: 0, block_size: '10485760',
+        md5: 'c4d8c5f3a2b1e0f9a8b7c6d5e4f3a2b1',
+      },
+      success: {},
+      error: { code: 40093001, message: '文件上传失败，请重试' },
+    },
+    docUrl: `${DOC_BASE}v2_users_user_id_upload_part_finish.post.html`,
+    notes: '单次上传限频 10 QPS；错误码 40093002 表示超过当天发送文件容量上限。',
   },
 ];

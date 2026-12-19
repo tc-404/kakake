@@ -43,10 +43,28 @@ let ctxRef = null;
 
 const notesFile = (ctx) => path.join(ctx.dataPath, 'notes.json');
 
+/** 配置清洗：只认声明过的键，做类型 / 范围归一化；未知键丢弃，非法值保留 base 原值 */
+function normalizeConfig(raw, base = DEFAULTS) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const next = { ...base };
+  if ('title' in src && typeof src.title === 'string') {
+    const t = src.title.trim();
+    next.title = t ? t.slice(0, 100) : DEFAULTS.title;
+  }
+  if ('maxNotes' in src) {
+    const n = Number(src.maxNotes);
+    if (Number.isFinite(n)) next.maxNotes = Math.min(500, Math.max(1, Math.round(n)));
+  }
+  if ('allowPublicRead' in src && typeof src.allowPublicRead === 'boolean') {
+    next.allowPublicRead = src.allowPublicRead;
+  }
+  return next;
+}
+
 function readConfig(ctx) {
   try {
     const raw = JSON.parse(fs.readFileSync(ctx.configPath, 'utf-8'));
-    return { ...DEFAULTS, ...(raw && typeof raw === 'object' ? raw : {}) };
+    return normalizeConfig(raw, DEFAULTS);
   } catch {
     return { ...DEFAULTS };
   }
@@ -124,10 +142,16 @@ export function plugin_get_config() {
 }
 
 export async function plugin_set_config(ctx, next) {
-  // 合并式保存：只覆盖传进来的字段，避免把手写的其它键冲掉
-  config = { ...config, ...(next && typeof next === 'object' ? next : {}) };
+  // 只接受声明过的字段并校验类型 / 范围；未知键直接丢弃，非法值保留当前值
+  config = normalizeConfig(next, config);
   // 注意：实现了 plugin_set_config，宿主就不再替你写 config.json —— 必须自己落盘
+  fs.mkdirSync(path.dirname(ctx.configPath), { recursive: true });
   fs.writeFileSync(ctx.configPath, JSON.stringify(config, null, 2), 'utf-8');
+  // 调低 maxNotes 后立刻裁剪已有便签，别等下一次新增才生效
+  if (notes.length > config.maxNotes) {
+    notes = notes.slice(0, config.maxNotes);
+    writeNotes();
+  }
   ctx.logger.info('配置已更新：', JSON.stringify(config));
 }
 

@@ -462,6 +462,39 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   cursorDot: 4,
 };
 
+/**
+ * 可按节点单独重置的外观分组（设置页「恢复默认」悬浮窗用）：
+ * 每个节点只回退自己负责的字段，未勾选的节点保持原值。
+ */
+export type AppearanceResetSection =
+  | 'title' | 'panel' | 'background' | 'palette' | 'cursor' | 'watermark' | 'preset';
+
+export const APPEARANCE_RESET_SECTIONS: readonly AppearanceResetSection[] = [
+  'title', 'panel', 'background', 'palette', 'cursor', 'watermark', 'preset',
+];
+
+/** 每个节点负责的数值字段（非数值字段在 resetSections 里单独处理） */
+const RESET_SECTION_FIELDS: Record<AppearanceResetSection, readonly (keyof AppearanceSettings)[]> = {
+  title: [],
+  panel: [
+    'uiSpeed', 'cardOpacity', 'cardBlur', 'card2Opacity', 'card2Blur', 'cardShadow',
+    'backgroundBlur', 'pluginBgOpacity', 'pluginBgShadeOpacity', 'pluginBgBlur',
+    'sidebarWidthPc', 'sidebarWidthMobile',
+  ],
+  background: [],
+  palette: [
+    'inkHue', 'inkSat', 'inkVal', 'compHue', 'compSat', 'compVal',
+    'logoHue', 'logoSat', 'logoVal', 'watermarkHue', 'watermarkSat', 'watermarkVal',
+  ],
+  cursor: ['cursorSpin', 'cursorHover', 'cursorSize', 'cursorCorner', 'cursorThickness', 'cursorDot'],
+  watermark: ['watermarkAngle', 'watermarkDensity', 'watermarkSize', 'watermarkAlpha'],
+  preset: [],
+};
+
+export function isAppearanceResetSection(value: unknown): value is AppearanceResetSection {
+  return typeof value === 'string' && (APPEARANCE_RESET_SECTIONS as readonly string[]).includes(value);
+}
+
 /** [最小值, 最大值, 保留小数位]，与前端滑动条区间保持一致 */
 const RANGES: Record<keyof AppearanceSettings, [number, number, number]> = {
   uiSpeed: [0.5, 2.5, 2],
@@ -951,6 +984,45 @@ export class AppearanceService {
       // 重置要回到「出厂文件」：不能把磁盘上的旧键（未知字段）继续带下去
       { replace: true },
     );
+    return this.getState();
+  }
+
+  /**
+   * 按节点重置：只把 sections 覆盖的字段回退到出厂值，其余字段保持磁盘原值。
+   * sections 为空（或全部无效）时不做任何改动，直接返回当前状态。
+   */
+  resetSections(rawSections: unknown): AppearanceState {
+    const selected = new Set<AppearanceResetSection>();
+    if (Array.isArray(rawSections)) {
+      for (const item of rawSections) {
+        if (isAppearanceResetSection(item)) selected.add(item);
+      }
+    }
+    if (selected.size === 0) return this.getState();
+
+    const next: AppearanceSettings = { ...this.getSettings() };
+    for (const section of selected) {
+      for (const key of RESET_SECTION_FIELDS[section]) next[key] = DEFAULT_APPEARANCE[key];
+    }
+
+    const patch: AppearanceMetaPatch = {};
+    if (selected.has('title')) patch.customTitle = '';
+    if (selected.has('watermark')) patch.watermarkText = '';
+    if (selected.has('cursor')) {
+      patch.cursorColor = '';
+      patch.cursorTargetColor = '';
+    }
+    if (selected.has('palette')) {
+      patch.gradients = { inkGradient: '', compGradient: '', logoGradient: '', watermarkGradient: '' };
+    }
+    if (selected.has('preset')) patch.bgPreset = DEFAULT_BACKGROUND_PRESET;
+    if (selected.has('background')) {
+      for (const orientation of BACKGROUND_ORIENTATIONS) this.removeBackground(orientation);
+      patch.bgFit = DEFAULT_BACKGROUND_FIT;
+      patch.bgTune = normalizeBackgroundTuneState(undefined);
+    }
+
+    this.writeFile(next, patch, { replace: selected.size === APPEARANCE_RESET_SECTIONS.length });
     return this.getState();
   }
 }

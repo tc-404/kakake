@@ -8,7 +8,7 @@
 //   官方：图片等**不在** event.content，也不在消息段数组里，
 //         而是挂在 event.attachments 数组上，用 content_type 区分类型。
 //
-//   event.content 只有**文字**（而且群聊里 @机器人 的前缀已被平台去掉）。
+//   event.content 只有**文字**（但 @ 标记可能残留，位置不固定，比较指令前要全局剥）
 
 function pickAttachments(event) {
   const list = Array.isArray(event.attachments) ? event.attachments : [];

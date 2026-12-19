@@ -18,7 +18,8 @@ export const memberEntries: ProxyApiEntry[] = [
   {
     name: 'get_group_member_list',
     title: '获取群成员列表',
-    summary: '拉取一个群的全部成员信息。官方侧的对应接口文档标注「内邀开放」且整段被注释，当前不可用。',
+    summary: '拉取一个群的全部成员信息。官方侧为 GET /v2/groups/{group_openid}/members（每次最多 30 条，cursor 分页），'
+      + '官方文档目前标注「正在内邀接入中」，仅白名单机器人可用（未获权限返回 11253）。',
     category: 'member',
     scope: 'common',
     support: ['napcat', 'snowluma', 'official'],
@@ -30,6 +31,10 @@ export const memberEntries: ProxyApiEntry[] = [
       { key: 'group_id', label: '群号', type: 'number', idSpace: 'qq_number', required: true, only: ['napcat', 'snowluma'], sample: 123456 },
       { key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', required: true, only: ['official'], sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', desc: '官方连接时必填，取自群消息事件的 group_openid' },
       { key: 'no_cache', label: '不使用缓存', type: 'boolean', only: ['napcat', 'snowluma'], sample: false, desc: '为 true 时强制向服务端拉取，忽略本地缓存。大群全量拉取很慢，慎用' },
+      {
+        key: 'cursor', label: '分页游标', type: 'string', only: ['official'], sample: '',
+        desc: '首次请求可不传或传空串，后续传上一次响应返回的 next_cursor',
+      },
     ],
     impl: {
       napcat: { variants: { '*': { action: 'get_group_member_list' } } },
@@ -37,16 +42,14 @@ export const memberEntries: ProxyApiEntry[] = [
       official: {
         variants: {
           '*': {
-            verb: 'POST',
+            verb: 'GET',
             path: '/v2/groups/{group_openid}/members',
-            stub: true,
-            notes: '官方文档 server-inter/group/manage 中该接口整段被注释掉，标注「内邀开放」，'
-              + '未对普通机器人放开。源快照 disabledEntries 里明确列了这一条。'
-              + '官方连接调用会由代理层合成为 stub 失败信封，不会真的发出请求。',
+            notes: '官方文档（autogen）为 GET /v2/groups/{group_openid}/members，限频 60 QPM，'
+              + '每次最多返回 30 条，支持 cursor 分页；目前标注「正在内邀接入中」，仅白名单机器人可用。'
+              + '响应：{ members: [{ member_openid, username, member_role, bot, joined_at, union_openid? }], next_cursor }',
           },
         },
-        stub: true,
-        requires: '「获取群内成员列表」接口内邀开放，未放开前调用必然失败',
+        requires: '官方接口白名单开放：未获权限返回 11253（应用无接口访问权限）',
       },
     },
     examples: {
@@ -58,33 +61,69 @@ export const memberEntries: ProxyApiEntry[] = [
       },
       byProtocol: {
         official: {
-          request: { group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D' },
-          success: null,
-          error: null,
+          request: { group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', cursor: '' },
+          success: {
+            members: [
+              {
+                member_openid: '7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D',
+                username: '阳光小助手',
+                member_role: 'member',
+                bot: false,
+                joined_at: '2025-08-20T09:15:00+08:00',
+                union_openid: '9F2E872045CCCC5948BEAF5B5FCCDF22',
+              },
+            ],
+            next_cursor: 'bG1fNmIxOTM1NTRjNy4zMA',
+          },
+          error: { code: 11253, message: '应用无接口访问权限（白名单开放，需联系平台运营申请）' },
         },
       },
     },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members.get.html',
+    notes: '2026-09 起官方开放群成员管理接口，但文档标注「正在内邀接入中」，白名单开放（11253）。',
   },
 
   {
     name: 'get_group_member_info',
     title: '获取群成员信息',
-    summary: '按 QQ 号查询单个群成员的资料（名片、角色、头衔、禁言到期时间等）。',
+    summary: '查询单个群成员资料。野生侧按 QQ 号查（名片、角色、头衔、禁言到期时间等）；'
+      + '官方侧按 group_openid + member_openid 查（username / member_role / bot / joined_at / union_openid，'
+      + '文档标注「正在内邀接入中」，白名单开放，未获权限 11253）。',
     category: 'member',
-    scope: 'wild-only',
-    support: ['napcat', 'snowluma'],
+    scope: 'common',
+    support: ['napcat', 'snowluma', 'official'],
     risk: 'read',
     status: 'stable',
     readOnly: true,
-    alias: ['get_group_member_info'],
+    alias: ['get_group_member_info', '/v2/groups/{group_openid}/members/{member_openid}'],
     params: [
-      { key: 'group_id', label: '群号', type: 'number', idSpace: 'qq_number', required: true, sample: 123456 },
-      { key: 'user_id', label: '成员 QQ 号', type: 'number', idSpace: 'qq_number', required: true, sample: 10001 },
-      { key: 'no_cache', label: '不使用缓存', type: 'boolean', sample: false, desc: '为 true 时强制向服务端拉取' },
+      { key: 'group_id', label: '群号', type: 'number', idSpace: 'qq_number', required: true, only: ['napcat', 'snowluma'], sample: 123456 },
+      { key: 'user_id', label: '成员 QQ 号', type: 'number', idSpace: 'qq_number', required: true, only: ['napcat', 'snowluma'], sample: 10001 },
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', required: true, only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+      },
+      {
+        key: 'member_openid', label: '成员 openid', type: 'string', idSpace: 'openid', required: true, only: ['official'],
+        sample: '7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D',
+        desc: '取自群消息事件的 author.member_openid',
+      },
+      { key: 'no_cache', label: '不使用缓存', type: 'boolean', only: ['napcat', 'snowluma'], sample: false, desc: '为 true 时强制向服务端拉取' },
     ],
     impl: {
       napcat: { variants: { '*': { action: 'get_group_member_info' } } },
       snowluma: { variants: { '*': { action: 'get_group_member_info' } } },
+      official: {
+        variants: {
+          '*': {
+            verb: 'GET',
+            path: '/v2/groups/{group_openid}/members/{member_openid}',
+            notes: '官方 2026-09 开放群成员管理接口；当前文档标注「正在内邀接入中」，白名单机器人可用（11253）。'
+              + '响应：member_openid / username / member_role（member/owner/admin）/ bot / joined_at / union_openid',
+          },
+        },
+        requires: '官方接口白名单开放：未获权限返回 11253',
+      },
     },
     examples: {
       request: { group_id: 123456, user_id: 10001 },
@@ -93,7 +132,22 @@ export const memberEntries: ProxyApiEntry[] = [
         status: 'failed', retcode: 1200, data: null,
         message: '获取群成员信息失败: 该用户不在群内', wording: '获取群成员信息失败', echo: null,
       },
+      byProtocol: {
+        official: {
+          request: { group_openid: '9A0B0C1D2E3F4A6B8C0D1E3F5A7B9C2D', member_openid: '7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D' },
+          success: {
+            member_openid: '7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D',
+            username: '小明',
+            member_role: 'admin',
+            bot: false,
+            joined_at: '2025-08-20T09:15:00+08:00',
+            union_openid: 'B4C6D8E0F2A4B6C8D0E2F4A6B8C0D2E4',
+          },
+          error: { code: 11253, message: '应用无接口访问权限' },
+        },
+      },
     },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members_member_openid.get.html',
   },
 
   {
@@ -506,7 +560,9 @@ export const memberEntries: ProxyApiEntry[] = [
   {
     name: 'get_group_bot_state',
     title: '获取机器人群内状态',
-    summary: '查询机器人在指定群内的状态：群成员角色（owner/admin/member）、入群时间、主动推送开关与接收消息设置。可用于处置动作前核实自身身份。',
+    summary: '查询机器人在指定群内的状态：群成员角色（owner/admin/member）、入群时间、主动推送开关、接收消息设置'
+      + '以及管理员权限项（2026-12-11 新增 admin_permissions，固定 3 项：remove_member / recall_others_message / at_all_members）。'
+      + '可用于处置动作前核实自身身份与授权状态。',
     category: 'member',
     scope: 'official-only',
     support: ['official'],
@@ -538,6 +594,11 @@ export const memberEntries: ProxyApiEntry[] = [
           allow_proactive_msg: false,
           recv_msg_setting: 'only_mention',
           member_role: 'admin',
+          admin_permissions: [
+            { permission: 'remove_member', group_authorized: true },
+            { permission: 'recall_others_message', group_authorized: true },
+            { permission: 'at_all_members', group_authorized: false },
+          ],
         },
         message: '', wording: '', echo: null,
       },
@@ -554,12 +615,149 @@ export const memberEntries: ProxyApiEntry[] = [
             allow_proactive_msg: false,
             recv_msg_setting: 'only_mention',
             member_role: 'admin',
+            admin_permissions: [
+              { permission: 'remove_member', group_authorized: true },
+              { permission: 'recall_others_message', group_authorized: true },
+              { permission: 'at_all_members', group_authorized: false },
+            ],
           },
           error: { code: 11253, message: '应用无接口访问权限（该接口白名单开放，需联系平台运营申请）' },
         },
       },
     },
     docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_bot_state.get.html',
-    notes: '白名单开放接口（频率限制 30 QPM）：错误码 11253 表示应用未获接口权限，需联系平台运营申请。member_role：member-普通成员 / owner-群主 / admin-管理员。',
+    notes: '白名单开放接口（频率限制 30 QPS）：错误码 11253 表示应用未获接口权限，需联系平台运营申请。member_role：member-普通成员 / owner-群主 / admin-管理员。2026-12-11 起响应新增 admin_permissions（permission: remove_member / recall_others_message / at_all_members，group_authorized 表示群主是否授权）。',
+  },
+
+  {
+    name: 'remove_group_members',
+    title: '群成员批量移除（踢人）',
+    summary: '官方群聊批量移除群成员，单次最多 20 个 member_openid（2026-09-03 开放群成员管理接口族）。'
+      + '不可逆操作；需在开放平台为机器人打开「移除群成员」开关且群主授权，否则报 40103011 / 40103012。',
+    category: 'member',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'danger',
+    status: 'stable',
+    alias: ['/v2/groups/{group_openid}/batch_remove_members'],
+    params: [
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', required: true, only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', desc: '取自群消息事件的 group_openid',
+      },
+      {
+        key: 'member_openids', label: '待移除成员 openid 列表', type: 'array', idSpace: 'openid', required: true,
+        sample: ['7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D'], desc: '最多 20 个 member_openid',
+      },
+    ],
+    impl: {
+      official: {
+        variants: {
+          '*': { verb: 'POST', path: '/v2/groups/{group_openid}/batch_remove_members' },
+        },
+      },
+    },
+    examples: {
+      request: {
+        group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+        member_openids: ['7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D'],
+      },
+      success: { remove_members_result: 'success' },
+      error: { code: 40103011, message: '操作失败，机器人已关闭操作权限（需到开放平台 WEB 管理端打开「移除群成员」开关）' },
+    },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_batch_remove_members.post.html',
+    notes: '错误码：40103011 机器人侧未打开「移除群成员」开关；40103012 群主已关闭机器人操作权限。',
+  },
+
+  {
+    name: 'get_group_blacklist',
+    title: '查询群黑名单',
+    summary: '分页查询群黑名单（cursor + limit，默认 20 / 最大 100）。'
+      + '官方文档标注「正在内邀接入中」，仅白名单机器人可用（11253）。',
+    category: 'member',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'read',
+    status: 'experimental',
+    readOnly: true,
+    alias: ['/v2/groups/{group_openid}/member_blacklist'],
+    params: [
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', required: true, only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+      },
+      { key: 'cursor', label: '分页游标', type: 'string', sample: '', desc: '首次不传或传空串，后续传 next_cursor' },
+      { key: 'limit', label: '单页数量', type: 'number', sample: 20, desc: '默认 20，最大 100' },
+    ],
+    impl: {
+      official: {
+        variants: {
+          '*': { verb: 'GET', path: '/v2/groups/{group_openid}/member_blacklist' },
+        },
+      },
+    },
+    examples: {
+      request: { group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D', cursor: '', limit: 20 },
+      success: {
+        users: [
+          {
+            union_openid: '9F2E872045CCCC5948BEAF5B5FCCDF22',
+            member_openid: '7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D',
+            username: '阳光少年',
+            banned_at: '2025-07-01T10:30:00+08:00',
+            bot: false,
+          },
+        ],
+        next_cursor: '',
+      },
+      error: { code: 11253, message: '应用无接口访问权限' },
+    },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_member_blacklist.get.html',
+    notes: '白名单开放（11253）；限频 30 QPM。',
+  },
+
+  {
+    name: 'operate_group_blacklist',
+    title: '操作群黑名单',
+    summary: '把用户加入 / 移出群黑名单（op=add / del，member_openids 单次最多 20 个）。'
+      + '目标用户在群中时无法加入黑名单；官方文档标注「正在内邀接入中」，白名单开放（11253）。',
+    category: 'member',
+    scope: 'official-only',
+    support: ['official'],
+    risk: 'write',
+    status: 'experimental',
+    alias: ['/v2/groups/{group_openid}/member_blacklist'],
+    params: [
+      {
+        key: 'group_openid', label: '群 openid', type: 'string', idSpace: 'group_openid', required: true, only: ['official'],
+        sample: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+      },
+      {
+        key: 'op', label: '操作类型', type: 'string', required: true, sample: 'add',
+        desc: 'add=加入黑名单 / del=移出黑名单',
+      },
+      {
+        key: 'member_openids', label: '目标成员 openid 列表', type: 'array', idSpace: 'openid', required: true,
+        sample: ['7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D'], desc: '单次最多 20 个',
+      },
+    ],
+    impl: {
+      official: {
+        variants: {
+          '*': { verb: 'POST', path: '/v2/groups/{group_openid}/member_blacklist' },
+        },
+      },
+    },
+    examples: {
+      request: {
+        group_openid: '9A0B0C1D2E3F4A5B6C7D8E9F0A1B2C3D',
+        op: 'add',
+        member_openids: ['7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D'],
+      },
+      success: { fail_openids: [] },
+      error: { code: 11253, message: '应用无接口访问权限' },
+    },
+    docUrl: 'https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_member_blacklist.post.html',
+    notes: '白名单开放（11253）；限频 60 QPM。',
   },
 ];

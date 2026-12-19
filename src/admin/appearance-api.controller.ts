@@ -58,9 +58,18 @@ export class AppearanceApiController {
     return { ok: true, appearance: appearanceService.getState() };
   }
 
+  /**
+   * 恢复默认外观。
+   * - 不传 sections（或不是数组）：整份外观回出厂，兼容旧调用方；
+   * - 传 sections（节点 key 数组）：只重置所选节点，其余字段保持原值。
+   */
   @Post('reset')
-  resetAppearance() {
-    return { ok: true, appearance: appearanceService.reset() };
+  resetAppearance(@Body() body: { sections?: unknown } = {}) {
+    const sections = body?.sections;
+    if (sections === undefined) {
+      return { ok: true, appearance: appearanceService.reset() };
+    }
+    return { ok: true, appearance: appearanceService.resetSections(sections) };
   }
 
   /** 自定义标题名（手机置顶栏 / 电脑侧边栏顶部品牌字）：登录会话可改，公开只读接口顺带下发 */

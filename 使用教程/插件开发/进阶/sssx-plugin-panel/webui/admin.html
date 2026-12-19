@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>后台面板示例 · 经典 HTML 页面</title>
+  <style>
+    :root { color-scheme: light; --bg: #f4f7f9; --card: #ffffff; --text: #1f2937; --muted: #64748b; --line: #e2e8f0; --accent: #0f766e; --accent-soft: #ccfbf1; --danger: #b91c1c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+    h1 { margin: 0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 12px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; box-shadow: 0 6px 20px rgba(15, 23, 42, .04); }
+    .card h2 { margin: 0 0 12px; font-size: 15px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .stat { background: var(--bg); border-radius: 8px; padding: 10px 12px; }
+    .stat b { display: block; font-size: 18px; }
+    .stat span { color: var(--muted); font-size: 12px; }
+    label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+    input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: var(--text); background: #fff; }
+    textarea { resize: vertical; min-height: 84px; }
+    .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+    button { border: 1px solid transparent; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; background: var(--accent); color: #fff; }
+    button.secondary { background: #fff; color: var(--text); border-color: var(--line); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+    .check input { width: auto; }
+    .toast { min-height: 20px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .toast.err { color: var(--danger); }
+    .hooks { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+    .hooks li { background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+    .hooks code { color: var(--accent); }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>后台面板示例</h1>
+        <div class="sub" id="meta">加载中…</div>
+      </div>
+      <button class="secondary" id="refresh">刷新状态</button>
+    </header>
+
+    <section class="card">
+      <h2>运行状态</h2>
+      <div class="grid" id="stats"></div>
+    </section>
+
+    <section class="card">
+      <h2>插件配置（保存后立即生效，不重载插件）</h2>
+      <form id="config-form" class="form">
+        <label class="check"><input type="checkbox" id="enableReply" /> 启用消息回复</label>
+        <label>欢迎语 <input id="welcomeText" type="text" /></label>
+        <label>回复前缀 <input id="replyPrefix" type="text" placeholder="留空则不加前缀" /></label>
+        <label>回复冷却（毫秒） <input id="cooldownMs" type="number" min="0" step="100" /></label>
+        <label>主动发送目标类型
+          <select id="targetType">
+            <option value="group">群聊 / 频道</option>
+            <option value="private">私聊</option>
+          </select>
+        </label>
+        <label>主动发送目标 ID <input id="targetId" type="text" placeholder="OneBot 填群号 / QQ 号；官方填 openid" /></label>
+      </form>
+      <div class="row">
+        <button id="save-config">保存配置</button>
+        <button class="secondary" id="reload-config">重新读取</button>
+      </div>
+      <div class="toast" id="config-msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>主动发送测试</h2>
+      <div class="form">
+        <label>消息文字（发到上面配置的目标） <input id="say-text" type="text" placeholder="输入要发送的文字" /></label>
+      </div>
+      <div class="row">
+        <button id="say-btn">发送</button>
+      </div>
+      <div class="toast" id="say-msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>免登录 webhook 最近记录</h2>
+      <ul class="hooks" id="hooks"><li class="muted">还没有记录。外部 POST 到 /plugin/sssx-plugin-panel/api/hook 试试。</li></ul>
+    </section>
+
+    <div class="sub">页面地址：<code id="page-url"></code> · 本页为 <code>webui/admin.html</code> 经典 HTML 后台，远程 React 模块加载失败时的回退页面。</div>
+  </div>
+
+  <script>
+    (function () {
+      var pluginId = window.__KAKAKE_PLUGIN_ID__ || 'sssx-plugin-panel';
+      var account = window.__KAKAKE_PLUGIN_ACCOUNT__ || '';
+      var API = account
+        ? '/api/Plugin/ext/' + encodeURIComponent(pluginId) + '/a/' + encodeURIComponent(account)
+        : '/api/Plugin/ext/' + encodeURIComponent(pluginId);
+      document.getElementById('page-url').textContent = location.pathname;
+      document.getElementById('meta').textContent = pluginId + (account ? ' @ ' + account : ' · 无账号层');
+
+      function el(id) { return document.getElementById(id); }
+      function setMsg(id, text, isErr) {
+        var node = el(id);
+        node.textContent = text || '';
+        node.className = 'toast' + (isErr ? ' err' : '');
+      }
+      async function api(path, options) {
+        var res = await fetch(API + path, Object.assign({
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+        }, options || {}));
+        var data = null;
+        try { data = await res.json(); } catch (_) { data = null; }
+        if (!res.ok || !data || data.code !== 0) {
+          throw new Error((data && data.message) || ('HTTP ' + res.status));
+        }
+        return data;
+      }
+      function fmtDuration(ms) {
+        var s = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+        var h = Math.floor(s / 3600); s %= 3600;
+        var m = Math.floor(s / 60); s %= 60;
+        return (h ? h + ' 小时 ' : '') + (m ? m + ' 分钟 ' : '') + s + ' 秒';
+      }
+      function field(id) { return el(id); }
+      function fillConfig(cfg) {
+        cfg = cfg || {};
+        field('enableReply').checked = !!cfg.enableReply;
+        field('welcomeText').value = cfg.welcomeText || '';
+        field('replyPrefix').value = cfg.replyPrefix || '';
+        field('cooldownMs').value = cfg.cooldownMs == null ? 3000 : cfg.cooldownMs;
+        field('targetType').value = cfg.targetType === 'private' ? 'private' : 'group';
+        field('targetId').value = cfg.targetId || '';
+      }
+      function collectConfig() {
+        return {
+          enableReply: field('enableReply').checked,
+          welcomeText: field('welcomeText').value,
+          replyPrefix: field('replyPrefix').value,
+          cooldownMs: Math.max(0, Number(field('cooldownMs').value) || 0),
+          targetType: field('targetType').value,
+          targetId: field('targetId').value.trim(),
+        };
+      }
+      function renderStats(payload) {
+        var s = payload.stats || {};
+        var items = [
+          ['当前协议模式', payload.ob11Mode || '-'],
+          ['连接 ID', payload.connectionId || '-'],
+          ['已运行', fmtDuration(payload.uptimeMs)],
+          ['收到消息', s.messages || 0],
+          ['已回复', s.replies || 0],
+          ['路由被调', s.apiCalls || 0],
+        ];
+        el('stats').innerHTML = items.map(function (it) {
+          return '<div class="stat"><b>' + String(it[1]).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }) + '</b><span>' + it[0] + '</span></div>';
+        }).join('');
+      }
+      async function loadAll() {
+        try {
+          var stats = await api('/stats');
+          renderStats(stats.data || {});
+          fillConfig((stats.data || {}).config || {});
+          var hooks = await api('/hooks');
+          renderHooks(hooks.data || []);
+          setMsg('config-msg', '已读取最新状态与配置');
+        } catch (e) {
+          setMsg('config-msg', '读取失败：' + e.message, true);
+        }
+      }
+      function renderHooks(list) {
+        if (!list.length) {
+          el('hooks').innerHTML = '<li class="muted">还没有记录。外部 POST 到 /plugin/' + pluginId + '/api/hook 试试。</li>';
+          return;
+        }
+        el('hooks').innerHTML = list.map(function (item) {
+          var body = JSON.stringify(item.body == null ? null : item.body);
+          return '<li><code>' + String(item.at || '') + '</code> · UA: ' + (String(item.ua || '').slice(0, 80) || '-') + '<br/>body: ' + body.replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }) + '</li>';
+        }).join('');
+      }
+      el('refresh').addEventListener('click', loadAll);
+      el('reload-config').addEventListener('click', async function () {
+        try {
+          var res = await api('/stats');
+          fillConfig((res.data || {}).config || {});
+          setMsg('config-msg', '已重新读取配置');
+        } catch (e) { setMsg('config-msg', '读取失败：' + e.message, true); }
+      });
+      el('save-config').addEventListener('click', async function () {
+        var btn = el('save-config');
+        btn.disabled = true;
+        try {
+          var res = await api('/config', { method: 'POST', body: JSON.stringify(collectConfig()) });
+          fillConfig(res.data || collectConfig());
+          setMsg('config-msg', '配置已保存并立即生效');
+        } catch (e) {
+          setMsg('config-msg', '保存失败：' + e.message, true);
+        } finally { btn.disabled = false; }
+      });
+      el('say-btn').addEventListener('click', async function () {
+        var btn = el('say-btn');
+        var text = el('say-text').value.trim();
+        if (!text) { setMsg('say-msg', '先输入要发送的文字', true); return; }
+        btn.disabled = true;
+        try {
+          await api('/say', { method: 'POST', body: JSON.stringify({ text: text }) });
+          setMsg('say-msg', '已发送：' + text);
+        } catch (e) {
+          setMsg('say-msg', '发送失败：' + e.message, true);
+        } finally { btn.disabled = false; }
+      });
+      loadAll();
+    })();
+  </script>
+</body>
+</html>

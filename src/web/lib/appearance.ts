@@ -167,6 +167,14 @@ export interface AppearanceState extends AppearanceSettings {
   watermarkText: string;
 }
 
+/** 设置页「恢复默认」可按节点选择的重置分组（与后端 AppearanceResetSection 一一对应） */
+export type AppearanceResetSection =
+  | 'title' | 'panel' | 'background' | 'palette' | 'cursor' | 'watermark' | 'preset';
+
+export const APPEARANCE_RESET_SECTIONS: readonly AppearanceResetSection[] = [
+  'title', 'panel', 'background', 'palette', 'cursor', 'watermark', 'preset',
+];
+
 /**
  * 背景预设：在没有自定义背景时，用来替换整片氛围底的程序化背景。
  * - default 出厂默认：沿用 CSS 渐变氛围底（历来就是这个样子）

@@ -37,15 +37,20 @@ async function replyQuotingUser(ctx, event, text) {
   if (event.group_openid) {
     return ctx.actions.call(`/v2/groups/${event.group_openid}/messages`, body);
   }
-  const openid = event.author && (event.author.user_openid || event.author.member_openid);
-  if (openid) return ctx.actions.call(`/v2/users/${openid}/messages`, body);
+  // 单聊只认 C2C 事件的 author.user_openid，不能拿 member_openid 兜底
+  if (String(event?.t || '').startsWith('C2C')) {
+    const openid = event.author?.user_openid;
+    if (openid) return ctx.actions.call(`/v2/users/${openid}/messages`, body);
+  }
+  return undefined;
 }
 
 // ========== 场景二：引用「机器人自己刚发的那条消息」==========
 async function sendThenQuoteSelf(ctx, event, firstText, secondText) {
+  const isC2C = String(event?.t || '').startsWith('C2C');
   const path = event.group_openid
     ? `/v2/groups/${event.group_openid}/messages`
-    : `/v2/users/${event.author.user_openid || event.author.member_openid}/messages`;
+    : `/v2/users/${isC2C ? event.author?.user_openid || '' : ''}/messages`;
 
   // 第一条：普通发送
   const resp = await ctx.actions.call(path, {
@@ -80,8 +85,12 @@ async function replyQuotingQuoted(ctx, event, text) {
   if (event.group_openid) {
     return ctx.actions.call(`/v2/groups/${event.group_openid}/messages`, body);
   }
-  const openid = event.author && (event.author.user_openid || event.author.member_openid);
-  if (openid) return ctx.actions.call(`/v2/users/${openid}/messages`, body);
+  // 单聊只认 C2C 事件的 author.user_openid，不能拿 member_openid 兜底
+  if (String(event?.t || '').startsWith('C2C')) {
+    const openid = event.author?.user_openid;
+    if (openid) return ctx.actions.call(`/v2/users/${openid}/messages`, body);
+  }
+  return undefined;
 }
 
 module.exports = { readExt, replyQuotingUser, sendThenQuoteSelf, replyQuotingQuoted };

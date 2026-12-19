@@ -1,7 +1,7 @@
 # Telegram Bot 接入教程（咔咔珂）
 
 > 适用：咔咔珂（kakake）`type: 'telegram'` 连接，显示名 **Telegram Bot**。
-> 本文对应的 Bot API 版本：**10.4（2026-11-09）**。涉及新增能力（Rich Messages、Ephemeral Messages、Widgets、`sendMessageDraft` 等）时，参数以 Telegram 官方 Bot API 文档为准，框架侧只负责把方法名与参数透传过去。
+> 本文对应的 Bot API 版本：**10.4**。涉及 Rich Messages、Ephemeral Messages、Widgets、`sendMessageDraft` 等能力时，参数以 Telegram 官方 Bot API 文档为准，框架侧只负责把方法名与参数透传过去。
 >
 > 读完本文你应该能：建好机器人、按自己环境选对一种对接方式、把消息收发跑通、写出第一个 `TG-plugin-` 插件、并对照排错清单自行定位绝大多数问题。
 
@@ -1029,7 +1029,7 @@ export async function plugin_onmessage(ctx, event) {
 
 ## 15. Bot API 10.x 新能力与在本框架里怎么调
 
-当前 Bot API 版本 **10.4（2026-11-09）**，带来一批新能力：
+当前 Bot API 版本 **10.4**，常用能力：
 
 | 能力 | 说明 | 框架里怎么调 |
 |------|------|--------------|
@@ -1367,7 +1367,7 @@ export async function plugin_cleanup() {
 | `callback_data` | 最长 64 字节 |
 | 命令用户名后缀 | `/cmd@bot`，解析时要剥 |
 | MarkdownV2 | 需转义 `_ * [ ] ( ) ~ \` > # + - = \| { } . !` |
-| 当前 Bot API | **10.4（2026-11-09）** |
+| 当前 Bot API | **10.4** |
 
 ---
 

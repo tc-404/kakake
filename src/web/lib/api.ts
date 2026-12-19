@@ -25,6 +25,7 @@ import type {
 import type {
   AppearanceSettings,
   AppearanceState,
+  AppearanceResetSection,
   BackgroundFit,
   BackgroundOrientation,
   BackgroundPreset,
@@ -850,9 +851,13 @@ export const api = {
           body: JSON.stringify({ preset }),
         },
       ),
-    reset: () =>
+    /** 恢复默认：不传 sections 时整份回出厂；传节点数组只重置所选节点 */
+    reset: (sections?: AppearanceResetSection[]) =>
       request<{ ok: boolean; appearance: AppearanceState }>('/api/appearance/reset', {
         method: 'POST',
+        ...(sections
+          ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sections }) }
+          : {}),
       }),
     /**
      * 背景图上传。用 XHR 而不是 fetch：只有 XHR 的 upload.onprogress
@@ -1813,6 +1818,7 @@ export const api = {
             dir: string;
             guide: string;
             guideMarkdown: string;
+            canReplicate?: boolean;
             files: Array<{
               path: string;
               title: string;
@@ -1824,6 +1830,22 @@ export const api = {
           }>;
         };
       }>('/api/tutorials/plugin-dev'),
+
+    /** 把插件开发教程自带的示例插件复刻到 plugins/（同名时自动追加 _1 / _2…） */
+    replicatePluginDev: (trackId: string) =>
+      request<{
+        code: number;
+        message: string;
+        data: {
+          pluginId: string;
+          kind: string;
+          installPath: string;
+          registered: boolean;
+        };
+      }>(`/api/tutorials/plugin-dev/${encodeURIComponent(trackId)}/replicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      }),
   },
 
   /**

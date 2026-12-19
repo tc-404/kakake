@@ -29,7 +29,7 @@ description: 咔咔珂（kakake）插件开发与框架答疑技能，自带完�
 2. **在线 GitHub**（仓库 `github.com/tc-404/kakake`，默认分支 `main`）：
    - `https://raw.githubusercontent.com/tc-404/kakake/main/README.md`
    - `https://raw.githubusercontent.com/tc-404/kakake/main/使用教程/连接教程.txt`（中文路径需 URL 编码）
-   - 插件开发教程：`.../main/使用教程/插件开发/前言.md`、`GF-官方机器人/说明.md`、`SS-双生插件/说明.md`、`KZ-扩展插件/说明.md`、`TG-Telegram机器人/说明.md`、`进阶/kakake-plugin-panel/index.mjs`
+   - 插件开发教程：`.../main/使用教程/插件开发/前言.md`、`GF-官方机器人/说明.md`、`SS-双生插件/说明.md`、`KZ-扩展插件/说明.md`、`TG-Telegram机器人/说明.md`、`进阶/sssx-plugin-panel/index.mjs`
    - Telegram Bot 完整接入：`.../main/使用教程/Telegram Bot 接入教程.md`
 3. **纯内置知识**：本文件 §5~§8 已内嵌五套协议的事件结构、常用接口、发送形态与高频坑，**不查任何外部资料也能写出能跑的插件**。
 
@@ -37,7 +37,7 @@ description: 咔咔珂（kakake）插件开发与框架答疑技能，自带完�
 
 ## 1. 七种插件前缀与协议兼容（硬规则）
 
-插件类型按**目录名前缀**区分，写错前缀框架认不出来（大小写敏感）：
+插件类型按**目录名前缀**区分，写错前缀框架认不出来（`TG-plugin-` 识别不区分大小写，见下）：
 
 | 前缀             | 协议                                  | 事件特征                                                  | 发送特征                                                   |
 | -------------- | ----------------------------------- | ----------------------------------------------------- | ------------------------------------------------------ |
@@ -49,7 +49,7 @@ description: 咔咔珂（kakake）插件开发与框架答疑技能，自带完�
 | `TG-plugin-`   | Telegram Bot（Bot API）               | `event.telegram === true`，`frameworkEnv.protocol === 'telegram'` | `actions.call('sendMessage', { chat_id, text })` 等原生 Bot API 方法名 |
 | `kz-plugin-`   | **扩展**：不绑任何连接                       | **不接事件**（`plugin_onevent`/`plugin_onmessage` 永不调用）    | **不能发消息**（`actions.call` 抛错、`kakake_api` 为 undefined）   |
 
-注意：`sssx-` 与 `ss-` 是两个家族。写 `ss-plugin-hello` 会被判成 KOOK 插件；双生必须写全 `sssx-plugin-`。`TG-plugin-` 大小写敏感，写成 `tg-plugin-hello` 不会被识别；它的 kind 是 `'tg'`，账号隔离键为 `telegramBotUserId`。zip 导入时框架按包名前缀自动识别类型，旧前缀 `napcat-plugin-` 会自动改成 `kakake-`。
+注意：`sssx-` 与 `ss-` 是两个家族。双生必须写全 `sssx-plugin-`；`ss-plugin-hello`（全小写 `ss-plugin-`）会被判成 KOOK 插件，而 `sssx-hello`、`SS-plugin-hello` 直接放 `plugins/` 不会被任何管理器识别（`ss-plugin-` 前缀区分大小写；`SS-plugin-hello` 只在 zip 导入时经 `toSsPluginDirName` 规范成 `ss-plugin-hello` 才会被判成 KOOK）。`TG-plugin-` 识别**不区分大小写**：`tg-plugin-hello`、`TGPlugin-hello`、`TG_plugin-hello`、`tgbot-plugin-hello` 都能识别并自动规范为 `TG-plugin-*`；它的 kind 是 `'tg'`，账号隔离键为 `telegramBotUserId`。zip 导入时框架按包名前缀自动识别类型，旧前缀 `napcat-plugin-` 会自动改成 `kakake-`。
 
 **扩展插件（`kz-plugin-`）的硬规则**：
 - 只有**总开关**（`data/kz-plugins.json`），没有连接级子开关，连接面板里不会列出它；
@@ -230,8 +230,8 @@ async function sendText(ctx, params) {
 | `message_type`                  | 收侧类型：`0` 文本 / `3` 卡片（看 `ark_data`）/ `103` 引用（看 `msg_elements[].content`）                                                                                               |
 | `attachments[]`                 | 附件；`content_type` 是 `image/jpeg`/`video/mp4`/`voice`/`file`，**判断用 `startsWith('image')` 不是 `=== 'image'`**；语音带 `voice_wav_url` 与 ASR 文本 `asr_refer_text`；`url` 有时效尽快下载 |
 | `author.member_openid`          | 群内用户标识（**只在群聊有效**）；单聊用 `author.user_openid`；`member_role`：`owner`/`admin`/`member`                                                                                     |
-| `author.member_nickname` / `author.avatar` | 群内昵称 / 头像 URL（2026-11-16 新增）；展示名取 `member_nickname \|\| username`                                                                                                     |
-| `union_group_openid`            | 跨应用群标识（2026-11-16 新增，绑定三方应用时有效）；**发消息仍用 `group_openid`**                                                                                                              |
+| `author.member_nickname` / `author.avatar` | 群内昵称 / 头像 URL；展示名取 `member_nickname \|\| username` |
+| `union_group_openid`            | 跨应用群标识（绑定三方应用时有效）；**发消息仍用 `group_openid`** |
 | `mentions[]`                    | @ 的其他人（不含机器人自己）；`scope === 'all'` 表示 **@全体成员**，`is_you` 表示 @ 的是本机器人                                                                                                      |
 | `message_scene.ext` 的 `msg_idx` | 本条消息引用索引，**官方会重复推送，必须用它（或 `id`）去重**；引用回复用它当 `message_reference.message_id`                                                                                             |
 | openid 特性                       | 与 AppID 绑定、拿不到真实 QQ 号；A 机器人的 openid 给 B 用会报错                                                                                                                           |
@@ -256,26 +256,31 @@ await ctx.actions.call(`/interactions/${event.id}`, { __method: 'PUT', code: 0 }
 // 撤回（官方支持撤回；>2 分钟不可撤；普通成员只能撤自己的）
 await ctx.actions.call(`/v2/groups/${g}/messages/${sentId}`, { __method: 'DELETE' });
 
-// 群管理（2026 年陆续开放，不再是「官方没有」）
+// 群管理（常用接口）
 await ctx.actions.call(`/v2/groups/${g}/restrict_chat_setting`, { members: [{ op: 'add', member_openid, mute_expire_at }] }); // 禁言，≤30 天
 await ctx.actions.call(`/v2/groups/${g}/batch_remove_members`, { member_openids: [member_openid] }); // 踢人，≤20 个，需开放平台+群内两处权限
 // 仍然没有：改群名片 / 改群名 / 全员禁言 / 设管理员
 
-// 查用户资料（2026-11-16 新增；必须好友，否则 40184001）
+// 查用户资料（必须好友，否则 40184001）
 await ctx.actions.call(`/v2/users/${openid}/info`, { __method: 'GET' }); // { username, avatar, allow_proactive_msg }
 
 // 流式发送（单聊专属）：首片响应 id 即 stream_msg_id，后续分片带上、index 递增，input_state=10 收尾
 await ctx.actions.call(`/v2/users/${openid}/stream_messages`, { input_mode: 'append', input_state: 1, index: 0, content_type: 'markdown', content_raw: '…', msg_id: event.id, msg_seq: n });
+
+// 单聊自动建议（仅单聊文本 msg_type=0 / Markdown msg_type=2 与 stream_messages）：最多 3 条、每条 ≤20 汉字
+await ctx.actions.call(`/v2/users/${openid}/messages`, { content, msg_type: 0, msg_id: event.id, msg_seq: n, suggest_prompt: [{ text: '查功能列表' }] });
 ```
+
+> QQ 官方接口参数与最新变更以开放平台文档为准：接口索引 <https://bot.q.qq.com/wiki/develop/api-v2/autogen/>、变更记录 <https://bot.q.qq.com/wiki/develop/api-v2/changelog.html>、管理端 <https://q.qq.com/>。完整 GF 手册见 [`GF-官方机器人/说明.md`](./GF-官方机器人/说明.md)。
 
 
 发送侧 `msg_type`：`0` 文本 / `2` Markdown / `6` 输入中（**仅单聊**）/ `7` 富媒体 / `8` 图文卡片（`card.type='tuwen'`）；流式另走 `/v2/users/{openid}/stream_messages`（仅单聊）。上传 `file_type`：`1` 图 / `2` 视频 / `3` 语音(silk) / `4` 文件。
 
 ### 6.4 被动/主动消息与高频错误码
 
-- **被动窗口**（2026-11-17 起）：群聊 `msg_id` **60 分钟**内最多回 **5** 次（机器人开发者是该群群主/管理员时 **50** 次）；单聊 60 分钟最多 **4** 次。群消息的 `msg_id` 也能拿去发**单聊**（需好友关系，与群内回复**共用**次数）。超限 → `40034005`/`40034128`。
+- **被动窗口**：群聊 `msg_id` **60 分钟**内最多回 **5** 次（机器人开发者是该群群主/管理员时 **50** 次）；单聊 60 分钟最多 **4** 次。群消息的 `msg_id` 也能拿去发**单聊**（需好友关系，与群内回复**共用**次数）。超限 → `40034005`/`40034128`。
 - **`msg_seq` 必须递增**（不填默认 1，连发两条不带 seq 第二条必失败）→ 去重报 `40054005`。封装 `nextSeq(msgId)` 计数（带 Map 上限裁剪）。
-- 凭证互斥：`msg_id`（消息事件）与 `event_id`（仅 `INTERACTION_CREATE`/`GROUP_ADD_ROBOT`/`GROUP_MSG_RECEIVE`/`C2C_MSG_RECEIVE`/`FRIEND_ADD` 等事件的顶层 `id`）二选一。
+- 凭证互斥：`msg_id`（消息事件）与 `event_id`（仅 `INTERACTION_CREATE`/`GROUP_ADD_ROBOT`/`GROUP_BOT_RECV_SCOPE_CHANGE`/`C2C_MSG_RECEIVE`/`FRIEND_ADD` 等事件的顶层 `id`）二选一；`GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` 已停用，统一用 `GROUP_BOT_RECV_SCOPE_CHANGE`。
 - 主动消息受严格频控（未认证单聊 5 qps & 30 qpm、群 30 qpm；单关系 20 qpm）；无权限 → `40034105`。
 - 其它高频码：`40034100` 超频控 / `40034006` 内容违规 / `40054013` 用户拒收 / `40054007·40054018` 消息过长 / `304080` file_info 无效 / `850019` 格式不支持 / `40064004` 超撤回时限 / `40103011·40103012` 移除成员权限未开 / `40184001` 无好友关系 / `50003` 非群管理员 / `40007` 流式前缀被改 / Gateway `4014` = intents 无权限。
 
@@ -331,7 +336,7 @@ async function plugin_onmessage(ctx, event) {
 
 完整教程：[`TG-Telegram机器人/说明.md`](./TG-Telegram机器人/说明.md) 与 [`使用教程/Telegram Bot 接入教程.md`](<../Telegram Bot 接入教程.md>)。示例插件 `TG-Telegram机器人/TG-plugin-hello/`。
 
-- **前缀 / 归属**：目录名必须 `TG-plugin-`（大小写敏感），kind `'tg'`，只挂 Telegram Bot 连接；`frameworkEnv.protocol === 'telegram'`、`frameworkEnv.ob11Mode === 'telegram-bot-api'`。事件通道 `telegram/event`，动作回执 `telegram/action_result`。
+- **前缀 / 归属**：规范目录名为 `TG-plugin-`，识别**不区分大小写**并能自动规范别名（`tg-plugin-*` / `TGPlugin-*` / `TG_plugin-*` / `tgbot-plugin-*` → `TG-plugin-*`）；kind `'tg'`，只挂 Telegram Bot 连接；`frameworkEnv.protocol === 'telegram'`、`frameworkEnv.ob11Mode === 'telegram-bot-api'`。事件通道 `telegram/event`，动作回执 `telegram/action_result`。
 - **认协议**：事件对象带 `telegram: true` 标记（`event.telegram === true`），与 KOOK 的 `event.kook`、微信的 `event.weixin_bot` 同一套约定；判协议优先用 `frameworkEnv.protocol`。
 - **事件形状（重点）**：框架把 Telegram **Update** 规范化成 **OneBot v11 风格**事件对象，并把整个原生 Update 原样保留在 `raw`。`plugin_onevent` 收**所有** Update，`plugin_onmessage` 只收消息类（`post_type === 'message'`）；动作回执（`telegram/action_result`）**不进** `plugin_onmessage`。
   - 消息类：`post_type` / `message_type`（`private`|`group`|`channel`）/ `chat_id` / `message_id` / `user_id` / `group_id` / **`raw_message`（纯文本字符串）** / **`message`（OneBot 风格段数组）** / `sender`（= 原生 `from`）/ `chat`；
@@ -359,7 +364,7 @@ async function plugin_onmessage(ctx, event) {
   3. 429 按响应 `retry_after` 秒数退避（单聊约 1 条/秒、群 20 条/分钟、广播约 30 条/秒）；
   4. 401 token 错 / 409 webhook 与 polling 冲突（切回轮询前先 `deleteWebhook`）；
   5. Bot-to-Bot 要 `if (sender?.is_bot) return;` 防循环；重复发图复用 `file_id` 别重传；官方服务器上传 50MB / 下载 20MB，更大的走本地 Bot API Server（`getFile` 的 `file_path` 会是本地绝对路径）。
-- **10.x**：Bot API **10.4（2026-11-09）** 的 Rich Messages / Ephemeral Messages / Widgets / `sendMessageDraft` 流式草稿直接按方法名透传即可；Guest Mode / Managed Bots 是 BotFather 账号级开关，代码里硬开不了。
+- **10.x**：Bot API **10.4** 的 Rich Messages / Ephemeral Messages / Widgets / `sendMessageDraft` 流式草稿直接按方法名透传即可；Guest Mode / Managed Bots 是 BotFather 账号级开关，代码里硬开不了。
 
 ## 9. 插件配置 vs WebUI 控制台（两个独立功能，不可混淆）
 
@@ -407,19 +412,19 @@ ctx.router.page({
 - handler 签名 `(req, res, next)`，res 有 `status().type().json().send().setHeader().sendFile().redirect()`。
 - 双生插件的 WebUI 与单协议完全一致；后台地址按「插件 ID + 账号」生成，两个协议账号各自独立后台、各自看各自的数据。
 
-## 10. 交付物（写完插件逐项核对，缺一不可）
+## 10. 交付物（写完插件逐项核对；缺失只会降级显示/缺说明，不影响加载）
 
 产物目录结构：
 
 ```text
 plugins/<前缀插件目录名>/
-  package.json   # 必须有：name（与目录名一致）、version、description、main、type
-  plugin.json    # 必须有：displayName（中文名）、version、description、entry（manifest）
+  package.json   # 建议附带：name（与目录名一致）、version、description、main、type
+  plugin.json    # 建议附带：displayName（中文名）、version、description、entry（manifest）
   index.mjs / index.js / 产物
-  插件文档.md     # 必须有：说明书。控制台插件列表的「查看说明」按钮渲染这份 Markdown，写清用法、配置项说明、常见问题
+  插件文档.md     # 可选但强烈推荐：说明书。控制台插件列表的「查看说明」按钮渲染这份 Markdown，写清用法、配置项说明、常见问题
 ```
 
-- **两个 JSON 与插件文档.md 是必交物**——缺了插件虽能跑，但控制台只显示文件夹名，没有中文名、简介、版本号，用户也看不到说明书。
+- **真正影响加载的硬性要求只有入口导出 `plugin_init`**。两个 JSON 与 `插件文档.md` 建议都带上，但都不是加载必需：缺两个 JSON 插件虽能跑，控制台只显示文件夹名、没有中文名/简介/版本号；缺 `插件文档.md` 则控制台没有「查看说明」按钮。核心示例（如各轨 `hello`）应附齐作为示范。
 - 控制台显示的插件名按顺序取第一个有值的：`plugin.json` 的 `displayName` → `package.json` 的 `plugin` → `package.json` 的 `name` → `plugin.json` 的 `name` → 文件夹名；简介取 `description`，版本号取 `version`。
 - 插件 ID 恒为**文件夹名**，不会被 JSON 里的 `name` 覆盖；改名要动四处：文件夹名、`plugin.json.displayName`、`package.json.plugin`、两个 JSON 的 `name`（zip 导入时宿主会把 `name` 写成插件 ID，与文件夹名保持一致最省事）。
 - 入口查找顺序：`plugin.json.entry` → `package.json.main` → `index.mjs` → `index.js` → `index.cjs` → `main.mjs` → `main.js` → `main.cjs`。
@@ -459,8 +464,8 @@ plugins/<前缀插件目录名>/
 - [ ] 按 §0.1 确认宿主版本（决定 §2 分支；拿不到默认按 ≥ 0.6.6 并留原生兜底）
 - [ ] 按第 4 节顺序问完：协议 → 双生？（仅官方/野生）→ 接口代理？（Telegram 跳过）→ 语法
 - [ ] 问清是否要：插件配置 / WebUI 控制台（可同时、其一、都不要）
-- [ ] 目录前缀与协议匹配（Telegram = `TG-plugin-`，大小写敏感）；插件 ID = 文件夹名
-- [ ] 交付齐全：`package.json` + `plugin.json`（名字/简介/版本号靠它们显示）+ `插件文档.md`（说明书，缺了控制台不出「查看说明」）
+- [ ] 目录前缀与协议匹配（Telegram 推荐写作 `TG-plugin-`，识别不区分大小写并自动规范；其它前缀按各自规则）；插件 ID = 文件夹名
+- [ ] 建议交付齐全：`package.json` + `plugin.json`（名字/简介/版本号靠它们显示）+ `插件文档.md`（说明书，缺了控制台不出「查看说明」）
 - [ ] 官方侧：两个群消息事件名都接、`/g` 剥 @、`nextSeq` 递增、被动带 `msg_id`、openid 分群单聊、`msg_idx` 去重
 - [ ] Telegram 侧：认 `event.telegram === true`、发消息用 `actions.call('sendMessage', { chat_id, text })`、`callback_query` 放 `plugin_onevent` 并先 ACK、防 `from.is_bot`、指令剥 `/cmd@bot`、MarkdownV2 转义
 - [ ] WebUI 走 `ctx.router.page` 或 `package.json` 的 `webui`/`webuiModule`，公开路由不放敏感数据

@@ -1,6 +1,6 @@
 {
   "source": "NapCatQQ/packages/napcat-onebot/action (router.ts ActionName + handler payloadSchema)",
-  "fetchedAt": "2026-11-14",
+  "fetchedAt": "2026-12-19",
   "actionCount": 180,
   "unimplementedActions": [
     ".get_word_slices",

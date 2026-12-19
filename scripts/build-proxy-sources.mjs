@@ -567,7 +567,7 @@ function extractTableApis(src, file, root, sink) {
 }
 
 /**
- * 官方 2026-08-10 / 08-12 / 10-21（含 09-16 分享链接字段修正）新增接口。
+ * 官方 2026-08-10 至 2026-12-18 新增 / 变更接口。
  *
  * 这些页面都在官方 wiki 的 `autogen/api/` 下，而本地 `_botdocs` 快照来自
  * bot-docs 仓库的旧式 markdown 目录（`server-inter/...`），里面根本没有这些文件。
@@ -608,6 +608,33 @@ const OFFICIAL_MANUAL_ADDITIONS = [
   { method: 'POST', path: '/v2/groups/join_approval_strategy/{strategy_id}/whitelist_users', title: '维护入群审批白名单' },
   // 20260916 修正字段说明
   { method: 'POST', path: '/v2/generate_url_link', title: '生成机器人分享链接' },
+  // 202606/09 前后分批开放的群信息 / 群成员 / 黑名单（当前部分标注「内邀接入中」，11253 白名单）
+  { method: 'GET', path: '/v2/groups/{group_openid}/info', title: '获取群基本信息' },
+  { method: 'GET', path: '/v2/groups/{group_openid}/members', title: '获取群成员列表' },
+  { method: 'GET', path: '/v2/groups/{group_openid}/members/{member_openid}', title: '获取群成员信息' },
+  { method: 'POST', path: '/v2/groups/{group_openid}/batch_remove_members', title: '群成员批量移除' },
+  { method: 'GET', path: '/v2/groups/{group_openid}/member_blacklist', title: '群黑名单查询' },
+  { method: 'POST', path: '/v2/groups/{group_openid}/member_blacklist', title: '群黑名单操作' },
+  // 20261116 获取用户基本信息
+  { method: 'GET', path: '/v2/users/{openid}/info', title: '获取用户基本信息' },
+  // 20261211 查询群公告列表
+  { method: 'GET', path: '/v2/groups/{group_openid}/announces', title: '查询群公告列表' },
+  // 2026 下半年：单聊流式发送 + 大文件分片上传（pre-pare / part_finish）
+  { method: 'POST', path: '/v2/users/{openid}/stream_messages', title: '流式发送单聊消息' },
+  { method: 'POST', path: '/v2/users/{openid}/upload_prepare', title: '单聊富媒体预上传' },
+  { method: 'POST', path: '/v2/users/{openid}/upload_part_finish', title: '单聊分片上传完成' },
+  { method: 'POST', path: '/v2/groups/{group_openid}/upload_prepare', title: '群聊富媒体预上传' },
+  { method: 'POST', path: '/v2/groups/{group_openid}/upload_part_finish', title: '群聊分片上传完成' },
+];
+
+/**
+ * 本地旧快照里已过时、需要从源集合中剔除的条目（官方文档已改路径 / 能力下线）。
+ * 用 `METHOD path` 登记，构建时按 canonical key 删除，避免注册表换了新路径后旧条目变 ORPHAN。
+ */
+const OFFICIAL_MANUAL_REMOVALS = [
+  // 旧文档里是注释掉的 POST /v2/groups/{group_openid}/members（获取群内成员列表）；
+  // 官方现文档改为 GET /v2/groups/{group_openid}/members（获取群成员列表，内邀接入中）。
+  { method: 'POST', path: '/v2/groups/{group_openid}/members' },
 ];
 
 function buildQqOfficial() {
@@ -697,6 +724,11 @@ function buildQqOfficial() {
     });
   }
 
+  // 剔除已被官方改路径 / 下线的旧条目
+  for (const gone of OFFICIAL_MANUAL_REMOVALS) {
+    byKey.delete(`${gone.method} ${canonicalizePath(gone.path.split('?')[0])}`);
+  }
+
   const list = [...byKey.values()].sort((a, b) => (a.method + a.path).localeCompare(b.method + b.path));
   const disabled = list.filter((e) => e.disabled).map((e) => `${e.method} ${e.path}`);
   return {
@@ -706,8 +738,8 @@ function buildQqOfficial() {
     disabledCount: disabled.length,
     // 文档里真实写着、但整段被注释掉（标注「内邀开放」）尚未放开的接口
     disabledEntries: disabled,
-    manualAdditionsNote: '2026-11-14 补录官方 20260810 / 20260812 / 20261021 三批新增接口'
-      + `（共 ${OFFICIAL_MANUAL_ADDITIONS.length} 条，源自 bot.qq.com 变更记录页；`
+    manualAdditionsNote: '2026-12-19 补录官方 20260810—20261218 新增接口'
+      + `（共 ${OFFICIAL_MANUAL_ADDITIONS.length} 条，并剔除 ${OFFICIAL_MANUAL_REMOVALS.length} 条已改路径 / 下线旧条目；源自 bot.qq.com 文档与变更记录页；`
       + 'bot-docs 仓库快照不含 autogen/api 目录，必须在此显式登记）',
     entries: list,
   };

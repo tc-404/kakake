@@ -14,9 +14,11 @@
 
 async function sendImage(ctx, event, imageUrl, seq) {
   const isGroup = !!event.group_openid;
+  const isC2C = String(event.t || '').startsWith('C2C');
+  // 群聊用 group_openid、单聊只认 author.user_openid，不要跨场景兜底
   const target = isGroup
     ? event.group_openid
-    : (event.author && (event.author.user_openid || event.author.member_openid)) || '';
+    : (isC2C ? (event.author && event.author.user_openid) || '' : '');
 
   if (!target) throw new Error('拿不到 group_openid / user_openid，无法发送');
 

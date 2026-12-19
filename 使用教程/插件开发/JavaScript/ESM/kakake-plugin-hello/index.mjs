@@ -26,7 +26,8 @@ function getText(event) {
     }
   }
 
-  return text;
+  // @ 机器人时文本段常带前导空格，统一 trim 后再交给指令匹配
+  return text.trim();
 }
 
 // ========== 小工具：用 JSON 消息段发一句话 ==========
@@ -69,65 +70,75 @@ export async function plugin_onmessage(ctx, event) {
     ctx.logger.warn('当前连接上报的是 CQ 字符串，请在协议端把消息上报格式改成数组（array）');
   }
 
-  // —— 取出对方文字（JSON 消息段）——
-  const text = getText(event);
+  try {
+    // —— 取出对方文字（JSON 消息段）；getText 已 trim ——
+    const text = getText(event);
 
-  // —— 精准匹配：你好（=== = 一模一样）——
-  if (text === '你好') {
-    await sendReply(ctx, event, '你好呀');
-  }
+    // —— 精准匹配：你好（=== = 一模一样）——
+    if (text === '你好') {
+      await sendReply(ctx, event, '你好呀');
+    }
 
-  // —— 精准匹配：帮助 ——
-  if (text === '帮助') {
-    await sendReply(
-      ctx,
-      event,
-      '可用指令：你好、帮助、ping；群聊还可：禁言 QQ号 秒数',
-    );
-  }
+    // —— 精准匹配：帮助 ——
+    if (text === '帮助') {
+      await sendReply(
+        ctx,
+        event,
+        '可用指令：你好、帮助、ping；群聊还可：禁言 QQ号 秒数',
+      );
+    }
 
-  // —— 精准匹配：ping ——
-  if (text === 'ping') {
-    await sendReply(ctx, event, 'pong');
-  }
+    // —— 精准匹配：ping ——
+    if (text === 'ping') {
+      await sendReply(ctx, event, 'pong');
+    }
 
-  // —— 调用协议接口：禁言（set_group_ban）——
-  // 格式：禁言 QQ号 秒数；秒数为 0 = 解除；仅群聊；机器人需有管权限
-  // trim = 去首尾空格；split(/\s+/) = 按空白拆段
-  const banParts = text.trim().split(/\s+/);
-  if (banParts.length >= 3 && banParts[0] === '禁言') {
-    const qq = Number(banParts[1]);
-    const seconds = Number(banParts[2]);
+    // —— 调用协议接口：禁言（set_group_ban）——
+    // 格式：禁言 QQ号 秒数；秒数为 0 = 解除；仅群聊；机器人需有管权限
+    // trim = 去首尾空格；split(/\s+/) = 按空白拆段
+    const banParts = text.trim().split(/\s+/);
+    if (banParts.length === 3 && banParts[0] === '禁言') {
+      const qq = Number(banParts[1]);
+      const seconds = Number(banParts[2]);
 
-    // 权限校验：只有群主 / 管理员才能指挥机器人禁言——能动用的刀，先教刀背朝哪
-    // event.sender.role：'owner' 群主 / 'admin' 管理员 / 'member' 普通成员
-    const role = event.sender && event.sender.role;
-    if (role !== 'owner' && role !== 'admin') {
-      await sendReply(ctx, event, '只有群主或管理员才能让我禁言');
-    } else if (!Number.isFinite(qq) || !Number.isFinite(seconds)) {
-      await sendReply(ctx, event, '格式：禁言 QQ号 秒数（秒数可为 0 表示解除）');
-    } else if (event.message_type !== 'group') {
-      await sendReply(ctx, event, '禁言只能在群里用');
-    } else {
-      // 调用接口要 try / catch：
-      // 成功 = 拿到接口返回的 data；失败（没权限、连接断了、超时）= 抛错
-      try {
-        await ctx.actions.call('set_group_ban', {
-          group_id: event.group_id,
-          user_id: qq,
-          duration: seconds,
-        });
-
-        if (seconds === 0) {
-          await sendReply(ctx, event, `已解除禁言：${qq}`);
+      if (event.message_type !== 'group') {
+        // 先判场景：私聊里 sender.role 通常为 undefined，不能先报权限错误
+        await sendReply(ctx, event, '禁言只能在群里用');
+      } else if (!Number.isInteger(qq) || qq <= 0 || !Number.isInteger(seconds) || seconds < 0) {
+        // 只接受非负整数：拦住 禁言 123 -1 / 禁言 123 1.5 / 禁言 abc 10
+        await sendReply(ctx, event, '格式：禁言 QQ号 秒数（QQ 号为正整数，秒数为非负整数，0 表示解除）');
+      } else {
+        // 权限校验：只有群主 / 管理员才能指挥机器人禁言——能动用的刀，先教刀背朝哪
+        // event.sender.role：'owner' 群主 / 'admin' 管理员 / 'member' 普通成员
+        const role = event.sender && event.sender.role;
+        if (role !== 'owner' && role !== 'admin') {
+          await sendReply(ctx, event, '只有群主或管理员才能让我禁言');
         } else {
-          await sendReply(ctx, event, `已禁言 ${qq} ${seconds} 秒`);
+          // 调用接口要 try / catch：
+          // 成功 = 拿到接口返回的 data；失败（没权限、连接断了、超时）= 抛错
+          try {
+            await ctx.actions.call('set_group_ban', {
+              group_id: event.group_id,
+              user_id: qq,
+              duration: seconds,
+            });
+
+            if (seconds === 0) {
+              await sendReply(ctx, event, `已解除禁言：${qq}`);
+            } else {
+              await sendReply(ctx, event, `已禁言 ${qq} ${seconds} 秒`);
+            }
+          } catch (err) {
+            // err 里就是失败原因，例如机器人没有禁言权限
+            const msg = err && err.message ? err.message : String(err);
+            await sendReply(ctx, event, `操作失败：${msg}`);
+          }
         }
-      } catch (err) {
-        // err 里就是失败原因，例如机器人没有禁言权限
-        const msg = err && err.message ? err.message : String(err);
-        await sendReply(ctx, event, `操作失败：${msg}`);
       }
     }
+  } catch (err) {
+    // 整体兜底：sendReply 或任何一步抛错都记进日志，不让异常无声消失在宿主里
+    const msg = err && err.message ? err.message : String(err);
+    ctx.logger.error('处理消息失败：' + msg);
   }
 }

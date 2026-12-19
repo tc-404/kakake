@@ -9,17 +9,32 @@
 // 也就是说：官方的第一个参数是 **REST 接口路径**，不是接口名。
 // 官方**没有** send_group_msg / send_private_msg 这些接口，写错了直接报错。
 
+// msg_seq 必须按 msg_id 递增：同一条消息回第二次还写 1 会被官方去重（40054005）
+const seqMap = new Map();
+function nextSeq(messageId) {
+  const key = String(messageId ?? '');
+  const n = (seqMap.get(key) ?? 0) + 1;
+  seqMap.set(key, n);
+  if (seqMap.size > 500) {
+    for (const k of seqMap.keys()) {
+      seqMap.delete(k);
+      if (seqMap.size <= 200) break;
+    }
+  }
+  return n;
+}
+
 // async = 函数里要 await 等待网络请求
 async function sendReply(ctx, event, text) {
   // content = 要发的纯文本（官方就是字符串，不是消息段数组）
   // msg_type = 0 表示纯文本
   // msg_id = 触发消息的 id（被动回复必须带，不带发不出去）
-  // msg_seq = 同一条触发消息的第几次回复，从 1 开始；连发多条就 1、2、3…
+  // msg_seq = 同一条触发消息的第几次回复，按 msg_id 递增
   const body = {
     content: text,
     msg_type: 0,
     msg_id: event.id,
-    msg_seq: 1,
+    msg_seq: nextSeq(event.id),
   };
 
   // 有 group_openid = 群聊 → 发到群
@@ -28,8 +43,8 @@ async function sendReply(ctx, event, text) {
     return;
   }
 
-  // 没有 group_openid = 单聊 → 发到用户
-  const userOpenid = event.author && (event.author.user_openid || event.author.member_openid);
+  // 单聊只认 author.user_openid，不能拿 member_openid 兜底
+  const userOpenid = event.t === 'C2C_MESSAGE_CREATE' ? event.author?.user_openid : '';
   if (userOpenid) {
     await ctx.actions.call(`/v2/users/${userOpenid}/messages`, body);
   }

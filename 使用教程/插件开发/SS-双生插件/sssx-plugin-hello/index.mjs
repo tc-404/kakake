@@ -20,8 +20,7 @@
 // 装法：整个 sssx-plugin-hello 文件夹放进 plugins/ 下。
 //      文件夹名**必须以 sssx-plugin- 开头**，写成 sssx-hello / SS-plugin-hello 都不会被加载。
 //
-// 本例里凡是标了「实测」的写法，都来自本机 log/2026-10-13.log 的真实官方事件，
-// 或项目里已经在跑的插件（GF-plugin-mkai / sssx-plugin-book），不是拍脑袋想的。
+// 本例里凡是标了「实测」的写法，都来自真实官方事件日志与宿主实现，不是拍脑袋想的。
 // ============================================================================
 
 import fs from 'node:fs';
@@ -46,17 +45,11 @@ function protocolOf(ctx, event) {
 function getText(ctx, event) {
   if (protocolOf(ctx, event) === 'qq_official') {
     return String(event?.content ?? '')
-      // 实测：官方群消息的 @ 是**旧格式** `<@32位openid>`，而且**位置不固定**：
-      //   "<@4D8F...> 你好呀"                 ← 多数在开头
-      //   " <@4D8F...> 肥鱼能咬吗"            ← 开头，还多一个前导空格
-      //   "那你看看这个是什么<@4D8F...> "     ← 句尾（log/2026-10-13.log 里真实出现）
-      // 所以这里**全局剥**；只剥开头的正则会漏掉句尾那种，指令就死活匹配不上。
-      // 项目内既有实现同样是全局的：GF-plugin-mkai 的 RE_AT = /<@!?[A-Za-z0-9_]+>/g、
-      // src/core/log-format.ts:346 的 /<@([^>]*)>/g。
+      // 实测：官方群消息的 @ 标记**位置不固定**：开头、句尾都可能出现，所以这里**全局剥**；
+      // 只剥开头的正则会漏掉句尾那种，指令就死活匹配不上。
+      // 同时兼容旧格式 `<@openid>` 与新格式 `<qqbot-at-user id="..." />`。
       .replace(/<@[^>]*>/g, '')
-      // 新格式 `<qqbot-at-user id="..." />`：实测**目前只在发送侧**见到（框架自己拼的，
-      // 见 src/core/log-format.ts:342），接收侧还没出现；顺手兼容，省得平台切过去就失效。
-      .replace(/<qqbot-at-user[^>]*>/gi, '')
+      .replace(/<qqbot-at-user[^>]*\/?>/gi, '')
       // 平台偶尔给 `@昵称` 这种纯文本形态，只剥开头的（全局剥会误伤正常文本）
       .replace(/^(?:@\S+\s*)+/, '')
       .trim();
@@ -75,7 +68,7 @@ function getText(ctx, event) {
 // ========== ③ 官方侧 msg_seq：同一条消息回多次时必须递增 ==========
 // 写死 msg_seq: 1 是常见坑：官方规定「相同 msg_id + msg_seq 重复发送会失败」
 // （见 `GF-官方机器人/说明.md` 发送参数表），第二条起就发不出去了。
-// 做法是记住每条 msg_id 用到了第几号 —— 照抄项目里实际在跑的 sssx-plugin-book（index.mjs:44）。
+// 做法是记住每条 msg_id 用到了第几号。
 const seqMap = new Map();
 function nextSeq(messageId) {
   const key = String(messageId ?? '');
@@ -115,12 +108,13 @@ async function sendReply(ctx, event, text) {
     return;
   }
 
-  // OneBot
+  // OneBot：发送也只用 JSON 消息段数组，不要传纯字符串
+  const message = [{ type: 'text', data: { text } }];
   if (event.group_id) {
-    await ctx.actions.call('send_group_msg', { group_id: event.group_id, message: text });
+    await ctx.actions.call('send_group_msg', { group_id: event.group_id, message });
     return;
   }
-  await ctx.actions.call('send_private_msg', { user_id: event.user_id, message: text });
+  await ctx.actions.call('send_private_msg', { user_id: event.user_id, message });
 }
 
 // ========== ⑤ 存数据 ==========
@@ -171,8 +165,13 @@ async function plugin_onmessage(ctx, event) {
   if (!text) return;
 
   try {
+    if (text === '你好') {
+      await sendReply(ctx, event, '你好呀');
+      return;
+    }
+
     if (text === '帮助' || text === 'help') {
-      await sendReply(ctx, event, '可用指令：帮助、ping、签到、查积分');
+      await sendReply(ctx, event, '可用指令：你好、帮助、ping、签到、查积分');
       return;
     }
 

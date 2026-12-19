@@ -53,9 +53,15 @@ export const messageEntries: ProxyApiEntry[] = [
       },
       { key: 'summary', label: '图片描述', type: 'string', only: ['napcat', 'snowluma'], desc: '官方侧收进卡片里的摘要文字，野生侧透传' },
       { key: 'auto_escape', label: '纯文本发送', type: 'boolean', only: ['napcat', 'snowluma'], sample: false, desc: '为 true 时不解析消息里的 CQ 码' },
-      { key: 'msg_id', label: '被动回复的消息 ID', type: 'string', only: ['official'], desc: '被动回复有效期：群 5 分钟 / 单聊 60 分钟；同一 msg_id 群最多 5 次、单聊最多 4 次，msg_seq 需递增去重' },
+      { key: 'msg_id', label: '被动回复的消息 ID', type: 'string', only: ['official'], desc: '被动回复有效期：群聊 60 分钟 / 单聊 60 分钟（2026-11-17 起）；同一 msg_id 群最多 5 次（开发者为该群群主/管理员时 50 次）、单聊最多 4 次；群消息的 msg_id 也可用于私聊回复发送者（需好友关系，与群内回复共用次数）；msg_seq 需递增去重' },
       { key: 'msg_seq', label: '消息序号', type: 'number', only: ['official'] },
       { key: 'event_id', label: '事件 ID', type: 'string', only: ['official'] },
+      {
+        key: 'suggest_prompt', label: '自动建议', type: 'array', only: ['official'],
+        sample: [{ text: '今天适合做点什么？' }],
+        desc: '单聊自动建议（2026-12-18 新增）：仅官方单聊的纯文本 / Markdown 消息支持（带媒体 msg_type=7 不支持），'
+          + '最多 3 条、每条最多 20 个汉字，格式 [{ text }]；未显式传时宿主可能按连接配置 suggestPrompts 自动注入，显式传值优先。',
+      },
     ],
     impl: {
       napcat: {

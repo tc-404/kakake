@@ -13,19 +13,15 @@ function getText(ctx, event) {
   // —— 官方：content 是纯文本，@ 标记要剥掉 ——
   if (protocolOf(ctx, event) === 'qq_official') {
     return String(event?.content ?? '')
-      // 实测（log/2026-10-13.log 的真实群消息）：平台给的是**旧格式** `<@32位openid>`，
-      // 而且位置不固定：
+      // 实测群消息：平台给的是**旧格式** `<@32位openid>`，而且位置不固定：
       //   "<@4D8F...> 你好呀"                 ← 开头（多数情况）
       //   " <@4D8F...> 肥鱼能咬吗"            ← 开头，还带一个前导空格
       //   "那你看看这个是什么<@4D8F...> "     ← 句尾！只剥开头的正则会漏掉这条
       //
-      // 所以必须**全局剥**（注意 /g）。项目里既有的两处实现也都是全局的：
-      //   GF-plugin-mkai          → RE_AT = /<@!?[A-Za-z0-9_]+>/g
-      //   src/core/log-format.ts:346 → /<@([^>]*)>/g
+      // 所以必须**全局剥**（注意 /g）。宿主 src/core/log-format.ts 的 /<@([^>]*)>/g 也是全局剥。
       .replace(/<@[^>]*>/g, '')
-      // 新格式 `<qqbot-at-user id="openid" />`：实测目前只在**发送侧**见到（框架自己拼的，
-      // 见 src/core/log-format.ts:342），接收侧还没出现过；一并兼容以防平台切换。
-      .replace(/<qqbot-at-user[^>]*>/gi, '')
+      // 新格式 `<qqbot-at-user id="openid" />` 一并兼容以防平台切换。
+      .replace(/<qqbot-at-user[^>]*\/?>/gi, '')
       // 平台偶尔给 `@昵称` 这种纯文本形态。只剥开头的 —— 全局剥会误伤正常文本。
       .replace(/^(?:@\S+\s*)+/, '')
       .trim();

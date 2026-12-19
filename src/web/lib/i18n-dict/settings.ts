@@ -285,14 +285,20 @@ registerMessages({
   },
 
   'settings.resetAppearance': { zh: '恢复默认', en: 'Reset' },
-  'settings.resetAppearanceTitle': { zh: '恢复默认外观？', en: 'Reset appearance to defaults?' },
-  'settings.resetAppearanceDesc': {
-    zh: '滑动条数值、配色与渐变、背景图、自定义标题、页面水印将全部回到出厂状态，此操作不可撤销。',
-    en: 'Slider values, colors & gradients, background images, the custom title, and the watermark will all return to factory defaults. This cannot be undone.',
-  },
-  'settings.resetAppearanceConfirm': { zh: '确认恢复', en: 'Reset now' },
-  'settings.resetAppearanceDone': { zh: '外观已恢复默认', en: 'Appearance reset to defaults' },
+  'settings.resetAppearanceTitle': { zh: '选择要恢复默认的项目', en: 'Choose what to reset' },
+  'settings.resetAppearanceConfirm': { zh: '重置所选', en: 'Reset selected' },
+  'settings.resetAppearanceDone': { zh: '所选项目已恢复默认', en: 'Selected items were reset' },
   'settings.resetAppearanceFailed': { zh: '恢复默认失败，请稍后重试', en: 'Failed to reset the appearance — try again later' },
+  'settings.resetAppearanceSelectAll': { zh: '全选', en: 'Select all' },
+  'settings.resetAppearanceClear': { zh: '清空', en: 'Clear' },
+
+  'settings.resetNodeTitle': { zh: '自定义标题', en: 'Custom title' },
+  'settings.resetNodePanel': { zh: '外观滑动条', en: 'Appearance sliders' },
+  'settings.resetNodeBackground': { zh: '背景图与调整', en: 'Backgrounds & tuning' },
+  'settings.resetNodePalette': { zh: '配色方案', en: 'Color scheme' },
+  'settings.resetNodeCursor': { zh: '准星光标', en: 'Target cursor' },
+  'settings.resetNodeWatermark': { zh: '页面水印', en: 'Page watermark' },
+  'settings.resetNodePreset': { zh: '背景预设', en: 'Background preset' },
 
   'settings.bgPresetLowTier': {
     zh: '当前设备处于性能模式（低配档），波浪不会渲染；切回「完整特效」后先前选择的预设立刻生效。',

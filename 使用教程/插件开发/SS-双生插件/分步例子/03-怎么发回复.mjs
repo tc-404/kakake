@@ -12,7 +12,7 @@ function protocolOf(ctx, event) {
 // —— 官方被动回复的 msg_seq：同一条消息回第二次起必须递增 ——
 // 写死 1 是最常见的坑。官方规定「相同 msg_id + msg_seq 重复发送会失败」
 // （GF-官方机器人/说明.md 发送参数表），第二条回复就发不出去了。
-// 实现照抄项目里实际在跑的 sssx-plugin-book（index.mjs:44）。
+// 按 msg_id 记录序号并递增；Map 超过 500 条时裁剪回 200 条，避免无限增长。
 const seqMap = new Map();
 function nextSeq(messageId) {
   const key = String(messageId ?? '');
@@ -47,12 +47,13 @@ async function sendReply(ctx, event, text) {
     return;
   }
 
-  // —— OneBot：send_group_msg / send_private_msg ——
+  // —— OneBot：send_group_msg / send_private_msg，只走 JSON 消息段数组 ——
+  const message = [{ type: 'text', data: { text } }];
   if (event.group_id) {
-    await ctx.actions.call('send_group_msg', { group_id: event.group_id, message: text });
+    await ctx.actions.call('send_group_msg', { group_id: event.group_id, message });
     return;
   }
-  await ctx.actions.call('send_private_msg', { user_id: event.user_id, message: text });
+  await ctx.actions.call('send_private_msg', { user_id: event.user_id, message });
 }
 
 export { sendReply, nextSeq };
