@@ -24,6 +24,7 @@ import { triggerAutoCheck, pingSession, getSessionUpdateView, getActiveMirrorId,
 import { startInstall, getInstallView, cancelInstall } from './update-install.service.js';
 import { getSharpEnvView, startSharpInstall } from './sharp-install.service.js';
 import { requestRestart } from './restart.service.js';
+import { BOOT_ID } from './boot-id.js';
 import { runMaintenance, readLastReport } from './maintenance.service.js';
 import { collectSystemMetrics, collectLiveMetrics } from '../core/system-monitor.js';
 import { SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, getSessionRecord, isValidSession, readSessionId } from './auth.middleware.js';
@@ -482,13 +483,14 @@ export class ApiController {
     }
     const r = requestRestart();
     res.setHeader('Clear-Site-Data', '"cache"');
-    res.status(r.ok ? 200 : 400).json(r);
+    // bootId 是即将退出进程的实例标识：前端轮询 /api/version 直到拿到不同的 bootId 才刷新
+    res.status(r.ok ? 200 : 400).json({ ...r, bootId: BOOT_ID });
   }
 
-  /** 轻量版本号（免鉴权）：前端据此检测「服务端已更新而页面还是旧版」的漂移并提示刷新 */
+  /** 轻量版本号（免鉴权）：前端据此检测「服务端已更新而页面还是旧版」的漂移并提示刷新；bootId 用于重启等待判定 */
   @Get('version')
   getVersion() {
-    return { ok: true, version: getFrameworkVersion() };
+    return { ok: true, version: getFrameworkVersion(), bootId: BOOT_ID };
   }
 
   /**
@@ -513,6 +515,7 @@ export class ApiController {
       willApplyUpdate: r.willApplyUpdate,
       message: r.message,
       report,
+      bootId: BOOT_ID,
     });
   }
 

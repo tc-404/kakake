@@ -8,6 +8,11 @@ import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { errText, resText } from '@/lib/server-error';
 import { androidTaskDone, androidTaskProgress, getKakakeDownloadBridge } from '@/lib/android-download';
+import {
+  isOnlineStatus,
+  waitForRestartComplete,
+  type RestartProbe,
+} from '@/lib/restart-watch-core';
 
 /** 取文案的函数签名（= i18n 的 t），用于把模块级函数也接进双语 */
 type TFn = (key: string, params?: Record<string, string | number | undefined>) => string;
@@ -221,20 +226,35 @@ export function showStagedPrompt(): void {
 
 /* --------------------- 重启 → 等待服务恢复 → 强制刷新 --------------------- */
 
-function sleep(ms: number) {
-  return new Promise<void>((r) => setTimeout(r, ms));
-}
-
-/** 探测后端是否在线：任何 HTTP 响应（含 401/404/405）都算在线；网络错误/超时算离线 */
-async function pingServerUp(): Promise<boolean> {
+/**
+ * 探测后端是否在线，并顺带取回服务端进程实例标识 bootId。
+ * - 网络错误 / 超时 / 反向代理 502/503/504 都算离线（旧实现把 502 也当成在线，
+ *   导致经过代理的用户永远看不到下线、遮罩卡满 12 分钟）；
+ * - 响应非 JSON（例如代理错误页）时按在线但无 bootId 处理，交给时间兜底判定。
+ */
+async function probeServer(): Promise<RestartProbe> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 4000);
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 4000);
-    await fetch(`/?_kkhb=${Date.now()}`, { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
-    clearTimeout(t);
-    return true;
+    const resp = await fetch(`/api/version?_kkhb=${Date.now()}`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    if (!isOnlineStatus(resp.status)) return { up: false, bootId: '' };
+    let bootId = '';
+    try {
+      const data = (await resp.json()) as { bootId?: unknown };
+      if (typeof data?.bootId === 'string') bootId = data.bootId;
+    } catch {
+      /* 非 JSON（代理错误页等）：按在线但拿不到 bootId 处理 */
+    }
+    return { up: true, bootId };
   } catch {
-    return false;
+    return { up: false, bootId: '' };
+  } finally {
+    clearTimeout(t);
   }
 }
 
@@ -251,40 +271,49 @@ export async function clearClientCaches(): Promise<void> {
 }
 
 /**
- * 监听「下线 → 重新在线」的完整过程，确认重启真正完成后，硬刷新整页。
- * - 后端约 800ms 后才退出，先等它真的下线，避免把「退出前仍在线」误判为已恢复；
+ * 监听重启过程，确认重启真正完成后，硬刷新整页。
+ *
+ * 判定以服务端进程实例标识 bootId 为准：重启接口返回旧进程的 bootId，
+ * 轮询 /api/version 拿到不同的 bootId 即说明新进程已接管并开始服务。
+ * 不再依赖「必须探测到一次下线」——重启很快没踩中下线窗口、或反向代理返回 502 时
+ * 也能及时判定完成（旧实现会卡到 12 分钟超时才刷新，遮罩一直不消失）。
+ *
+ * - 后端约 800ms 后才退出，旧 bootId 会持续到进程退出，轮询不会误判；
  * - 低配设备源码版需重建，可能耗时 2–5 分钟，故最长等待放宽到 12 分钟；
- * - location.reload() 会丢弃当前 SPA 的整个 JS 堆与状态，等于释放/清理内存。
- * 旧 bug：watch 标志是一次性的，第一次超时结束后第二次重启就不再等待、
- * 直接在服务还没回来时 reload——现在结束后复位标志，支持任意次复用。
+ * - location.reload() 会丢弃当前 SPA 的整个 JS 堆与状态，等于释放/清理内存；
+ * - 结束后复位标志，支持任意次复用。
  */
-export async function watchRestartThenReload(): Promise<void> {
+export async function watchRestartThenReload(previousBootId = ''): Promise<void> {
   if (restartWatchStarted) return;
   restartWatchStarted = true;
-  const startedAt = Date.now();
-  const MAX_WAIT = 12 * 60 * 1000;
-  let sawDown = false;
-  // 后端约 800ms 后才退出；等到 ~1.5s 时它应已下线，从这里开始探测能稳定捕捉「下线」窗口
-  await sleep(1500);
   try {
-    while (Date.now() - startedAt < MAX_WAIT) {
-      const up = await pingServerUp();
-      if (!up) sawDown = true;
-      else if (sawDown) break; // 经历「下线 → 重新在线」= 重启完成
-      await sleep(1000);
-    }
+    await waitForRestartComplete({ probe: probeServer, previousBootId });
     // reload 前先以 cache:'reload' 拉一次新入口，把 HTTP 缓存里的 index.html 条目
     // 换成新版（配合服务端 no-cache 双保险），避免个别浏览器拿旧入口拼接新界面
     try {
-      await fetch(`/?_kkhb=${Date.now()}`, { cache: 'reload' });
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 4000);
+      try {
+        await fetch(`/?_kkhb=${Date.now()}`, { cache: 'reload', signal: ctrl.signal });
+      } finally {
+        clearTimeout(t);
+      }
     } catch {
-      /* 拉不到就算了，服务可能正好在重启窗口里 */
+      /* 拉不到就算了，下面仍会 reload */
     }
+  } catch {
+    /* 探测异常不阻断刷新兜底 */
   } finally {
     restartWatchStarted = false;
   }
   await clearClientCaches();
   window.location.reload();
+  // 正常情况下 reload 会立刻卸载页面；若被浏览器/环境拦截，3 秒后兜底解除遮罩，避免永久卡死
+  window.setTimeout(() => {
+    if (!restarting) return;
+    restarting = false;
+    emit();
+  }, 3000);
 }
 
 export function useRestarting(): boolean {
@@ -544,7 +573,7 @@ function StagedDialog() {
         // 进入全局「重启中」：显示等待遮罩，并监听服务恢复后强制刷新
         restarting = true;
         emit();
-        void watchRestartThenReload();
+        void watchRestartThenReload(res.bootId || '');
       } else {
         toast.error(resText(res) || t('uc.restartUnsupportedShort'));
       }

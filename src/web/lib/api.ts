@@ -303,6 +303,8 @@ export type UpdateRestartResp = {
   canRestart: boolean;
   willApplyUpdate: boolean;
   message: string;
+  /** 发起本次重启的进程实例标识；新进程接管后 /api/version 会返回不同的 bootId */
+  bootId?: string;
 };
 
 /** 图片引擎（sharp）安装任务：安装中按 1s 轮询，lines 是日志尾部 */
@@ -972,6 +974,7 @@ export const api = {
         willApplyUpdate: boolean;
         message: string;
         report: MaintenanceReport;
+        bootId?: string;
       }>('/api/maintenance/restart', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -983,7 +986,7 @@ export const api = {
 
   version: {
     /** 轻量版本号（公开）：供前端检测「服务端已更新而页面还是旧版」的漂移 */
-    get: () => request<{ ok: boolean; version: string }>('/api/version'),
+    get: () => request<{ ok: boolean; version: string; bootId?: string }>('/api/version'),
   },
 
   connections: {

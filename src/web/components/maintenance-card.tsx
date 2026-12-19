@@ -76,7 +76,7 @@ export function MaintenanceRestartButton() {
       }
       // 后端已开始收尾退出（800ms 延迟）；全局遮罩已亮，等服务恢复后整页硬刷新
       beginRestarting();
-      void watchRestartThenReload();
+      void watchRestartThenReload(res.bootId || '');
     } catch {
       setBusy(false);
     }
