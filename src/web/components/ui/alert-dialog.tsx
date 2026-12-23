@@ -51,7 +51,7 @@ function AlertDialogContent({ className, ...props }: DivProps) {
       <AlertDialogOverlay />
       <Content
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 grid max-h-[min(85dvh,100dvh-2rem)] w-[calc(100vw-1.5rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-2xl kk-glass-2 p-5',
+          'fixed left-1/2 top-1/2 z-50 grid max-h-[min(85dvh,100dvh-2rem)] w-[calc(100vw-1.5rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overflow-x-hidden rounded-2xl kk-glass-2 p-5',
           'kk-pop',
           'sm:p-6',
           className,
@@ -73,11 +73,11 @@ function AlertDialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDiv
 }
 
 function AlertDialogTitle({ className, ...props }: HeadingProps) {
-  return <Title className={cn('text-lg font-semibold', className)} {...props} />;
+  return <Title className={cn('min-w-0 max-w-full break-all text-lg font-semibold [overflow-wrap:anywhere]', className)} {...props} />;
 }
 
 function AlertDialogDescription({ className, ...props }: ParagraphProps) {
-  return <Description className={cn('text-sm text-muted-foreground', className)} {...props} />;
+  return <Description className={cn('min-w-0 max-w-full break-all whitespace-normal text-sm text-muted-foreground [overflow-wrap:anywhere]', className)} {...props} />;
 }
 
 function AlertDialogAction({ className, ...props }: ButtonProps) {

@@ -632,8 +632,12 @@ const TargetCursor = ({
 
     const onScroll = () => {
       if (!pointer.inside) return;
-      lockOn(findTarget(pointer.x, pointer.y));
-      wake();
+      // 滚动中 elementFromPoint 会强制同步布局，和手势抢同一帧。
+      // 先松开锁定，松手后的下一次移动再重新框选。
+      if (target) {
+        lockOn(null);
+        wake();
+      }
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });

@@ -10,12 +10,20 @@ import { androidTaskDone, androidTaskProgress } from '@/lib/android-download';
 
 export type DownloadToastPhase = 'running' | 'done' | 'error';
 
+/** 安装子阶段（installing 时由后端进度账给出） */
+export type DownloadInstallStage = 'extract' | 'move' | 'unload' | 'validate' | 'register';
+
 /** 轮询拿到的真实下载进度；null 表示暂时拿不到（回退时间曲线） */
 export type DownloadLiveProgress = {
   downloaded: number;
   /** 0 表示总量未知（响应没带 Content-Length） */
   total: number;
   phase: 'downloading' | 'installing';
+  /** 安装子阶段 */
+  stage?: DownloadInstallStage;
+  /** 解压已处理条目数 / 总条目数（其他阶段缺省） */
+  done?: number;
+  count?: number;
 } | null;
 
 /** 字节数格式化：两位小数（B 级别也同样补齐） */
@@ -99,6 +107,7 @@ export function DownloadBorderToast({
   downloaded,
   total,
   installing,
+  stageText,
   onCancel,
 }: {
   label: string;
@@ -110,6 +119,8 @@ export function DownloadBorderToast({
   /** 0 表示总量未知 */
   total: number;
   installing: boolean;
+  /** 安装阶段说明（解压中 12/40、写入插件目录…） */
+  stageText?: string;
   /** 给了它，下载中点击左侧转圈图标即取消 */
   onCancel?: () => void;
 }) {
@@ -162,8 +173,9 @@ export function DownloadBorderToast({
           </p>
           {phase === 'running' ? (
             <p className="mt-0.5 text-xs tabular-nums text-slate-600">
-              {installing ? t('components.installing') : t('components.downloading')}
-              {!installing && ` · ${pct}%`} · {sizes}
+              {installing
+                ? `${t('components.installing')}${stageText ? ` · ${stageText}` : ''}`
+                : `${t('components.downloading')} · ${pct}%`} · {sizes}
             </p>
           ) : detail ? (
             <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">{detail}</p>
@@ -192,6 +204,7 @@ export function DownloadCallChipToast({
   downloaded,
   total,
   installing,
+  stageText,
   onRetry,
   onCancel,
 }: {
@@ -205,6 +218,8 @@ export function DownloadCallChipToast({
   /** 0 表示总量未知 */
   total: number;
   installing: boolean;
+  /** 安装阶段说明（解压中 12/40、写入插件目录…） */
+  stageText?: string;
   onRetry?: () => void;
   /** 给了它，下载中点击左侧字形区即取消 */
   onCancel?: () => void;
@@ -220,7 +235,7 @@ export function DownloadCallChipToast({
   return (
     <CallChip
       icon={<Download size={CHIP_GLYPH} strokeWidth={1.8} aria-hidden />}
-      name={phase === 'running' && installing ? t('components.installing') : t('components.download')}
+      name={phase === 'running' && installing ? stageText || t('components.installing') : t('components.download')}
       argument={argument}
       meta={meta}
       status={phase as CallChipStatus}
@@ -257,6 +272,10 @@ type LiveState = {
   /** 总量未知时给数字用的缓动副本 */
   dlEase: number;
   installing: boolean;
+  /** 安装子阶段与解压条目进度（来自后端进度账） */
+  stage?: DownloadInstallStage;
+  done: number;
+  count: number;
   /** 已收到过真实进度 */
   live: boolean;
   /** 首次真实进度是否已对表（见心跳内的处理） */
@@ -323,8 +342,28 @@ async function runDownloadToastInner<T>(opts: {
     total: 0,
     dlEase: 0,
     installing: false,
+    done: 0,
+    count: 0,
     live: false,
     liveSynced: false,
+  };
+  /** 安装阶段文案：解压带条目数（12/40），其余给动作说明；无阶段信息时退回「安装中」 */
+  const stageTextOf = (): string | undefined => {
+    if (!state.installing) return undefined;
+    switch (state.stage) {
+      case 'extract':
+        return state.count > 0
+          ? t('components.installStageExtractCount', { done: state.done, count: state.count })
+          : t('components.installStageExtract');
+      case 'unload': return t('components.installStageUnload');
+      case 'move':
+        return state.done > 0
+          ? t('components.installStageMoveCount', { done: state.done })
+          : t('components.installStageMove');
+      case 'validate': return t('components.installStageValidate');
+      case 'register': return t('components.installStageRegister');
+      default: return undefined;
+    }
   };
   const retry = opts.onRetry
     ? () => {
@@ -344,9 +383,10 @@ async function runDownloadToastInner<T>(opts: {
   let lastNativeNotify = 0;
   const paint = () => {
     const now = Date.now();
+    const stageText = stageTextOf();
     if (state.phase === 'running' && now - lastNativeNotify >= 500) {
       lastNativeNotify = now;
-      androidTaskProgress(toastId, opts.runningLabel, state.progress, state.detail || '');
+      androidTaskProgress(toastId, opts.runningLabel, state.progress, stageText || state.detail || '');
     }
     showDynamicToast(
       toastId,
@@ -359,6 +399,7 @@ async function runDownloadToastInner<T>(opts: {
             downloaded={displayBytes()}
             total={state.total}
             installing={state.installing}
+            stageText={stageText}
             onRetry={state.phase === 'error' ? retry : undefined}
             onCancel={opts.onCancel ? () => void opts.onCancel?.() : undefined}
           />
@@ -371,6 +412,7 @@ async function runDownloadToastInner<T>(opts: {
             downloaded={displayBytes()}
             total={state.total}
             installing={state.installing}
+            stageText={stageText}
             onCancel={opts.onCancel ? () => void opts.onCancel?.() : undefined}
           />
         ),
@@ -401,6 +443,9 @@ async function runDownloadToastInner<T>(opts: {
           state.realDownloaded = p.downloaded;
           state.total = p.total;
           state.installing = p.phase === 'installing';
+          state.stage = p.stage;
+          state.done = p.done ?? 0;
+          state.count = p.count ?? 0;
         })
         .catch(() => {})
         .finally(() => {

@@ -593,7 +593,7 @@ export default function MediaParseTool() {
                 src={displaySrc(result.videoUrl, 'video', result.platform)}
                 controls
                 playsInline
-                className="max-h-80 w-full rounded-xl bg-black"
+                className="mx-auto block h-auto max-h-80 w-auto max-w-full rounded-xl bg-black"
                 onError={() => setVideoPlayError(true)}
                 onLoadedData={() => setVideoPlayError(false)}
               />
@@ -672,7 +672,7 @@ export default function MediaParseTool() {
                         src={displaySrc(item.video, 'video', result.platform)}
                         controls
                         playsInline
-                        className="max-h-40 w-full rounded-xl bg-black"
+                        className="mx-auto block h-auto max-h-40 w-auto max-w-full rounded-xl bg-black"
                       />
                       <p className="break-all text-xs text-slate-400">{item.video}</p>
                     </div>

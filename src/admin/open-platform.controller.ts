@@ -1,6 +1,8 @@
-import { Controller, Get, Post, Put, Delete, Body, Query, Param, Req } from '@nestjs/common';
-import type { Request } from 'express';
-import { randomUUID } from 'node:crypto';
+import { Controller, Get, Post, Put, Delete, Body, Query, Param, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { randomUUID, createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { configService } from '../core/config.service.js';
 import {
   isQqOfficialConnection,
@@ -23,6 +25,7 @@ import {
   type QqOfficialBotProfile,
 } from '../connection/qq-official-api.js';
 import { createBindTask, bindQrUrl, pollBindResult, decryptBotSecret } from '../connection/qq-bind.js';
+import { saveMultipartFile } from './multipart-file.js';
 
 /**
  * 「开放平台」统一管理页：QQ 官方机器人的账号聚合 + 日活 + 扫码接入。
@@ -791,4 +794,394 @@ export class OpenPlatformController {
     });
     return { ok: true, prompts: cleaned };
   }
+
+  /* ---------- 素材库额度（素材图片管理，官方 2026-10-21 新增） ---------- */
+
+  /**
+   * GET /api/open-platform/media — 分页查询当前机器人的有效素材图片与总量。
+   * 官方 GET /v2/media-images?cursor=...，返回 images / next_cursor / total；
+   * 单机器人上限 100 张，total 与上限同口径，因此直接用来展示额度占用。
+   */
+  @Get('media')
+  async getMedia(@Query('id') id: string, @Query('cursor') cursor?: string) {
+    const auth = await this.withToken(String(id ?? ''));
+    if (!auth.ok) return auth.res;
+    try {
+      const cur = String(cursor ?? '').trim();
+      const data = await qqOfficialApiRequest<MediaListResponse>({
+        method: 'GET',
+        path: `/v2/media-images${cur ? `?cursor=${encodeURIComponent(cur)}` : ''}`,
+        appId: auth.cred.appId,
+        accessToken: auth.token,
+        sandbox: auth.cred.sandbox,
+        onRetry: RETRY_LOGGER,
+      });
+      const images = (Array.isArray(data?.images) ? data.images : []).map((img) => ({
+        imageId: String(img?.image_id ?? ''),
+        url: String(img?.url ?? ''),
+        fileName: String(img?.file_name ?? ''),
+        previewUrl: String(img?.preview_url ?? ''),
+        createdAt: Number(img?.created_at ?? 0),
+        expiresAt: Number(img?.expires_at ?? 0),
+      })).filter((img) => !!img.imageId);
+      return {
+        ok: true,
+        images,
+        nextCursor: String(data?.next_cursor ?? ''),
+        total: Number(data?.total ?? images.length),
+        limit: MEDIA_QUOTA_LIMIT,
+      };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : '查询素材库失败' };
+    }
+  }
+
+  /**
+   * GET /api/open-platform/media/:imageId/download?id=... — 下载单张素材图片。
+   * 官方列表里的 preview_url 是短时效 COS 预签名地址：先按 cursor 分页找到该 image_id 的
+   * preview_url，再校验域名（只放行官方 *.myqcloud.com / *.qq.com / *.qpic.cn 的 https 地址，
+   * 防 SSRF）由服务端代取字节，以附件形式回给前端；前端统一走 downloadBlob →
+   * Android 由 KakakeDownload 桥保存到 kakake/downloads/，桌面走浏览器下载。
+   */
+  @Get('media/:imageId/download')
+  async downloadMedia(@Param('imageId') imageId: string, @Query('id') id: string, @Res() res: Response) {
+    const image = String(imageId ?? '').trim();
+    if (!image) {
+      res.status(400).json({ ok: false, message: '缺少图片 ID' });
+      return;
+    }
+    const auth = await this.withToken(String(id ?? ''));
+    if (!auth.ok) {
+      res.status(400).json(auth.res);
+      return;
+    }
+    const { appId, sandbox } = auth.cred;
+    const token = auth.token;
+    try {
+      let target: { image_id?: string; file_name?: string; preview_url?: string } | null = null;
+      let cursor = '';
+      for (let page = 0; page < 200 && !target; page += 1) {
+        const data = await qqOfficialApiRequest<MediaListResponse>({
+          method: 'GET',
+          path: `/v2/media-images${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
+          appId,
+          accessToken: token,
+          sandbox,
+          onRetry: RETRY_LOGGER,
+        });
+        const list = Array.isArray(data?.images) ? data.images : [];
+        const found = list.find((img) => String(img?.image_id ?? '') === image);
+        if (found) {
+          target = found;
+          break;
+        }
+        const next = String(data?.next_cursor ?? '');
+        if (!next || next === cursor) break;
+        cursor = next;
+      }
+      if (!target) {
+        res.status(404).json({ ok: false, message: '素材不存在或已被删除' });
+        return;
+      }
+      const previewUrl = String(target.preview_url ?? '').trim();
+      if (!previewUrl) {
+        res.status(502).json({ ok: false, message: '官方未返回素材下载地址' });
+        return;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(previewUrl);
+      } catch {
+        res.status(502).json({ ok: false, message: '素材下载地址无效' });
+        return;
+      }
+      const host = parsed.hostname.toLowerCase();
+      const hostAllowed = host === 'myqcloud.com' || host.endsWith('.myqcloud.com')
+        || host === 'qq.com' || host.endsWith('.qq.com')
+        || host === 'qpic.cn' || host.endsWith('.qpic.cn');
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !hostAllowed) {
+        res.status(502).json({ ok: false, message: '素材下载地址不在官方可信域名内' });
+        return;
+      }
+
+      const upstream = await fetch(previewUrl, {
+        method: 'GET',
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!upstream.ok) {
+        res.status(502).json({ ok: false, message: `拉取素材内容失败（HTTP ${upstream.status}），预览链接可能已过期，请重新拉取列表` });
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length <= 0) {
+        res.status(502).json({ ok: false, message: '素材内容为空' });
+        return;
+      }
+      if (buf.length > 20 * 1024 * 1024) {
+        res.status(502).json({ ok: false, message: '素材文件超过 20MB 上限' });
+        return;
+      }
+      const rawName = String(target.file_name || '').trim() || `media-${image}`;
+      const ext = path.extname(rawName).toLowerCase();
+      const contentType = MEDIA_TYPES[ext]
+        || String(upstream.headers.get('content-type') || '').split(';')[0].trim()
+        || 'application/octet-stream';
+      const safeName = rawName.replace(/[\r\n"\\]/g, '_').slice(0, 180) || `media-${image}`;
+      const asciiName = safeName.replace(/[^\x20-\x7e]/g, '_');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(buf);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '下载素材失败';
+      if (!res.headersSent) res.status(502).json({ ok: false, message: msg });
+      else res.end();
+    }
+  }
+
+  /**
+   * DELETE /api/open-platform/media/:imageId?id=... — 删除素材图片并释放数量额度。
+   * 官方 DELETE /v2/media-images/{image_id}/delete；删除后引用链接立即失效。
+   */
+  @Delete('media/:imageId')
+  async deleteMedia(@Param('imageId') imageId: string, @Query('id') id: string) {
+    const auth = await this.withToken(String(id ?? ''));
+    if (!auth.ok) return auth.res;
+    const image = String(imageId ?? '').trim();
+    if (!image) return { ok: false, message: '缺少图片 ID' };
+    try {
+      await qqOfficialApiRequest({
+        method: 'DELETE',
+        path: `/v2/media-images/${encodeURIComponent(image)}/delete`,
+        appId: auth.cred.appId,
+        accessToken: auth.token,
+        sandbox: auth.cred.sandbox,
+        onRetry: RETRY_LOGGER,
+      });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : '删除素材失败' };
+    }
+  }
+
+  /**
+   * POST /api/open-platform/media/clear?id=... — 一键清空当前机器人的全部素材图片。
+   * 官方没有批量删除接口：先按 cursor 分页收齐所有 image_id，再并发逐个调用删除接口
+   * （每删一张释放 1 张额度）。部分失败时返回已删 / 失败数量与首条错误原因。
+   */
+  @Post('media/clear')
+  async clearMedia(@Query('id') id: string) {
+    const auth = await this.withToken(String(id ?? ''));
+    if (!auth.ok) return auth.res;
+    const { appId, sandbox } = auth.cred;
+    const token = auth.token;
+    try {
+      const ids: string[] = [];
+      const seen = new Set<string>();
+      let cursor = '';
+      // 兜底最多翻 200 页（每页官方默认 20 条），防止异常游标导致死循环
+      for (let page = 0; page < 200; page += 1) {
+        const data = await qqOfficialApiRequest<MediaListResponse>({
+          method: 'GET',
+          path: `/v2/media-images${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
+          appId,
+          accessToken: token,
+          sandbox,
+          onRetry: RETRY_LOGGER,
+        });
+        const list = Array.isArray(data?.images) ? data.images : [];
+        for (const img of list) {
+          const iid = String(img?.image_id ?? '').trim();
+          if (iid && !seen.has(iid)) {
+            seen.add(iid);
+            ids.push(iid);
+          }
+        }
+        const next = String(data?.next_cursor ?? '');
+        if (!next || next === cursor) break;
+        cursor = next;
+      }
+      if (ids.length === 0) return { ok: true, deleted: 0, failed: 0, total: 0 };
+
+      let deleted = 0;
+      let failed = 0;
+      let firstError = '';
+      let index = 0;
+      const WORKERS = 4;
+      const worker = async () => {
+        for (;;) {
+          const at = index;
+          index += 1;
+          if (at >= ids.length) return;
+          const imageId = ids[at];
+          try {
+            await qqOfficialApiRequest({
+              method: 'DELETE',
+              path: `/v2/media-images/${encodeURIComponent(imageId)}/delete`,
+              appId,
+              accessToken: token,
+              sandbox,
+              onRetry: RETRY_LOGGER,
+            });
+            deleted += 1;
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            // 40035008：图片不存在或已被删除 —— 清空场景下视作已释放额度（幂等）
+            if (msg.includes('40035008')) {
+              deleted += 1;
+            } else {
+              failed += 1;
+              if (!firstError) firstError = msg;
+            }
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(WORKERS, ids.length) }, () => worker()));
+
+      return {
+        ok: failed === 0,
+        deleted,
+        failed,
+        total: ids.length,
+        ...(failed > 0
+          ? { message: `已删除 ${deleted} 张，另有 ${failed} 张删除失败${firstError ? `：${firstError}` : ''}` }
+          : {}),
+      };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : '清空素材库失败' };
+    }
+  }
+
+  /**
+   * POST /api/open-platform/media/upload?id=... — 上传一张图片到官方素材库（占用 1 张额度）。
+   * multipart 字段名 file。流程对齐官方文档：
+   *   POST /v2/media-images/prepare → PUT <presigned_url> → POST /v2/media-images/complete
+   * 官方单张上限 10MB、单机器人 100 张；PUT 由服务端直传，避免浏览器跨域问题。
+   */
+  @Post('media/upload')
+  async uploadMedia(@Req() req: Request, @Query('id') id: string) {
+    const connId = String(id ?? '').trim();
+    let saved: { path: string; originalname: string; size: number; mimetype: string } | null = null;
+    try {
+      saved = await saveMultipartFile(req, 'file', PATHS.tmp, { maxFileSize: MEDIA_MAX_BYTES });
+    } catch (e) {
+      const msg = e instanceof Error && e.message === '文件过大' ? '图片超过 10MB 上限' : '上传数据解析失败';
+      return { ok: false, message: msg };
+    }
+    if (!saved) return { ok: false, message: '没有收到文件' };
+    try {
+      if (saved.size <= 0) return { ok: false, message: '文件为空' };
+      if (saved.size > MEDIA_MAX_BYTES) return { ok: false, message: '图片超过 10MB 上限' };
+      const ext = path.extname(saved.originalname).toLowerCase();
+      const contentType = MEDIA_TYPES[ext];
+      if (!contentType) return { ok: false, message: '仅支持 png / jpeg / gif / webp 图片' };
+      const declared = String(saved.mimetype || '').toLowerCase();
+      if (declared && declared !== 'application/octet-stream' && declared !== contentType) {
+        return { ok: false, message: '文件类型与扩展名不一致' };
+      }
+
+      const auth = await this.withToken(connId);
+      if (!auth.ok) return auth.res;
+      const { appId, sandbox } = auth.cred;
+
+      // 额度预检：满 100 张时直接给出可读提示，避免上传完才被官方 40035007 拒绝
+      try {
+        const cur = await qqOfficialApiRequest<MediaListResponse>({
+          method: 'GET',
+          path: '/v2/media-images',
+          appId,
+          accessToken: auth.token,
+          sandbox,
+          onRetry: RETRY_LOGGER,
+        });
+        if (Number(cur?.total ?? 0) >= MEDIA_QUOTA_LIMIT) {
+          return { ok: false, message: `素材库已满（${MEDIA_QUOTA_LIMIT} 张），请先删除不再使用的素材释放额度` };
+        }
+      } catch { /* 预检失败不拦上传，按官方接口报错处理 */ }
+
+      const buf = fs.readFileSync(saved.path);
+      const md5 = createHash('md5').update(buf).digest('hex');
+      const sha1 = createHash('sha1').update(buf).digest('hex');
+      const uploadName = path.basename(saved.originalname).replace(/[\\/:*?"<>|]/g, '_') || `image${ext}`;
+
+      const prep = await qqOfficialApiRequest<{ upload_id?: string; presigned_url?: string; expires_in?: number }>({
+        method: 'POST',
+        path: '/v2/media-images/prepare',
+        appId,
+        accessToken: auth.token,
+        sandbox,
+        body: {
+          file_name: uploadName,
+          file_size: saved.size,
+          content_type: contentType,
+          md5,
+          sha1,
+        },
+        onRetry: RETRY_LOGGER,
+      });
+      const uploadId = String(prep?.upload_id ?? '');
+      const presignedUrl = String(prep?.presigned_url ?? '');
+      if (!uploadId || !presignedUrl) return { ok: false, message: '官方未返回素材上传地址' };
+
+      const putRes = await fetch(presignedUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': contentType },
+        body: new Uint8Array(buf),
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!putRes.ok) return { ok: false, message: `素材直传失败（HTTP ${putRes.status}）` };
+      const etag = String(putRes.headers.get('etag') || '').trim().replace(/^W\//, '').replace(/^"|"$/g, '') || md5;
+
+      const done = await qqOfficialApiRequest<{ image_id?: string; url?: string; ttl?: number; preview_url?: string }>({
+        method: 'POST',
+        path: '/v2/media-images/complete',
+        appId,
+        accessToken: auth.token,
+        sandbox,
+        body: { upload_id: uploadId, md5: etag },
+        onRetry: RETRY_LOGGER,
+      });
+      if (!done?.image_id) return { ok: false, message: '素材上传完成但官方未返回图片 ID' };
+      return {
+        ok: true,
+        image: {
+          imageId: String(done.image_id),
+          url: String(done.url ?? ''),
+          previewUrl: String(done.preview_url ?? ''),
+          ttl: Number(done.ttl ?? 0),
+        },
+      };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : '上传素材失败' };
+    } finally {
+      if (saved) fs.unlink(saved.path, () => undefined);
+    }
+  }
+}
+
+/** 单机器人素材图片数量上限（官方：超过返回 40035007） */
+const MEDIA_QUOTA_LIMIT = 100;
+/** 单张图片大小上限 10MB */
+const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+/** 扩展名 → Content-Type（官方要求两者一致） */
+const MEDIA_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+};
+
+interface MediaListResponse {
+  images?: Array<{
+    image_id?: string;
+    url?: string;
+    file_name?: string;
+    preview_url?: string;
+    created_at?: number;
+    expires_at?: number;
+  }>;
+  next_cursor?: string;
+  total?: number;
 }

@@ -9,6 +9,7 @@ import {
   hasSharpPackage,
   installedSharpDir,
   installedSharpVersion,
+  installedSharpVersionAt,
   probeSharp,
   resetSharpCache,
   sharedSharpDepsDir,
@@ -262,18 +263,24 @@ function ensureSharedPackageJson(installDir: string): void {
 }
 
 /** 清掉半残的安装产物：装一半最容易出现「包在但 native 加载失败」 */
-function cleanBrokenArtifacts(installDir: string): number {
+function cleanBrokenArtifacts(installDir: string): { removed: number; failed: string[] } {
   const nm = path.join(installDir, 'node_modules');
   let removed = 0;
+  const failed: string[] = [];
   for (const name of ['sharp', '@img']) {
     const target = path.join(nm, name);
     if (!fs.existsSync(target)) continue;
     try {
       fs.rmSync(target, { recursive: true, force: true });
       removed += 1;
-    } catch { /* 被占用等：交给 npm 自己处理 */ }
+    } catch (error) {
+      // Windows 上已加载的 .node / DLL 会被进程持有句柄，删除失败不能当「清理成功」。
+      // 记下来交给安装后校验与错误提示，避免静默留下半残二进制。
+      failed.push(name);
+      rootLogger.warn(`[sharp] 清理 ${target} 失败（可能被占用）：${error instanceof Error ? error.message : String(error)}`);
+    }
   }
-  return removed;
+  return { removed, failed };
 }
 
 /* ─────────── 安装量统计 / 平台包判定 ─────────── */
@@ -367,6 +374,154 @@ function installedPlatformPackages(installDir: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** 平台包校验结果：只看目录名不够——半截 tarball 也会留下一个空壳目录 */
+export type SharpPlatformCheck = {
+  ok: boolean;
+  packageName: string;
+  issues: string[];
+};
+
+function readJsonFile<T>(p: string): T | null {
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** 在目录里找指定扩展名的非空文件（限深，防恶意包结构拖慢安装） */
+function findFiles(dir: string, exts: string[], depth = 0, match?: (name: string) => boolean): string[] {
+  if (depth > 4) return [];
+  let list: fs.Dirent[];
+  try {
+    list = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const ent of list) {
+    if (out.length >= 64) break;
+    const abs = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...findFiles(abs, exts, depth + 1, match));
+      continue;
+    }
+    if (!ent.isFile()) continue;
+    const name = ent.name.toLowerCase();
+    if (!(match ? match(name) : exts.some((ext) => name.endsWith(ext)))) continue;
+    try {
+      if (fs.statSync(abs).size > 0) out.push(abs);
+    } catch { /* 竞态：忽略 */ }
+  }
+  return out;
+}
+
+/**
+ * 校验 sharp 的本平台预编译包是否真的完整落地。
+ *
+ * `installedPlatformPackages()` 只看 `@img` 下的目录名，无法区分「完整包」与
+ * 「tarball 只解出一半」，后者正是 npm 对 optional 依赖失败退出 0 时留下的状态。
+ * 这里按平台检查：包版本与 sharp 一致、原生 `.node` 存在、libvips 运行时存在。
+ *
+ * 平台/架构/libc 可显式传入，便于在非本机平台（Linux / musl / macOS）上做回归测试；
+ * 默认取当前运行环境，桌面 exe 与 Android 纯 JS 引擎不调用本函数（见 startSharpInstall）。
+ */
+export function verifySharpPlatformPackage(
+  installDir: string,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  libc: 'glibc' | 'musl' | '' = linuxLibc(),
+): SharpPlatformCheck {
+  const pkgName = platform === 'win32'
+    ? `sharp-win32-${arch}`
+    : platform === 'darwin'
+      ? `sharp-darwin-${arch}`
+      : platform === 'android' || platform === 'linux'
+        ? `sharp-${platform === 'linux' && libc === 'musl' ? 'linuxmusl' : 'linux'}-${arch}`
+        : `sharp-${platform}-${arch}`;
+  const issues: string[] = [];
+  const sharpVersion = installedSharpVersionAt(installDir);
+  if (!sharpVersion) issues.push('sharp 包缺失或版本文件损坏');
+
+  const nm = path.join(installDir, 'node_modules', '@img');
+  const pkgDir = path.join(nm, pkgName);
+  const pkgJson = readJsonFile<{ version?: string }>(path.join(pkgDir, 'package.json'));
+  if (!pkgJson) {
+    issues.push(`缺少 @img/${pkgName} 的包描述文件`);
+  } else if (sharpVersion && pkgJson.version !== sharpVersion) {
+    issues.push(`@img/${pkgName} 版本 ${pkgJson.version ?? '未知'} 与 sharp ${sharpVersion} 不匹配`);
+  }
+
+  const nativeExt = ['.node'];
+  if (findFiles(pkgDir, nativeExt).length === 0) {
+    issues.push(`@img/${pkgName} 缺少原生二进制（*.node）`);
+  }
+
+  // libvips 运行时：优先按 sharp 声明的可选包名校验；Windows 旧版本把 DLL 直接放在平台包里。
+  const sharpPkg = readJsonFile<{ optionalDependencies?: Record<string, string> }>(
+    path.join(installDir, 'node_modules', 'sharp', 'package.json'),
+  );
+  const suffix = pkgName.replace(/^sharp-/, '');
+  const libvipsName = Object.keys(sharpPkg?.optionalDependencies || {})
+    .find((k) => k === `@img/sharp-libvips-${suffix}`);
+  if (libvipsName) {
+    const libDir = path.join(nm, libvipsName.replace(/^@img\//, ''));
+    const match = platform === 'darwin'
+      ? (name: string) => name.endsWith('.dylib')
+      : platform === 'win32'
+        ? (name: string) => name.endsWith('.dll')
+        : (name: string) => name.includes('.so');
+    if (!readJsonFile(path.join(libDir, 'package.json'))) {
+      issues.push(`缺少 ${libvipsName} 的 libvips 运行时包`);
+    } else if (findFiles(libDir, [], 0, match).length === 0) {
+      issues.push(`${libvipsName} 缺少 libvips 运行时`);
+    }
+  } else if (platform === 'win32' && findFiles(pkgDir, ['.dll']).length === 0) {
+    issues.push(`@img/${pkgName} 缺少 libvips 运行时（*.dll）`);
+  }
+
+  return { ok: issues.length === 0, packageName: pkgName, issues };
+}
+
+/** 从 npm 日志里抓出真正导致平台包缺失的行（optional 依赖失败通常不会让 npm 退出码非 0） */
+export function extractNpmOptionalFailures(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!/@img\//i.test(line) && !/sharp-(win32|linux|linuxmusl|darwin|freebsd|webcontainers)/i.test(line)) continue;
+    if (!/optional|warn|err!|failed|error/i.test(line)) continue;
+    if (out.includes(line)) continue;
+    out.push(line);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/** 平台包没落地时的重试源：公开源在国内外之间切一次；自定义源（企业内网等）不擅自改 */
+export function fallbackNpmRegistry(current: NpmRegistryChoice): NpmRegistryChoice {
+  const publicRegistry = current.registry === NPM_REGISTRY_CN || current.registry === NPM_REGISTRY_GLOBAL;
+  if (current.source === 'env' && !publicRegistry) return current;
+  return current.registry === NPM_REGISTRY_CN
+    ? { registry: NPM_REGISTRY_GLOBAL, source: 'mirror' }
+    : { registry: NPM_REGISTRY_CN, source: 'mirror' };
+}
+
+function buildFailureDetail(args: {
+  check: SharpPlatformCheck;
+  probeError: string;
+  optionalFailures: string[];
+  cleanupFailed: string[];
+}): string {
+  const parts: string[] = [];
+  if (args.check.issues.length) parts.push(`平台包校验：${args.check.issues.join('；')}`);
+  if (args.optionalFailures.length) parts.push(`npm 日志：${args.optionalFailures.slice(0, 3).join(' | ')}`);
+  if (args.cleanupFailed.length) {
+    parts.push(`清理失败（可能被占用）：${args.cleanupFailed.join('、')}；请关闭占用程序或重启后重试`);
+  }
+  if (args.probeError) parts.push(`加载错误：${args.probeError}`);
+  return parts.join('\n') || 'sharp 平台预编译包未正确落地';
 }
 
 /* ─────────── 状态视图 ─────────── */
@@ -502,6 +657,42 @@ function finishJob(phase: 'done' | 'error', message: string, error = '', exitCod
   npmCache = null;
 }
 
+/** 跑一次 npm install；返回退出码，进程输出实时进环形日志 */
+function runNpmOnce(
+  file: string,
+  args: string[],
+  registry: string,
+  installDir: string,
+): Promise<{ code: number | null; error?: string }> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(file, args, {
+        cwd: installDir,
+        env: npmEnv(registry),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      resolve({ code: null, error: `无法启动 npm：${e instanceof Error ? e.message : String(e)}` });
+      return;
+    }
+    running = child;
+    child.stdout?.on('data', (b: Buffer) => pushLine(b.toString('utf8')));
+    child.stderr?.on('data', (b: Buffer) => pushLine(b.toString('utf8')));
+    let settled = false;
+    const done = (r: { code: number | null; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      running = null;
+      resolve(r);
+    };
+    child.on('error', (e) => done({ code: null, error: `npm 启动失败：${e.message}` }));
+    child.on('close', (code) => done(
+      code === 0 ? { code } : { code, error: `安装失败（npm 退出码 ${code}）` },
+    ));
+  });
+}
+
 /** 开始安装（单飞）。返回 false 时 message 说明原因（界面直接提示）。 */
 export async function startSharpInstall(mirrorId?: string | null): Promise<{ ok: boolean; message?: string }> {
   // 桌面 exe 的 sharp 随 exe 一起发布；没有系统 npm 可装，也不该让用户去装。
@@ -546,24 +737,23 @@ export async function startSharpInstall(mirrorId?: string | null): Promise<{ ok:
   }
   currentCacheDir = cacheDir;
 
-  const sub = [
-    'install', '--omit=dev', '--include=optional',
-    '--no-audit', '--no-fund', '--prefer-online', '--cache', cacheDir,
-  ];
   const runners = npmRunnerCandidates();
   const runner = runners.find((r) => r.label === npm.label)
     // 探测与执行的候选表是同一份；理论上必然命中，兜底取最后一个（PATH 上的 npm）
     ?? runners[runners.length - 1];
-  const { file, args } = runner.build(sub);
-  const command = [file === process.execPath ? 'node' : file, ...args].join(' ');
+
+  let currentRegistry = registry;
+  const maxAttempts = 2;
+  let attempt = 0;
+  let cleanupFailed: string[] = [];
 
   job = {
     phase: 'running',
     message: '正在执行 npm install…',
     error: '',
     exitCode: null,
-    command,
-    registry: registry.registry,
+    command: '',
+    registry: currentRegistry.registry,
     installDir,
     startedAt: new Date().toISOString(),
     finishedAt: '',
@@ -571,76 +761,109 @@ export async function startSharpInstall(mirrorId?: string | null): Promise<{ ok:
     downloadedBytes: 0,
   };
   pushLine(`# 安装目录：${installDir}`);
-  pushLine(`# 依赖源：${registry.registry}（${registry.source === 'mirror' ? `跟随更新镜像 ${mirrorId}` : registry.source === 'env' ? '环境变量指定' : '默认国内镜像'}）`);
+  pushLine(`# 依赖源：${currentRegistry.registry}（${currentRegistry.source === 'mirror' ? `跟随更新镜像 ${mirrorId}` : currentRegistry.source === 'env' ? '环境变量指定' : '默认国内镜像'}）`);
   pushLine('# 本次安装使用独立临时缓存，重新从 registry 下载依赖，不读取本机 npm 缓存');
   pushLine(`# 临时缓存：${cacheDir}（安装结束后自动删除）`);
-  const cleaned = cleanBrokenArtifacts(installDir);
-  if (cleaned > 0) pushLine(`# 已清理半残产物 ${cleaned} 处（node_modules/sharp、node_modules/@img）`);
-  pushLine(`$ ${command}`);
 
-  try {
-    running = spawn(file, args, {
-      cwd: installDir,
-      env: npmEnv(registry.registry),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch (e) {
-    finishJob('error', '无法启动 npm', e instanceof Error ? e.message : String(e), null);
-    return { ok: true };
-  }
-
-  const child = running;
-  child.stdout?.on('data', (b: Buffer) => pushLine(b.toString('utf8')));
-  child.stderr?.on('data', (b: Buffer) => pushLine(b.toString('utf8')));
   progressTimer = setInterval(() => {
     if (!job || job.phase !== 'running') return;
     job.downloadedBytes = downloadedBytesOf(job.installDir, currentCacheDir);
   }, 400);
-  child.on('error', (e) => {
-    finishJob('error', 'npm 启动失败', e.message, null);
-  });
-  child.on('close', (code) => {
-    if (job?.phase !== 'running') {
-      running = null;
-      return;
-    }
-    if (code !== 0) {
-      finishJob('error', `安装失败（npm 退出码 ${code}）`, '请查看下方日志，或手动执行 npm install', code);
-      rootLogger.warn(`[sharp] 安装失败，npm 退出码 ${code}`);
-      return;
-    }
-    resetSharpCache();
-    void probeSharp()
-      .then((res) => {
-        if (res.ok) {
-          finishJob('done', `安装完成，图片引擎已可用（sharp ${res.version}）`, '', 0);
-          rootLogger.info(`[sharp] 安装完成（npm install → ${installDir}）`);
-          return;
-        }
-        const packages = installedPlatformPackages(installDir);
-        const expected = expectedSharpPlatformPackage();
-        const detail = packages.includes(expected)
-          ? res.error
-          : `缺少本平台预编译包 @img/${expected}（已装：${packages.join('、') || '无'}）。${res.error}`;
-        finishJob('error', 'npm 安装完成，但图片引擎仍无法加载', detail, 0);
-        rootLogger.warn(`[sharp] 安装完成但加载失败：${detail}`);
-      })
-      .catch((e: unknown) => {
-        finishJob(
-          'error',
-          'npm 安装完成，但校验图片引擎失败',
-          e instanceof Error ? e.message : String(e),
-          0,
-        );
-      });
-  });
 
+  // 总时长上限覆盖全部重试：两次尝试共享同一个 10 分钟窗口，不让安装无限挂着
   timeoutTimer = setTimeout(() => {
     if (job?.phase !== 'running') return;
     pushLine(`[超时] 超过 ${Math.round(INSTALL_TIMEOUT_MS / 60000)} 分钟仍未结束，已终止`);
-    try { child.kill(); } catch { /* ignore */ }
+    try { running?.kill(); } catch { /* ignore */ }
     finishJob('error', '安装超时已终止', '网络或 npm registry 可能不可达，请检查后重试', null);
   }, INSTALL_TIMEOUT_MS);
+
+  // 后台流水线：startSharpInstall 立即返回，前端轮询 job 看进度
+  void (async () => {
+    try {
+      for (;;) {
+        attempt += 1;
+        const cleaned = cleanBrokenArtifacts(installDir);
+        cleanupFailed = cleaned.failed;
+        if (cleaned.removed > 0) {
+          pushLine(`# 已清理半残产物 ${cleaned.removed} 处（node_modules/sharp、node_modules/@img）`);
+        }
+        if (cleanupFailed.length > 0) {
+          pushLine(`# 清理失败（可能被占用）：${cleanupFailed.join('、')}；请关闭占用程序或重启后重试`);
+        }
+
+        if (attempt > 1) {
+          // 重试必须换一份全新缓存：上一轮可能把半截 tarball 留在了 npm 缓存里
+          cleanupNpmCacheDir();
+          cacheDir = prepareNpmCacheDir();
+          currentCacheDir = cacheDir;
+          pushLine(`# 第 ${attempt} 次尝试：切换依赖源 ${currentRegistry.registry}`);
+        }
+
+        const sub = [
+          'install', '--omit=dev', '--include=optional',
+          '--no-audit', '--no-fund', '--prefer-online', '--cache', cacheDir,
+        ];
+        const { file, args } = runner.build(sub);
+        const command = [file === process.execPath ? 'node' : file, ...args].join(' ');
+        if (job) {
+          job.command = command;
+          job.registry = currentRegistry.registry;
+        }
+        pushLine(`$ ${command}`);
+
+        const outcome = await runNpmOnce(file, args, currentRegistry.registry, installDir);
+        // 超时已由定时器收尾，这里不要再写一次结果
+        if (job?.phase !== 'running') return;
+        if (outcome.error) {
+          finishJob('error', outcome.error, '请查看下方日志，或手动执行 npm install', outcome.code);
+          rootLogger.warn(`[sharp] 安装失败，npm 退出码 ${outcome.code}`);
+          return;
+        }
+
+        resetSharpCache();
+        const check = verifySharpPlatformPackage(installDir);
+        const probe = await probeSharp();
+        if (job?.phase !== 'running') return;
+        if (probe.ok) {
+          // 引擎能从任一候选位置加载就算成功（便携包的根目录副本也可生效）；
+          // 共享目录校验不过只作为提示，不把本来可用的环境误报成失败。
+          const note = check.ok
+            ? ''
+            : `共享目录平台包校验未通过（${check.issues.join('；')}），但当前已从其它位置加载可用引擎`;
+          finishJob('done', `安装完成，图片引擎已可用（sharp ${probe.version}）`, note, 0);
+          rootLogger.info(`[sharp] 安装完成（npm install → ${installDir}）`);
+          return;
+        }
+
+        const optionalFailures = extractNpmOptionalFailures(job?.lines ?? []);
+        const detail = buildFailureDetail({
+          check,
+          probeError: probe.ok ? '' : probe.error,
+          optionalFailures,
+          cleanupFailed,
+        });
+        // 平台包没完整落地时重试一次并换源：npm 会把 optional 依赖失败当非致命，退出码仍是 0。
+        // 已被占用的清理失败不是网络问题，重试也不会变好，直接给用户明确提示。
+        const next = fallbackNpmRegistry(currentRegistry);
+        if (attempt < maxAttempts && !probe.ok && !check.ok && cleanupFailed.length === 0
+          && next.registry !== currentRegistry.registry) {
+          currentRegistry = next;
+          pushLine(
+            `[重试] ${check.packageName} 未正确落地（${check.issues.join('；')}），改用 ${next.registry} 重试一次`,
+          );
+          continue;
+        }
+        finishJob('error', 'npm 安装完成，但图片引擎仍无法加载', detail, 0);
+        rootLogger.warn(`[sharp] 安装完成但加载失败：${detail}`);
+        return;
+      }
+    } catch (e: unknown) {
+      if (job?.phase === 'running') {
+        finishJob('error', '安装过程发生异常', e instanceof Error ? e.message : String(e), null);
+      }
+    }
+  })();
 
   return { ok: true };
 }

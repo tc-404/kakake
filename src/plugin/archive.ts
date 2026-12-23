@@ -23,6 +23,27 @@ export class ArchiveCancelledError extends Error {
   }
 }
 
+/** 解压阶段超过硬超时：属于安装失败（不是用户取消），文案进错误码翻译表 */
+export class ArchiveTimeoutError extends Error {
+  constructor(message = '解压超时，已中止安装') {
+    super(message);
+    this.name = 'ArchiveTimeoutError';
+  }
+}
+
+/** 解压条目进度回调：done=已处理条目数，count=总条目数（tarball 等未知时 0） */
+export type ExtractProgress = (done: number, count: number) => void;
+
+export interface ExtractOptions {
+  /** 整包解压硬超时（毫秒）；缺省 0=不限时 */
+  timeoutMs?: number;
+  /** 条目进度回调（zip 逐条目触发，tar 按条目数节流触发） */
+  onProgress?: ExtractProgress;
+  /** 测试用：覆盖默认上限（缺省 2GB / 2 万条） */
+  maxTotalBytes?: number;
+  maxEntries?: number;
+}
+
 /** 读文件头几个字节，用魔数判类型；辅以扩展名兜底 */
 export function detectArchiveType(filePath: string): ArchiveType {
   let head = Buffer.alloc(0);
@@ -82,37 +103,45 @@ export async function extractArchive(
   filePath: string,
   destDir: string,
   signal?: AbortSignal,
+  opts: ExtractOptions = {},
 ): Promise<void> {
   if (signal?.aborted) throw new ArchiveCancelledError();
   fs.mkdirSync(destDir, { recursive: true });
   const type = detectArchiveType(filePath);
+  const deadline = opts.timeoutMs && opts.timeoutMs > 0 ? Date.now() + opts.timeoutMs : Infinity;
+  const maxTotal = opts.maxTotalBytes ?? MAX_ZIP_TOTAL_BYTES;
+  const maxEntries = opts.maxEntries ?? MAX_EXTRACT_ENTRIES;
 
   switch (type) {
     case 'zip':
-      await extractZipSafe(filePath, destDir, signal);
+      await extractZipSafe(filePath, destDir, signal, opts, deadline, maxTotal, maxEntries);
       return;
 
     case 'tar':
     case 'targz': {
       const tar = await import('tar');
       // 符号链接/硬链接条目直接跳过（逃逸解压目录与任意读的主要通道），
-      // 并用 filter 顺手执行条目数与解压总量配额
+      // 并用 filter 顺手执行条目数 / 解压总量 / 超时配额
       let entries = 0;
       let total = 0;
       await tar.x({
         file: filePath,
         cwd: destDir,
         filter: (p, st) => {
+          if (signal?.aborted) throw new ArchiveCancelledError();
+          if (Date.now() > deadline) throw new ArchiveTimeoutError();
           const s = st as unknown as { size?: number; type?: string };
           if (s.type === 'SymbolicLink' || s.type === 'Link') return false;
           entries += 1;
-          if (entries > MAX_EXTRACT_ENTRIES) throw new Error('压缩包条目过多，已拒绝解压');
+          if (entries > maxEntries) throw new Error('压缩包条目过多，已拒绝解压');
           total += s.size ?? 0;
-          if (total > MAX_ZIP_TOTAL_BYTES) throw new Error('压缩包解压体积超限，已拒绝解压');
+          if (total > maxTotal) throw new Error('压缩包解压体积超限，已中止解压');
+          if (entries % 16 === 0) opts.onProgress?.(entries, 0);
           return true;
         },
       });
-      sanitizeExtractedDir(destDir);
+      opts.onProgress?.(entries, entries);
+      sanitizeExtractedDir(destDir, signal, deadline);
       return;
     }
 
@@ -126,8 +155,10 @@ export async function extractArchive(
       let written = 0;
       const cap = new Transform({
         transform(chunk: Buffer, _enc, cb) {
+          if (signal?.aborted) { cb(new ArchiveCancelledError()); return; }
+          if (Date.now() > deadline) { cb(new ArchiveTimeoutError()); return; }
           written += chunk.length;
-          if (written > MAX_ZIP_TOTAL_BYTES) {
+          if (written > maxTotal) {
             cb(new Error('解压体积超限，已中止'));
             return;
           }
@@ -135,20 +166,26 @@ export async function extractArchive(
         },
       });
       await pipeline(fs.createReadStream(filePath), zlib.createGunzip(), cap, fs.createWriteStream(out));
-      sanitizeExtractedDir(destDir);
+      sanitizeExtractedDir(destDir, signal, deadline);
       return;
     }
 
     case 'rar':
+      if (Date.now() > deadline) throw new ArchiveTimeoutError();
       await extractRar(filePath, destDir);
-      sanitizeExtractedDir(destDir);
+      if (signal?.aborted) throw new ArchiveCancelledError();
+      if (Date.now() > deadline) throw new ArchiveTimeoutError();
+      sanitizeExtractedDir(destDir, signal, deadline);
       return;
 
     case '7z':
     case 'xz':
     case 'bz2':
+      if (Date.now() > deadline) throw new ArchiveTimeoutError();
       await extractWith7z(filePath, destDir);
-      sanitizeExtractedDir(destDir);
+      if (signal?.aborted) throw new ArchiveCancelledError();
+      if (Date.now() > deadline) throw new ArchiveTimeoutError();
+      sanitizeExtractedDir(destDir, signal, deadline);
       return;
 
     default:
@@ -160,10 +197,12 @@ export async function extractArchive(
  * 非 zip 格式的统一收尾：删掉解压产物里的符号链接、复核条目数与总体积。
  * zip 分支在解压时已逐条目把关，不需要再扫。
  */
-function sanitizeExtractedDir(destDir: string): void {
+function sanitizeExtractedDir(destDir: string, signal?: AbortSignal, deadline = Infinity): void {
   let entries = 0;
   let total = 0;
   const walk = (p: string): void => {
+    if (signal?.aborted) throw new ArchiveCancelledError();
+    if (Date.now() > deadline) throw new ArchiveTimeoutError();
     let list: fs.Dirent[];
     try {
       list = fs.readdirSync(p, { withFileTypes: true });
@@ -296,18 +335,43 @@ const MAX_EXTRACT_ENTRIES = 50_000;
 async function extractZipSafe(
   filePath: string,
   destDir: string,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  opts: ExtractOptions,
+  deadline: number,
+  maxTotalBytes: number,
+  maxEntries: number,
 ): Promise<void> {
   const zip = new AdmZip(filePath);
   const entries = zip.getEntries();
-  if (entries.length > MAX_ZIP_ENTRIES) {
+  const maxTotal = opts.maxTotalBytes ?? maxTotalBytes;
+  const maxEntriesCap = opts.maxEntries ?? maxEntries;
+  if (entries.length > maxEntriesCap) {
     throw new Error(`压缩包条目过多（${entries.length} 个），已拒绝解压`);
   }
 
+  // 解压前预检：按中央目录声明的解压后大小合计，超限立刻拒绝。
+  // 旧实现边解边累计，2GB 上限要把文件几乎全写完才触发——慢盘上表现为「安装中十几分钟然后失败」。
+  let declaredTotal = 0;
+  for (const entry of entries) {
+    if (entry.isDirectory || String(entry.entryName ?? '').endsWith('/')) continue;
+    const declared = Number((entry.header as unknown as { size?: number } | undefined)?.size ?? 0);
+    if (!Number.isFinite(declared) || declared <= 0) continue;
+    if (declared > MAX_ZIP_ENTRY_BYTES) {
+      throw new Error('压缩包解压体积超限，已中止解压');
+    }
+    declaredTotal += declared;
+    if (declaredTotal > maxTotal) {
+      throw new Error('压缩包解压体积超限，已中止解压');
+    }
+  }
+
+  const totalEntries = entries.length;
   let total = 0;
   let entriesDone = 0;
+  opts.onProgress?.(0, totalEntries);
   for (const entry of entries) {
     if (signal?.aborted) throw new ArchiveCancelledError();
+    if (Date.now() > deadline) throw new ArchiveTimeoutError();
     entriesDone += 1;
     // ZIP 规范要求条目名以 `/` 分隔；部分 Windows 打包工具（如 .NET Compress-Archive）
     // 会写出 `\` 分隔的条目名。`/` 之外的 `\` 必须归一化：Linux/Mac 上 `\` 只是
@@ -361,13 +425,14 @@ async function extractZipSafe(
       }).getDataAsync((buf, err) => (err ? reject(err) : resolve(buf)));
     });
     total += data.length;
-    if (data.length > MAX_ZIP_ENTRY_BYTES || total > MAX_ZIP_TOTAL_BYTES) {
+    if (data.length > MAX_ZIP_ENTRY_BYTES || total > maxTotal) {
       throw new Error('压缩包解压体积超限，已中止解压');
     }
-    // 落盘仍用同步写（Android FUSE 上比每个文件一次 promise 快得多），
-    // 但每 12 条目主动让出事件循环，进度/界面不会被独占。
+    // 异步写盘：让出事件循环给进度轮询 / 日志 / 界面；每 12 条目再额外 setImmediate，
+    // 避免 getDataAsync 同步回调（adm-zip 实现）把整个事件循环占满。
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, data);
+    await fs.promises.writeFile(target, data);
+    opts.onProgress?.(entriesDone, totalEntries);
     if (entriesDone % 12 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }

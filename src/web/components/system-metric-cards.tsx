@@ -1,6 +1,7 @@
 import { useId, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { getDeviceTier } from '@/lib/device-tier';
 import { useT } from '@/lib/i18n';
+import { isPageScrolling } from '@/lib/scroll-perf';
 
 /**
  * 系统监控可视化卡片：
@@ -187,8 +188,11 @@ let clockRaf = 0;
 let clockLast = 0;
 
 function clockLoop(ts: number) {
-  // 后台标签页不推进：回来时按真实时间插值直接对齐，不「追帧」
-  if (!document.hidden && ts - clockLast >= CLOCK_FPS_MS) {
+  // 后台标签页不推进：回来时按真实时间插值直接对齐，不「追帧」。
+  // 页面正在滚动时也不提交：这条 15fps 的 React 重绘和滚动手势抢主线程，
+  // 帧计数仍接近 60，但每隔约 66ms 会卡一下，手感就是滚动发黏。
+  // 停稳后的下一拍用 Date.now() 对齐，曲线不会少走一段。
+  if (!document.hidden && !isPageScrolling() && ts - clockLast >= CLOCK_FPS_MS) {
     clockLast = ts;
     clockNow = Date.now();
     for (const listener of clockListeners) listener();

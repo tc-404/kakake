@@ -31,7 +31,6 @@ export const NAV_HREFS: readonly string[] = [
   '/simulate',
   '/logs',
   '/proxy-api',
-  '/sponsors',
   '/settings',
 ];
 
@@ -43,11 +42,10 @@ export const NAV_HIDABLE: readonly string[] = [
   '/ai',
   '/simulate',
   '/proxy-api',
-  '/sponsors',
 ];
 
 /** 出厂默认隐藏的入口：编辑模式里可随时打开 */
-export const DEFAULT_HIDDEN: readonly string[] = ['/proxy-api', '/sponsors'];
+export const DEFAULT_HIDDEN: readonly string[] = ['/proxy-api'];
 
 const HIDABLE_SET = new Set<string>(NAV_HIDABLE);
 

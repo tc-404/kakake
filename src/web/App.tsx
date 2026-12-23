@@ -39,7 +39,6 @@ const PAGE_LOADERS = {
   ai: () => import('@/pages/AIPage'),
   simulate: () => import('@/pages/SimulatePage'),
   logs: () => import('@/pages/LogsPage'),
-  sponsors: () => import('@/pages/SponsorsPage'),
   settings: () => import('@/pages/SettingsPage'),
   announcement: () => import('@/pages/AnnouncementPage'),
   ...(ANDROID_NO_LOGIN ? {} : { setupPassword: () => import('@/pages/SetupPasswordPage') }),
@@ -125,13 +124,23 @@ function LazyPage({ children, fixed = false, flush = false }: { children: React.
 function usePrefetchPages(): void {
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (getDeviceTier() === 'low') return;
+    // 低配档不预取全部页面（解析开销会反过来拖首页）。
+    // 系统设置例外：它是用户反馈里「打开要等几秒」的那一页，只预取这一份。
+    const low = getDeviceTier() === 'low';
     const load = () => {
-      for (const key of Object.keys(PAGE_LOADERS) as LoaderKey[]) loadPage(key);
+      const keys = (low ? ['settings'] : Object.keys(PAGE_LOADERS)) as LoaderKey[];
+      for (const key of keys) loadPage(key);
     };
     const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
-    if (typeof w.requestIdleCallback === 'function') w.requestIdleCallback(load, { timeout: 3000 });
-    else window.setTimeout(load, 1500);
+    const fire = () => {
+      if (typeof w.requestIdleCallback === 'function') w.requestIdleCallback(load, { timeout: low ? 8000 : 3000 });
+      else window.setTimeout(load, low ? 4000 : 1500);
+    };
+    if (low) {
+      const timer = window.setTimeout(fire, 2500);
+      return () => window.clearTimeout(timer);
+    }
+    fire();
   }, []);
 }
 
@@ -224,7 +233,6 @@ export function App() {
           <Route path="/ai" element={<LazyPage fixed><Page pageKey="ai" /></LazyPage>} />
           <Route path="/simulate" element={<LazyPage fixed><Page pageKey="simulate" /></LazyPage>} />
           <Route path="/logs" element={<LazyPage fixed><Page pageKey="logs" /></LazyPage>} />
-          <Route path="/sponsors" element={<LazyPage><Page pageKey="sponsors" /></LazyPage>} />
           <Route path="/settings" element={<LazyPage><Page pageKey="settings" /></LazyPage>} />
         </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

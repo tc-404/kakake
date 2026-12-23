@@ -9,7 +9,7 @@ import { PluginRouterRegistryImpl } from './router-registry.js';
 import { createPluginLogger } from '../core/plugin-logger.js';
 import { ensureExtensionDataLink } from '../core/init-data.js';
 import { getFrameworkVersion } from '../admin/agreement.service.js';
-import { createTailSerializer } from './plugin-manager-shared.js';
+import { awaitPluginCleanup, createTailSerializer } from './plugin-manager-shared.js';
 import { isKzPluginDir, resolveKzPluginId } from './kz-plugin-id.js';
 import type {
   PluginEntry,
@@ -208,7 +208,12 @@ export class KzPluginManager implements IPluginManager {
       const { module, context } = entry.runtime;
       if (module && context && typeof module.plugin_cleanup === 'function') {
         try {
-          await module.plugin_cleanup(context);
+          const wait = await awaitPluginCleanup(module.plugin_cleanup(context));
+          if (wait.timedOut) {
+            this.logger.warn(
+              `[KzPluginManager] 插件 ${entry.id} plugin_cleanup 超过 ${wait.elapsedMs}ms 未返回，放弃等待继续卸载`,
+            );
+          }
         } catch (error) {
           this.logger.error(`[KzPluginManager] 清理失败 ${entry.id}:`, error);
         }

@@ -81,24 +81,43 @@ const DOWNLOAD_MAX_BYTES = 128 * 1024 * 1024;
 const INSTALL_MAX_CONCURRENT = 2;
 let installRunning = 0;
 
-export async function withInstallSlot<T>(fn: () => Promise<T>): Promise<T> {
+/** 申请一个安装槽位，返回幂等的释放函数；槽位满立刻抛错（异步任务在受理前同步申请，避免先受理再失败） */
+export function acquireInstallSlot(): () => void {
   if (installRunning >= INSTALL_MAX_CONCURRENT) {
     throw new Error('已有插件安装任务进行中，请等待完成后再试');
   }
   installRunning += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    installRunning -= 1;
+  };
+}
+
+export async function withInstallSlot<T>(fn: () => Promise<T>): Promise<T> {
+  const release = acquireInstallSlot();
   try {
     return await fn();
   } finally {
-    installRunning -= 1;
+    release();
   }
 }
 
-/** 插件商城安装下载进度（前端凭 taskId 轮询，随 install 请求结束清除） */
+/** 插件商城安装下载进度（前端凭 taskId 轮询，随任务结束清除） */
 export type StoreInstallProgress = {
   downloaded: number;
   /** 0 表示响应未带 Content-Length，总量未知 */
   total: number;
   phase: 'downloading' | 'installing';
+  /** installing 阶段子步骤：解压 / 移动 / 卸载旧版 / 校验 / 注册 */
+  stage?: StoreInstallStage;
+  /** 解压条目进度：已处理条目数（缺省 0） */
+  done?: number;
+  /** 解压条目总数（未知为 0） */
+  count?: number;
+  /** 任务开始时间（供孤儿账清扫判龄） */
+  startedAt?: number;
   /** 用户已请求取消，读包循环据此把中断翻译成「已取消」而不是网络错误 */
   cancelled?: boolean;
 };
@@ -115,6 +134,25 @@ export type StashedInstallResult = {
 
 const INSTALL_RESULT_TTL_MS = 15 * 60_000;
 const INSTALL_RESULT_MAX = 20;
+/** 孤儿进度账判龄：超过该时长仍未收尾的任务强制清账并掐断（正常安装有各步硬超时，不会走到这里） */
+const INSTALL_PROGRESS_STALE_MS = 30 * 60_000;
+
+/**
+ * 下载空闲超时：超过该时长没收到任何新字节才判超时，**不限制下载总时长**。
+ * 与全局 API 超时（apiTimeoutMs）彻底分开：大包慢网下载多久都行，断流才失败。
+ * 环境变量仅供测试/排障缩短，不暴露到界面。
+ */
+const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+export function downloadIdleTimeoutMs(): number {
+  const raw = Number(process.env.KAKAKE_STORE_DOWNLOAD_IDLE_MS);
+  return Number.isFinite(raw) && raw >= 20 ? Math.floor(raw) : DOWNLOAD_IDLE_TIMEOUT_MS;
+}
+/** HEAD 探测 / 签名文件拉取的独立短超时（不继承全局 API 超时） */
+const STORE_PROBE_TIMEOUT_MS = 10_000;
+const STORE_SIGNATURE_TIMEOUT_MS = 10_000;
+
+/** 安装阶段：installing 下的具体子阶段，供前端进度窗展示 */
+export type StoreInstallStage = 'extract' | 'move' | 'unload' | 'validate' | 'register';
 
 /** 插件下载配置（设置页「多线程下载」）；multiThread 仅对 GitHub/URL 直链源生效 */
 export type StoreDownloadConfig = {
@@ -182,7 +220,7 @@ function classifyFetchError(e: unknown): StoreFetchError {
   const name = e instanceof Error ? e.name : '';
   const msg = e instanceof Error ? e.message : String(e ?? '');
 
-  if (name === 'TimeoutError' || /timed ?out|timeout/i.test(msg)) {
+  if (name === 'TimeoutError' || name === 'AbortError' || /timed ?out|timeout|aborted/i.test(msg)) {
     return new StoreFetchError('timeout', STORE_FETCH_MESSAGE.timeout);
   }
   if (code === 'ETIMEDOUT') return new StoreFetchError('timeout', STORE_FETCH_MESSAGE.timeout);
@@ -463,18 +501,49 @@ class PluginStoreService {
     return this.installProgress.get(taskId) ?? null;
   }
 
+  hasActiveInstall(taskId: string): boolean {
+    return this.installProgress.has(taskId);
+  }
+
+  /** 局部更新进度账：保留 cancelled / stage 等既有字段，避免覆盖掉取消标记 */
+  private patchInstallProgress(taskId: string, patch: Partial<StoreInstallProgress>): void {
+    const cur = this.installProgress.get(taskId);
+    if (!cur) return;
+    this.installProgress.set(taskId, { ...cur, ...patch });
+  }
+
+  /** 清扫超龄孤儿进度账（例如进程内异常未收尾的任务），避免永久占住同名任务与取消通道 */
+  private sweepStaleInstalls(): void {
+    const now = Date.now();
+    for (const [k, v] of this.installProgress) {
+      if (!v.startedAt || now - v.startedAt <= INSTALL_PROGRESS_STALE_MS) continue;
+      this.installProgress.delete(k);
+      const ac = this.installAborts.get(k);
+      this.installAborts.delete(k);
+      try { ac?.abort(); } catch { /* ignore */ }
+    }
+  }
+
   /** 建立下载进度账（total 0 = 未知）；商城安装与链接导入共用同一套账 */
   beginInstallProgress(taskId: string, total: number): void {
-    this.installProgress.set(taskId, { downloaded: 0, total, phase: 'downloading' });
+    this.installProgress.set(taskId, { downloaded: 0, total, phase: 'downloading', startedAt: Date.now() });
   }
 
   reportInstallProgress(taskId: string, downloaded: number, total: number): void {
-    this.installProgress.set(taskId, { downloaded, total, phase: 'downloading' });
+    this.patchInstallProgress(taskId, { downloaded, total, phase: 'downloading' });
   }
 
   setInstallPhase(taskId: string, phase: StoreInstallProgress['phase']): void {
-    const cur = this.installProgress.get(taskId);
-    if (cur) this.installProgress.set(taskId, { ...cur, phase });
+    // 切阶段时清掉上一阶段的子步骤/条目计数，避免「正在解压 12/40」串到别的阶段
+    this.patchInstallProgress(taskId, { phase, stage: undefined, done: undefined, count: undefined });
+  }
+
+  /** 更新 installing 子阶段与解压条目进度（不传 done/count 时保留原值） */
+  setInstallStage(taskId: string, stage: StoreInstallStage, done?: number, count?: number): void {
+    const patch: Partial<StoreInstallProgress> = { phase: 'installing', stage };
+    if (typeof done === 'number' && Number.isFinite(done)) patch.done = done;
+    if (typeof count === 'number' && Number.isFinite(count)) patch.count = count;
+    this.patchInstallProgress(taskId, patch);
   }
 
   clearInstallProgress(taskId: string): void {
@@ -483,8 +552,14 @@ class PluginStoreService {
 
   /** 请求刚进来就登记取消通道和进度，避免排队/未开始下载时点取消没反应 */
   beginInstall(taskId: string): AbortController {
+    this.sweepStaleInstalls();
     const ac = new AbortController();
-    this.installProgress.set(taskId, { downloaded: 0, total: 0, phase: 'downloading' });
+    this.installProgress.set(taskId, {
+      downloaded: 0,
+      total: 0,
+      phase: 'downloading',
+      startedAt: Date.now(),
+    });
     this.installAborts.set(taskId, ac);
     return ac;
   }
@@ -497,7 +572,7 @@ class PluginStoreService {
     this.installAborts.delete(taskId);
   }
 
-  /** 取消下载：仅在下载阶段有效，标记后掐断在途 fetch */
+  /** 取消安装：下载阶段掐断在途 fetch，安装阶段靠同一信号在解压/移动/注册步骤间生效（cleanup 另有硬超时） */
   cancelInstall(taskId: string): { ok: boolean; message?: string } {
     const entry = this.installProgress.get(taskId);
     if (!entry) return { ok: false, message: '没有进行中的下载' };
@@ -505,7 +580,7 @@ class PluginStoreService {
       return { ok: false, message: '任务已结束，无法取消' };
     }
     if (entry.cancelled) return { ok: true };
-    entry.cancelled = true;
+    this.patchInstallProgress(taskId, { cancelled: true });
     const ac = this.installAborts.get(taskId);
     if (!ac) return { ok: false, message: '下载已结束，无法取消' };
     ac.abort();
@@ -533,10 +608,18 @@ class PluginStoreService {
     this.installResults.set(taskId, { ...result, at: now });
   }
 
-  /** 取走暂存结果（一次性），没有则返回 null */
-  popInstallResult(taskId: string): StashedInstallResult | null {
-    const r = this.installResults.get(taskId) ?? null;
-    if (r) this.installResults.delete(taskId);
+  /**
+   * 读取安装结果（可重复查询，不消费）。
+   * 前端轮询 / 页面刷新重连可能多次来取同一 taskId，一次性 pop 会导致
+   * 第一次取走后重连方永远拿不到结果；过期（TTL）后自动清理。
+   */
+  getInstallResult(taskId: string): StashedInstallResult | null {
+    const r = this.installResults.get(taskId);
+    if (!r) return null;
+    if (Date.now() - r.at > INSTALL_RESULT_TTL_MS) {
+      this.installResults.delete(taskId);
+      return null;
+    }
     return r;
   }
 
@@ -1047,10 +1130,25 @@ class PluginStoreService {
 
     let buf: Buffer | null = null;
 
-    // 控制器在请求入口已登记 AbortController；这里复用同一个，取消才能在下载/解压全程生效
+    // 控制器在请求入口已登记 AbortController（取消通道）；下载期间再套一层子控制器：
+    // 空闲超时只掐断本次下载的 fetch，不能把安装级取消信号永久标成 aborted，
+    // 否则后续步骤会把「下载超时」误判成「用户已取消」。
     const ac = (taskId ? this.installAborts.get(taskId) : undefined) ?? new AbortController();
-    const killer = setTimeout(() => ac.abort(), apiTimeoutMs());
-    if (taskId) this.registerInstallAbort(taskId, ac);
+    if (taskId) {
+      this.registerInstallAbort(taskId, ac);
+      // 直接调 downloadToTemp（不走 beginInstall）的旧调用方也要有进度账可写
+      if (!this.installProgress.has(taskId)) this.beginInstallProgress(taskId, 0);
+    }
+    const dl = new AbortController();
+    const onOuterAbort = () => dl.abort();
+    if (ac.signal.aborted) dl.abort();
+    else ac.signal.addEventListener('abort', onOuterAbort, { once: true });
+    const idleMs = downloadIdleTimeoutMs();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const touch = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => dl.abort(), idleMs);
+    };
     try {
       // 多线程只认 GitHub/URL 直链源；咔咔珂源保持单流原机制
       const cfg = this.getDownloadConfig();
@@ -1063,10 +1161,11 @@ class PluginStoreService {
           && (cfg.mode === 'always' || probe.total >= cfg.minSizeMB * 1024 * 1024);
         if (probe && eligible) {
           try {
-            buf = await this.downloadRangeParallel(downloadUrl, probe.total, ac.signal, taskId);
+            buf = await this.downloadRangeParallel(downloadUrl, probe.total, dl.signal, taskId, idleMs);
           } catch {
             // 取消必须向上抛（不许回退重下）；其余分段失败 → 整体回退单流
             if (taskId && this.installProgress.get(taskId)?.cancelled) throw new StoreInstallCancelledError();
+            if (ac.signal.aborted) throw new StoreInstallCancelledError();
             buf = null;
           }
         }
@@ -1076,12 +1175,17 @@ class PluginStoreService {
         try {
           let res: Response;
           try {
+            touch();
             res = await fetch(downloadUrl, {
               headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(downloadUrl) },
-              signal: ac.signal,
+              signal: dl.signal,
               redirect: 'follow',
             });
+            touch();
           } catch (e) {
+            if (ac.signal.aborted || (taskId && this.installProgress.get(taskId)?.cancelled)) {
+              throw new StoreInstallCancelledError();
+            }
             throw classifyFetchError(e);
           }
           if (!res.ok) {
@@ -1091,9 +1195,9 @@ class PluginStoreService {
 
           const totalHeader = Number(res.headers.get('content-length'));
           const total = Number.isFinite(totalHeader) && totalHeader > 0 ? Math.round(totalHeader) : 0;
-          if (taskId) this.installProgress.set(taskId, { downloaded: 0, total, phase: 'downloading' });
+          if (taskId) this.patchInstallProgress(taskId, { downloaded: 0, total, phase: 'downloading' });
 
-          // 流式收包：边读边记进度，超限即刻中断，不再整包读进内存后才校验
+          // 流式收包：边读边记进度，每收到一块重置空闲计时；总时长不设上限
           const chunks: Buffer[] = [];
           let downloaded = 0;
           if (res.body) {
@@ -1101,6 +1205,7 @@ class PluginStoreService {
             for (;;) {
               const { done, value } = await reader.read();
               if (done) break;
+              touch();
               const chunk = Buffer.from(value);
               chunks.push(chunk);
               downloaded += chunk.length;
@@ -1108,28 +1213,31 @@ class PluginStoreService {
                 void reader.cancel().catch(() => {});
                 throw new Error('下载内容过大');
               }
-              if (taskId) this.installProgress.set(taskId, { downloaded, total, phase: 'downloading' });
+              if (taskId) this.patchInstallProgress(taskId, { downloaded, total, phase: 'downloading' });
             }
           } else {
             chunks.push(Buffer.from(await res.arrayBuffer()));
             downloaded = chunks[0].length;
           }
-          if (taskId) this.installProgress.set(taskId, { downloaded, total, phase: 'downloading' });
+          if (taskId) this.patchInstallProgress(taskId, { downloaded, total, phase: 'downloading' });
 
           buf = Buffer.concat(chunks);
         } catch (e) {
           // fetch 与读包两个阶段都可能被取消/超时打断，统一在这里翻译
           if (taskId && this.installProgress.get(taskId)?.cancelled) throw new StoreInstallCancelledError();
+          if (ac.signal.aborted) throw new StoreInstallCancelledError();
           if (e instanceof StoreFetchError) throw e;
-          if (e instanceof Error && e.name === 'AbortError') {
+          if (e instanceof StoreInstallCancelledError) throw e;
+          if (e instanceof Error && (e.name === 'AbortError' || e.name === 'TimeoutError')) {
             throw new StoreFetchError('timeout', STORE_FETCH_MESSAGE.timeout);
           }
           throw e;
         }
       }
     } finally {
-      clearTimeout(killer);
-      // AbortController 要在 install 整体结束时才清，否则解压阶段取消会失效
+      if (idleTimer) clearTimeout(idleTimer);
+      ac.signal.removeEventListener('abort', onOuterAbort);
+      // 安装级 AbortController 要在 install 整体结束时才清，否则解压阶段取消会失效
     }
 
     if (buf.length < 32) {
@@ -1148,34 +1256,36 @@ class PluginStoreService {
     }
 
     // Ed25519 离线验签（与在线更新共用公钥环，见 src/update/verify-keys.ts）：
-    // 若下载地址存在同伴 <url>.sig 签名文件则**必须**验过才接受；签名文件不存在时
-    // 维持既有行为（兼容未接入签名的资源源），由 sha256（如声明）与安装确认兜底。
+    // 只有同伴 <url>.sig 返回 2xx 且是带非空 keyId + signature 的 JSON 才进入验签；
+    // 404、网络异常、以及镜像/自定义源对任意路径回 200 的 HTML 错误页一律按「无签名资源」跳过，
+    // 避免「下载 100% 后被错误页当成签名失败」；签名结构齐全但验不过则必须拒绝安装。
     try {
-      const sigRes = await fetch(`${downloadUrl}.sig`, {
-        headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(`${downloadUrl}.sig`) },
-        signal: AbortSignal.timeout(apiTimeoutMs()),
+      const sigUrl = `${downloadUrl}.sig`;
+      const sigRes = await fetch(sigUrl, {
+        headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(sigUrl) },
+        signal: AbortSignal.timeout(STORE_SIGNATURE_TIMEOUT_MS),
         redirect: 'follow',
       });
       if (sigRes.ok) {
         const sigText = (await sigRes.text()).trim();
         let sigObj: { keyId?: unknown; signature?: unknown } | null = null;
-        try { sigObj = JSON.parse(sigText) as { keyId?: unknown; signature?: unknown }; } catch { /* 非 JSON 视为无效 */ }
-        const keyId = typeof sigObj?.keyId === 'string' ? sigObj.keyId : '';
-        const signature = typeof sigObj?.signature === 'string' ? sigObj.signature : '';
-        if (!verifyUpdateSignature(buf, signature, keyId)) {
+        try { sigObj = JSON.parse(sigText) as { keyId?: unknown; signature?: unknown }; } catch { /* 非 JSON 按无签名处理 */ }
+        const keyId = typeof sigObj?.keyId === 'string' ? sigObj.keyId.trim() : '';
+        const signature = typeof sigObj?.signature === 'string' ? sigObj.signature.trim() : '';
+        if (keyId && signature && !verifyUpdateSignature(buf, signature, keyId)) {
           throw new Error('插件包签名验证失败，已拒绝安装（包体可能被篡改或来源不可信）');
         }
       }
     } catch (e: unknown) {
-      // 只吞「网络取签名文件失败」，验签不通过抛出的错误必须向上传播
+      // 只吞「取签名文件失败」，验签不通过抛出的错误必须向上传播
       if (e instanceof Error && e.message.includes('签名验证失败')) throw e;
-      // 签名文件取不到（404/网络异常）→ 无签名资源，按既有行为继续
+      // 签名文件取不到（404/超时/网络异常）→ 无签名资源，按既有行为继续
     }
 
     const tmpDir = path.join(PATHS.data, 'tmp');
     fs.mkdirSync(tmpDir, { recursive: true });
     const zipPath = path.join(tmpDir, `store_${id}_${Date.now()}.zip`);
-    fs.writeFileSync(zipPath, buf);
+    await fs.promises.writeFile(zipPath, buf);
     return { zipPath, resource };
   }
 
@@ -1185,7 +1295,7 @@ class PluginStoreService {
       const res = await fetch(url, {
         method: 'HEAD',
         headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(url) },
-        signal: AbortSignal.timeout(apiTimeoutMs()),
+        signal: AbortSignal.timeout(STORE_PROBE_TIMEOUT_MS),
         redirect: 'follow',
       });
       if (!res.ok) return null;
@@ -1209,6 +1319,7 @@ class PluginStoreService {
     total: number,
     cancelSignal?: AbortSignal,
     taskId?: string,
+    idleMs: number = downloadIdleTimeoutMs(),
   ): Promise<Buffer> {
     const parts = 4;
     const buf = Buffer.allocUnsafe(total);
@@ -1219,11 +1330,17 @@ class PluginStoreService {
       if (cancelSignal.aborted) ac.abort();
       else cancelSignal.addEventListener('abort', onOuterAbort, { once: true });
     }
-    const killer = setTimeout(() => ac.abort(), apiTimeoutMs());
+    // 空闲超时（不是总时长）：任一分段持续有字节就续期，只有全体长时间无数据才掐断
+    let lastActivity = Date.now();
+    const idleCheck = setInterval(() => {
+      if (Date.now() - lastActivity > idleMs) ac.abort();
+    }, Math.max(50, Math.min(1000, Math.floor(idleMs / 4))));
+    idleCheck.unref?.();
     let downloaded = 0;
     const tick = (n: number) => {
+      lastActivity = Date.now();
       downloaded += n;
-      if (taskId) this.installProgress.set(taskId, { downloaded, total, phase: 'downloading' });
+      if (taskId) this.patchInstallProgress(taskId, { downloaded, total, phase: 'downloading' });
     };
     try {
       await Promise.all(
@@ -1235,7 +1352,7 @@ class PluginStoreService {
         }),
       );
     } finally {
-      clearTimeout(killer);
+      clearInterval(idleCheck);
       if (cancelSignal) cancelSignal.removeEventListener('abort', onOuterAbort);
     }
     return buf;

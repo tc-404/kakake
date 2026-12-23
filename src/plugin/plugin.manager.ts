@@ -16,6 +16,7 @@ import { pluginAccountService } from './plugin-account.service.js';
 import { pluginRuntimeKey } from './plugin-account-http.js';
 import { resolveKakakePluginId } from './plugin-id.js';
 import {
+  awaitPluginCleanup,
   awaitPluginHandler,
   createTailSerializer,
   prepareRuntimeCopy,
@@ -543,7 +544,12 @@ export class PluginManager implements IPluginManager {
       const { module, context } = entry.runtime;
       if (module && context && typeof module.plugin_cleanup === 'function') {
         try {
-          await module.plugin_cleanup(context);
+          const wait = await awaitPluginCleanup(module.plugin_cleanup(context));
+          if (wait.timedOut) {
+            this.logger.warn(
+              `[PluginManager] 插件 ${pluginId}@${accountKey} plugin_cleanup 超过 ${wait.elapsedMs}ms 未返回，放弃等待继续卸载`,
+            );
+          }
         } catch (error) {
           this.logger.error(`[PluginManager] 清理失败 ${pluginId}@${accountKey}:`, error);
         }

@@ -10,10 +10,12 @@ import {
   Sha256MismatchError,
   StoreFetchError,
   StoreInstallCancelledError,
+  acquireInstallSlot,
   isCustomIndexUrl,
   withInstallSlot,
   type StoreOrigin,
 } from '../plugin/plugin-store.service.js';
+import type { ImportProgress } from '../plugin/plugin.importer.js';
 import { ArchiveCancelledError } from '../plugin/archive.js';
 import { mirrorPrefixFor, getActiveMirrorId, MIRRORS } from './update-check.service.js';
 
@@ -51,6 +53,21 @@ function updateSessionKey(req: Request): string {
  * 解析本次请求应使用的镜像前缀：优先用前端传来的镜像 id（用户在更新中心的选择），
  * 缺省时回退到本会话自动选定的镜像——与在线更新共用同一个源。
  */
+type InstallOutcome = { ok: boolean; code?: string; message: string; pluginId?: string; kind?: string };
+
+/** 注册到管理器步骤的硬超时：串行队列被前一个卡死插件堵住时，至少让安装以明确失败收场 */
+const REGISTER_STEP_TIMEOUT_MS = 30_000;
+
+function withStepTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 function resolveMirrorPrefix(req: Request, mirrorRaw?: string): string {
   const explicit = (mirrorRaw || '').trim();
   const id = explicit || getActiveMirrorId(updateSessionKey(req));
@@ -214,23 +231,64 @@ export class PluginStoreController {
   async install(@Req() req: Request, @Body() body: { id?: number; mirror?: string; taskId?: string }) {
     const id = Number(body?.id);
     if (!Number.isFinite(id) || id <= 0) {
-      return { ok: false, message: '缺少有效的资源 id' };
+      return { ok: false, accepted: false, message: '缺少有效的资源 id' };
     }
-    const taskId = typeof body?.taskId === 'string' ? body.taskId.slice(0, 128) : '';
-
+    const taskId = typeof body?.taskId === 'string' ? body.taskId.slice(0, 128).trim() : '';
     const mirrorPrefix = resolveMirrorPrefix(req, body?.mirror);
-    // 请求入口就登记取消通道：排队中、HEAD 探测中、下载中、解压中都能取消
-    const abort = taskId ? pluginStoreService.beginInstall(taskId) : new AbortController();
-    let result: { ok: boolean; code?: string; message: string; pluginId?: string; kind?: string };
-    try {
-      result = await withInstallSlot(() => this.runInstall(id, mirrorPrefix, taskId, abort.signal));
-    } catch (e) {
-      // 信号量满等前置失败：不进暂存，直接给友好文案
-      result = { ok: false, message: e instanceof Error ? e.message : '安装失败' };
+
+    // 无 taskId 的旧调用方：保持同步返回最终结果（脚本 / 第三方兼容路径）
+    if (!taskId) {
+      const abort = new AbortController();
+      try {
+        return await withInstallSlot(() => this.runInstall(id, mirrorPrefix, '', abort.signal));
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : '安装失败' };
+      }
     }
-    // 结果先入暂存再清进度账：刷新后的页面要凭它收尾，顺序反了会有取不到的竞态
-    if (taskId) pluginStoreService.finishInstall(taskId, result);
-    return result;
+
+    // 同 taskId 已受理（重复点击 / 重试）：幂等返回 accepted，前端继续轮询进度即可
+    if (pluginStoreService.hasActiveInstall(taskId)) {
+      return { ok: true, accepted: true, taskId, message: '安装任务已在进行中' };
+    }
+
+    // 同步申请安装槽：槽位满了当场拒绝，不让用户等一个必然失败的异步任务
+    let release: () => void;
+    try {
+      release = acquireInstallSlot();
+    } catch (e) {
+      return { ok: false, accepted: false, message: e instanceof Error ? e.message : '安装失败' };
+    }
+    // 请求入口登记取消通道与进度，随后立即返回：
+    // 安装耗时（下载 + 解压 + 注册）不再挂在一个长 POST 上，避免被浏览器 / 代理 / Android WebView
+    // 以及前端全局 API 超时单方面切断；前端凭 taskId 轮询 install/progress 与 install/result。
+    const abort = pluginStoreService.beginInstall(taskId);
+    void this.runInstallTask(id, mirrorPrefix, taskId, abort.signal, release);
+    return { ok: true, accepted: true, taskId, message: '安装任务已提交' };
+  }
+
+  /**
+   * 后台安装任务：无论成功 / 抛错 / 取消，收尾都会写结果、清进度、释放安装槽。
+   * 失败任务的 taskId 因此不会残留占位，也不会堵住后续安装。
+   */
+  private async runInstallTask(
+    id: number,
+    mirrorPrefix: string,
+    taskId: string,
+    signal: AbortSignal,
+    release: () => void,
+  ): Promise<void> {
+    let result: InstallOutcome = { ok: false, message: '安装失败' };
+    try {
+      result = await this.runInstall(id, mirrorPrefix, taskId, signal);
+    } catch (e: unknown) {
+      result = storeErrorPayload(e, '安装失败');
+    } finally {
+      try {
+        pluginStoreService.finishInstall(taskId, result);
+      } finally {
+        release();
+      }
+    }
   }
 
   /** install 主体：无论成败都归一成 InstallOutcome 交给调用方入暂存 */
@@ -239,16 +297,32 @@ export class PluginStoreController {
     mirrorPrefix: string,
     taskId: string,
     signal: AbortSignal,
-  ): Promise<{ ok: boolean; code?: string; message: string; pluginId?: string; kind?: string }> {
+  ): Promise<InstallOutcome> {
     let zipPath = '';
     try {
       const { zipPath: downloaded } = await pluginStoreService.downloadToTemp(id, mirrorPrefix, taskId || undefined);
       zipPath = downloaded;
+      if (signal.aborted) return { ok: false, code: 'cancelled', message: '已取消安装' };
       if (taskId) pluginStoreService.setInstallPhase(taskId, 'installing');
 
-      const result = await kakakeApp.pluginImporter.importFromZip(zipPath, signal);
+      const onProgress = taskId
+        ? (p: ImportProgress) => pluginStoreService.setInstallStage(taskId, p.stage, p.done, p.count)
+        : undefined;
+      const result = await kakakeApp.pluginImporter.importFromZip(zipPath, signal, onProgress);
+      if (signal.aborted) return { ok: false, code: 'cancelled', message: '已取消安装' };
       if (result.ok && result.pluginId) {
-        const registered = await registerImportedPluginByKind(result.pluginId, result.kind);
+        if (taskId) pluginStoreService.setInstallStage(taskId, 'register');
+        let registered = false;
+        try {
+          registered = await withStepTimeout(
+            registerImportedPluginByKind(result.pluginId, result.kind),
+            REGISTER_STEP_TIMEOUT_MS,
+            '注册插件超时，请稍后到插件页刷新确认',
+          );
+        } catch (e: unknown) {
+          if (signal.aborted) return { ok: false, code: 'cancelled', message: '已取消安装' };
+          throw e;
+        }
         if (!registered) {
           return {
             ok: false,
@@ -268,7 +342,8 @@ export class PluginStoreController {
       if (e instanceof Sha256MismatchError) {
         return { ok: false, code: e.code, message: e.message };
       }
-      const cancelled = e instanceof StoreInstallCancelledError
+      const cancelled = signal.aborted
+        || e instanceof StoreInstallCancelledError
         || e instanceof ArchiveCancelledError
         || (e instanceof Error && (
           e.name === 'StoreInstallCancelledError' || e.name === 'ArchiveCancelledError'
@@ -294,24 +369,32 @@ export class PluginStoreController {
     return pluginStoreService.cancelInstall(t);
   }
 
-  /** 刷新重连：进度账已清（安装已结束）时，取走一次性暂存结果 */
+  /** 刷新重连：凭 taskId 读结果（可重复查询，不消费；过期由服务端 TTL 清理） */
   @Get('install/result')
   installResult(@Query('taskId') taskId?: string) {
     const t = (taskId || '').trim();
     if (!t) return { found: false };
-    const r = pluginStoreService.popInstallResult(t);
+    const r = pluginStoreService.getInstallResult(t);
     if (!r) return { found: false };
     return { found: true, result: r };
   }
 
-  /** 安装下载进度轮询：POST /install 仍在途时，前端凭 taskId 读真实字节数 */
+  /** 安装下载进度轮询：前端凭 taskId 读真实字节数与安装子阶段 */
   @Get('install/progress')
   installProgress(@Query('taskId') taskId?: string) {
     const t = (taskId || '').trim();
     if (!t) return { ok: false };
     const p = pluginStoreService.getInstallProgress(t);
     if (!p) return { ok: false };
-    return { ok: true, downloaded: p.downloaded, total: p.total, phase: p.phase };
+    return {
+      ok: true,
+      downloaded: p.downloaded,
+      total: p.total,
+      phase: p.phase,
+      stage: p.stage,
+      done: p.done,
+      count: p.count,
+    };
   }
 
   @Get('download-config')

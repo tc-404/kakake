@@ -21,7 +21,6 @@ import '@/lib/i18n-dict/proxy-api';
 import '@/lib/i18n-dict/ai';
 import '@/lib/i18n-dict/simulate';
 import '@/lib/i18n-dict/logs';
-import '@/lib/i18n-dict/sponsors';
 import '@/lib/i18n-dict/announcement';
 import '@/lib/i18n-dict/login';
 import '@/lib/i18n-dict/components';

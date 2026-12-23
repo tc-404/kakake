@@ -134,17 +134,19 @@ test('cancelInstall：无账/安装阶段都拒绝，下载阶段标记并掐断
   priv.installAborts.delete('t-live');
 });
 
-test('结果暂存：一次性取走 + 容量上限挤出最旧', () => {
+test('结果暂存：可重复查询 + 容量上限挤出最旧', () => {
   pluginStoreService.stashInstallResult('r1', { ok: true, message: 'done' });
-  assert.equal(pluginStoreService.popInstallResult('r1')?.ok, true);
-  assert.equal(pluginStoreService.popInstallResult('r1'), null);
+  assert.equal(pluginStoreService.getInstallResult('r1')?.ok, true);
+  // 可重复查询：第二次仍能拿到同一结果，不再是取走即删
+  assert.equal(pluginStoreService.getInstallResult('r1')?.ok, true);
+  assert.equal(pluginStoreService.getInstallResult('nope'), null);
 
   for (let i = 0; i < 25; i += 1) {
     pluginStoreService.stashInstallResult(`cap-${i}`, { ok: true, message: '' });
   }
   // 上限 20：最早的 cap-0 已被挤出，最新的还在
-  assert.equal(pluginStoreService.popInstallResult('cap-0'), null);
-  assert.ok(pluginStoreService.popInstallResult('cap-24'));
+  assert.equal(pluginStoreService.getInstallResult('cap-0'), null);
+  assert.ok(pluginStoreService.getInstallResult('cap-24'));
 });
 
 test('finishInstall：先入暂存再清进度与 abort，顺序固定', () => {
@@ -154,8 +156,9 @@ test('finishInstall：先入暂存再清进度与 abort，顺序固定', () => {
   priv.installAborts.set('t-fin', new AbortController());
   pluginStoreService.finishInstall('t-fin', { ok: false, code: 'cancelled', message: '已取消下载' });
   assert.equal(pluginStoreService.getInstallProgress('t-fin'), null);
-  const r = pluginStoreService.popInstallResult('t-fin');
+  const r = pluginStoreService.getInstallResult('t-fin');
   assert.equal(r?.code, 'cancelled');
+  assert.equal(pluginStoreService.getInstallResult('t-fin')?.code, 'cancelled');
 });
 
 test('链接导入复用商城记账：begin/report/cancel 同一通道同一语义', () => {
@@ -208,7 +211,7 @@ test('慢速下载中途取消：抛 StoreInstallCancelledError，进度账清�
     // 账只由控制器的 finishInstall 清（先存结果再清账）；下载层抛错时保留 cancelled 标记
     const entry = pluginStoreService.getInstallProgress('t-slow-cancel');
     assert.equal(entry?.cancelled, true);
-    assert.equal(pluginStoreService.popInstallResult('t-slow-cancel'), null);
+    assert.equal(pluginStoreService.getInstallResult('t-slow-cancel'), null);
   } finally {
     priv.getResourceById = originalGet;
     server.close();

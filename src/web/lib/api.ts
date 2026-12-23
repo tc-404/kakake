@@ -16,6 +16,8 @@ import type {
   OpenPlatformProfile,
   OpenPlatformInsight,
   OpenPlatformChannel,
+  OpenPlatformMediaList,
+  OpenPlatformMediaUploadResult,
   MenuItem,
   PanelItem,
   PanelRecord,
@@ -1513,9 +1515,15 @@ export const api = {
         comments?: StoreComment[];
       }>(`/api/plugin-store/comments?id=${id}&limit=${limit}`),
     coverUrl: (id: number) => `/api/plugin-store/cover?id=${id}&v=3`,
+    /**
+     * 提交安装任务：带 taskId 时后端立即返回 `{ ok:true, accepted:true }`，
+     * 实际下载/解压/注册在后台进行，前端轮询 installProgress 与 installResult。
+     */
     install: (id: number, taskId?: string) =>
       request<{
         ok: boolean;
+        accepted?: boolean;
+        taskId?: string;
         pluginId?: string;
         kind?: 'kakake' | 'gf';
         /** sha256 校验失败时为 'sha256_mismatch' */
@@ -1526,13 +1534,16 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, mirror: selectedMirrorId() || undefined, taskId: taskId || undefined }),
       }),
-    /** 安装下载进度轮询（后端凭 install 请求带来的 taskId 记账） */
+    /** 安装下载进度轮询（后端凭 taskId 记账，含安装子阶段与解压条目进度） */
     installProgress: (taskId: string) =>
       request<{
         ok: boolean;
         downloaded?: number;
         total?: number;
         phase?: 'downloading' | 'installing';
+        stage?: 'extract' | 'move' | 'unload' | 'validate' | 'register';
+        done?: number;
+        count?: number;
       }>(`/api/plugin-store/install/progress?taskId=${encodeURIComponent(taskId)}`),
     /** 取消下载：后端掐断在途 fetch，install 的 POST 会以 code='cancelled' 收场 */
     cancelInstall: (taskId: string) =>
@@ -1541,7 +1552,7 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taskId }),
       }),
-    /** 刷新重连：安装已结束后取走一次性暂存结果 */
+    /** 刷新重连 / 后台任务查询：安装结果可重复查询（服务端按 TTL 清理） */
     installResult: (taskId: string) =>
       request<{
         found: boolean;
@@ -1767,6 +1778,48 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, prompts }),
       }),
+    /** 素材库：分页查询有效素材图片与额度占用 */
+    getMedia: (id: string, cursor?: string) =>
+      request<OpenPlatformMediaList>(
+        `/api/open-platform/media?id=${encodeURIComponent(id)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      ),
+    /** 素材库：删除指定素材并释放 1 张额度 */
+    deleteMedia: (id: string, imageId: string) =>
+      request<{ ok: boolean; message?: string }>(
+        `/api/open-platform/media/${encodeURIComponent(imageId)}?id=${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      ),
+    /** 素材库：一键清空当前机器人的全部素材（后端分页收齐后并发逐个删除，释放全部额度） */
+    clearMedia: (id: string) =>
+      request<{ ok: boolean; message?: string; deleted?: number; failed?: number; total?: number }>(
+        `/api/open-platform/media/clear?id=${encodeURIComponent(id)}`,
+        { method: 'POST', signal: timeoutSignal(300_000) },
+      ),
+    /** 素材库：上传图片（multipart 字段 file），服务端代为直传官方预签名 URL */
+    uploadMedia: (id: string, file: File) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return request<OpenPlatformMediaUploadResult>(
+        `/api/open-platform/media/upload?id=${encodeURIComponent(id)}`,
+        { method: 'POST', body: form, signal: timeoutSignal(UPLOAD_TIMEOUT_MS) },
+      );
+    },
+    /**
+     * 素材库：下载单张素材图片。
+     * 走统一 downloadBlob：桌面端触发浏览器保存；Android WebView 自动走 KakakeDownload
+     * 桥接保存到 /storage/emulated/0/kakake/downloads/（与其它下载入口一致）。
+     */
+    downloadMedia: async (id: string, imageId: string, fallbackName?: string) => {
+      const res = await fetch(
+        `/api/open-platform/media/${encodeURIComponent(imageId)}/download?id=${encodeURIComponent(id)}`,
+        {
+          credentials: 'include',
+          headers: authHeaders(),
+          signal: timeoutSignal(180_000),
+        },
+      );
+      await downloadBlob(res, fallbackName || `media-${imageId}`);
+    },
   },
 
   simulate: {

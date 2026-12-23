@@ -38,6 +38,50 @@ export const PLUGIN_EVENT_QUEUE_LIMIT = 64;
 export type PluginHandlerWait = { timedOut: false; elapsedMs: number } | { timedOut: true; elapsedMs: number };
 
 /**
+ * 插件卸载 / 覆盖安装 / 热重载时等待 plugin_cleanup 的硬超时：与重启清理的 8s 对齐。
+ * 插件的 cleanup 若卡死（等 websocket 关、等子进程退、死循环 Promise），旧实现会
+ * 无限等下去——安装/更新永远停在「安装中」，同一条串行注册队列也被堵死。
+ */
+export const PLUGIN_CLEANUP_TIMEOUT_MS = 8_000;
+
+export function pluginCleanupTimeoutMs(): number {
+  const raw = Number(process.env.KAKAKE_PLUGIN_CLEANUP_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0
+    ? Math.min(60_000, Math.max(10, Math.floor(raw)))
+    : PLUGIN_CLEANUP_TIMEOUT_MS;
+}
+
+/**
+ * 等 plugin_cleanup 结束，最多 timeoutMs。超时返回 { timedOut: true } 不再等；
+ * cleanup 自身抛错原样上抛（调用方按既有 catch 记日志）；超时后原 promise 的
+ * 后续 reject 已被挂接，不会变成 unhandledRejection。
+ */
+export async function awaitPluginCleanup(
+  handler: unknown,
+  timeoutMs: number = pluginCleanupTimeoutMs(),
+): Promise<{ timedOut: boolean; elapsedMs: number }> {
+  const promise = Promise.resolve(handler as PromiseLike<unknown>);
+  const start = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      promise.then(
+        () => ({ settled: true as const, error: undefined as unknown }),
+        (error: unknown) => ({ settled: true as const, error }),
+      ),
+      new Promise<{ settled: false }>((resolve) => {
+        timer = setTimeout(() => resolve({ settled: false }), Math.max(1, timeoutMs));
+      }),
+    ]);
+    if (!outcome.settled) return { timedOut: true, elapsedMs: Date.now() - start };
+    if (outcome.error !== undefined) throw outcome.error;
+    return { timedOut: false, elapsedMs: Date.now() - start };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * 等待插件 handler 最多 timeoutMs：超时返回 timedOut=true 并继续（原 promise 的
  * 后续 resolve/reject 已被本函数挂接，不会变成 unhandledRejection）；窗口内抛错
  * 原样上抛，交给调用方按既有 catch 记日志。timeoutMs<=0 时不限时。

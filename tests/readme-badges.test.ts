@@ -4,7 +4,8 @@
  * 症状：README 顶部的 version badge 显示成「404 badge not found」。
  * 根因：shields.io 静态 badge 路径格式是 /badge/label-message-color，
  * 用单个 "-" 分段；预发布版本号里的连字符必须写成 "--"，否则路径段数错位。
- * 0.7.2 为正式版，不带预发布后缀，badge 直接用 version-0.7.2-<color>。
+ * 0.7.3-beta.1 为预发布版，版本号里的连字符按 shields 规则转义成 "--"，
+ * badge 写作 version-0.7.3--beta.1-<color>。
  *
  * 本测试锁死两个 README 的 version badge 路径都正确，改坏必须变红。
  */
@@ -31,8 +32,8 @@ for (const file of ['README.md', 'README.en-US.md']) {
   });
 }
 
-test('badge 当前版本为正式版 0.7.2', () => {
+test('badge 当前版本为预发布版 0.7.3-beta.1', () => {
   const md = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const badge = /img\.shields\.io\/badge\/(version-[^)\s"?]+)/.exec(md)?.[1] ?? '';
-  assert.match(badge, /^version-0\.7\.2-[0-9a-f]{6}$/);
+  assert.match(badge, /^version-0\.7\.3--beta\.1-[0-9a-f]{6}$/);
 });

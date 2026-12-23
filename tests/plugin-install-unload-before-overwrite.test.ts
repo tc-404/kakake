@@ -123,9 +123,14 @@ test('覆盖安装运行中 KZ 插件：先执行 plugin_cleanup 再写盘', asy
     const zipPath = path.join(tmp, 'v2.zip');
     buildZip(zipPath, 'v2');
 
-    const result = await importer.importFromZip(zipPath);
+    const stages: string[] = [];
+    const result = await importer.importFromZip(zipPath, undefined, (p) => {
+      if (stages[stages.length - 1] !== p.stage) stages.push(p.stage);
+    });
     assert.equal(result.ok, true, result.message);
     assert.equal(result.pluginId, ID);
+    // 安装阶段进度：解压 → 卸载旧版 → 写入目录 → 校验结构，顺序固定且都有上报
+    assert.deepEqual(stages, ['extract', 'unload', 'move', 'validate']);
 
     assert.equal(hooks.length, 1, '覆盖前必须恰好调用一次卸载钩子');
     assert.equal(hooks[0]!.id, ID);

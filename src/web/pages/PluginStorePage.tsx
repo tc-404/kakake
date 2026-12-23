@@ -580,7 +580,14 @@ export default function PluginStorePage() {
             poll: async () => {
               const r = await api.pluginStore.installProgress(job.taskId);
               return r.ok
-                ? { downloaded: r.downloaded ?? 0, total: r.total ?? 0, phase: r.phase ?? 'downloading' }
+                ? {
+                    downloaded: r.downloaded ?? 0,
+                    total: r.total ?? 0,
+                    phase: r.phase ?? 'downloading',
+                    stage: r.stage,
+                    done: r.done,
+                    count: r.count,
+                  }
                 : null;
             },
             isOk: (r) => r.ok,
@@ -762,11 +769,25 @@ export default function PluginStorePage() {
     try {
       const result = await runWithDownloadProgressToast({
         runningLabel: `${item.title}${ver}`,
-        task: () => api.pluginStore.install(item.id, taskId),
+        // 提交任务立即返回（accepted），实际安装在后台跑：
+        // 不再让一个长 POST 等完整安装，避免被浏览器 / 代理 / 全局 API 超时切断；
+        // 之后统一轮询进度，直到后端清账，再凭 taskId 读取可重复查询的最终结果。
+        task: async () => {
+          const started = await api.pluginStore.install(item.id, taskId);
+          if (!started.ok || !started.accepted) return started;
+          return waitForInstallOutcome(taskId);
+        },
         poll: async () => {
           const r = await api.pluginStore.installProgress(taskId);
           return r.ok
-            ? { downloaded: r.downloaded ?? 0, total: r.total ?? 0, phase: r.phase ?? 'downloading' }
+            ? {
+                downloaded: r.downloaded ?? 0,
+                total: r.total ?? 0,
+                phase: r.phase ?? 'downloading',
+                stage: r.stage,
+                done: r.done,
+                count: r.count,
+              }
             : null;
         },
         isOk: (r) => r.ok,

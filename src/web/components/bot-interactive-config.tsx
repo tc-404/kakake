@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Plus, Trash2, RefreshCw, Save, Loader2, ListTree, LayoutPanelTop, ChevronRight, Sparkles,
+  Images, Upload, Eye, Download, ZoomIn, ZoomOut, Maximize2, X,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import type {
   MenuItem, MenuItemType, MenuSubItem, PanelItem, PanelRecord, PanelScope,
+  OpenPlatformMediaImage,
 } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -992,19 +994,799 @@ function SuggestSection({
   );
 }
 
+/* ------------------------------ 素材库额度 ------------------------------ */
+
+const MEDIA_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp';
+const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+const MEDIA_QUOTA_FALLBACK = 100;
+const MEDIA_FILE_RE = /\.(png|jpe?g|gif|webp)$/i;
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+/** Unix 秒 → 本地可读时间（无值时显示破折号） */
+function formatUnixTime(sec: number): string {
+  if (!sec || !Number.isFinite(sec)) return '—';
+  const d = new Date(sec * 1000);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** 距离过期还剩几天（至少 0） */
+function daysUntil(sec: number): number {
+  if (!sec || !Number.isFinite(sec)) return 0;
+  return Math.max(0, Math.ceil((sec * 1000 - Date.now()) / 86400000));
+}
+
+/* ------------------------------ 素材预览（自适应最大化 + 缩放/平移） ------------------------------ */
+
+const PREVIEW_PAD = 12;
+const PREVIEW_GAP = 8;
+const PREVIEW_HEADER_H = 32;
+const PREVIEW_MIN_ZOOM = 0.5;
+const PREVIEW_MAX_ZOOM = 8;
+const PREVIEW_ZOOM_STEP = 1.25;
+
+function clampPreviewZoom(z: number): number {
+  return Math.min(PREVIEW_MAX_ZOOM, Math.max(PREVIEW_MIN_ZOOM, z));
+}
+
+/**
+ * 查看素材的放大浮窗：
+ * - 按图片真实宽高比 + 当前视口计算「适应窗口」尺寸（横图撑满可用宽度、竖图撑满可用高度，小图也等比放大到可用区域），
+ *   浮窗宽度跟着图片适应尺寸走，不再固定塞进同一个框；窗口尺寸变化会自动重算。
+ * - 缩放：电脑鼠标滚轮（以鼠标位置为锚点）、手机双指捏合（以两指中点为锚点）、工具栏 +/- 按钮，范围 50%–800%。
+ * - 平移：放大后按住拖动（鼠标 / 单指）；双击在 100% 与 200% 间切换；缩放百分比按钮可一键还原适应窗口。
+ */
+function MediaPreviewDialog({ target, onClose }: { target: OpenPlatformMediaImage; onClose: () => void }) {
+  const t = useT();
+  const [failed, setFailed] = useState(false);
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [vp, setVp] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef(1);
+  const offsetRef = useRef({ x: 0, y: 0 });
+  const fitRef = useRef({ w: 0, h: 0 });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureRef = useRef({
+    mode: 'none' as 'none' | 'drag' | 'pinch',
+    startX: 0,
+    startY: 0,
+    startOffset: { x: 0, y: 0 },
+    startDist: 1,
+    startZoom: 1,
+    startMidRel: { x: 0, y: 0 },
+  });
+  const changeZoomRef = useRef<(factor: number, anchorX?: number, anchorY?: number) => void>(() => undefined);
+
+  // 视口尺寸跟踪（桌面拖动窗口 / 手机旋转）
+  useEffect(() => {
+    const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  // 可用区域：视口 96% 宽 × 94% 高，扣掉浮窗内边距、标题工具栏与间距
+  const maxW = Math.max(200, Math.round(vp.w * 0.96));
+  const maxH = Math.max(200, Math.round(vp.h * 0.94));
+  const availW = Math.max(80, maxW - PREVIEW_PAD * 2);
+  const availH = Math.max(80, maxH - PREVIEW_PAD * 2 - PREVIEW_HEADER_H - PREVIEW_GAP);
+  const fitScale = nat ? Math.min(availW / nat.w, availH / nat.h) : 0;
+  const fitW = nat ? Math.max(1, Math.round(nat.w * fitScale)) : 0;
+  const fitH = nat ? Math.max(1, Math.round(nat.h * fitScale)) : 0;
+  const dialogW = nat
+    ? Math.min(maxW, Math.max(280, fitW + PREVIEW_PAD * 2))
+    : Math.min(maxW, 320);
+  fitRef.current = { w: fitW, h: fitH };
+
+  // 视口变化后回到适应窗口状态，避免旧偏移量失配
+  useEffect(() => {
+    zoomRef.current = 1;
+    offsetRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  }, [vp.w, vp.h]);
+
+  /** 落定缩放与偏移：同时把偏移限制在图片边缘内，避免拖丢 */
+  function applyTransform(nextZoom: number, nextOffset: { x: number; y: number }) {
+    const z = clampPreviewZoom(nextZoom);
+    const { w, h } = fitRef.current;
+    const maxX = Math.max(0, (w * z - w) / 2);
+    const maxY = Math.max(0, (h * z - h) / 2);
+    const o = {
+      x: Math.max(-maxX, Math.min(maxX, nextOffset.x)),
+      y: Math.max(-maxY, Math.min(maxY, nextOffset.y)),
+    };
+    zoomRef.current = z;
+    offsetRef.current = o;
+    setZoom(z);
+    setOffset(o);
+  }
+
+  /** 以锚点（相对图片区域中心的像素偏移）为基准缩放：锚点下的图像内容保持不动 */
+  function changeZoom(factor: number, anchorX = 0, anchorY = 0) {
+    const z0 = zoomRef.current;
+    const z1 = clampPreviewZoom(z0 * factor);
+    if (!nat || Math.abs(z1 - z0) < 1e-4) return;
+    const o0 = offsetRef.current;
+    if (z1 <= 1.0001) {
+      // 回到 100% 及以下时居中
+      applyTransform(z1, { x: 0, y: 0 });
+      return;
+    }
+    const k = z1 / z0;
+    applyTransform(z1, {
+      x: anchorX - (anchorX - o0.x) * k,
+      y: anchorY - (anchorY - o0.y) * k,
+    });
+  }
+  changeZoomRef.current = changeZoom;
+
+  // 原生 wheel 监听：必须 passive:false 才能 preventDefault，阻止页面跟着滚
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!nat || failed) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const ax = e.clientX - rect.left - rect.width / 2;
+      const ay = e.clientY - rect.top - rect.height / 2;
+      const factor = Math.exp(-e.deltaY * 0.0015);
+      changeZoomRef.current(factor, ax, ay);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [nat, failed]);
+
+  function relPoint(e: React.PointerEvent): { x: number; y: number } {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top - rect.height / 2 };
+  }
+
+  function beginDrag(p: { x: number; y: number }) {
+    gestureRef.current = {
+      ...gestureRef.current,
+      mode: 'drag',
+      startX: p.x,
+      startY: p.y,
+      startOffset: offsetRef.current,
+      startZoom: zoomRef.current,
+    };
+  }
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (!nat || failed) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = [...pointersRef.current.values()];
+    if (pts.length === 1) {
+      beginDrag(relPoint(e));
+    } else if (pts.length === 2) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dist = Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      gestureRef.current = {
+        ...gestureRef.current,
+        mode: 'pinch',
+        startDist: dist,
+        startZoom: zoomRef.current,
+        startOffset: offsetRef.current,
+        startMidRel: {
+          x: midX - rect.left - rect.width / 2,
+          y: midY - rect.top - rect.height / 2,
+        },
+        startX: midX,
+        startY: midY,
+      };
+    }
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gestureRef.current;
+    const count = pointersRef.current.size;
+    if (count === 2 && g.mode === 'pinch') {
+      const pts = [...pointersRef.current.values()];
+      const rect = e.currentTarget.getBoundingClientRect();
+      const dist = Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const midRel = { x: midX - rect.left - rect.width / 2, y: midY - rect.top - rect.height / 2 };
+      const z1 = clampPreviewZoom(g.startZoom * (dist / g.startDist));
+      if (z1 <= 1.0001) {
+        applyTransform(z1, { x: 0, y: 0 });
+      } else {
+        const k = z1 / g.startZoom;
+        applyTransform(z1, {
+          x: midRel.x - (g.startMidRel.x - g.startOffset.x) * k,
+          y: midRel.y - (g.startMidRel.y - g.startOffset.y) * k,
+        });
+      }
+    } else if (count === 1 && g.mode === 'drag') {
+      const p = relPoint(e);
+      applyTransform(zoomRef.current, {
+        x: g.startOffset.x + (p.x - g.startX),
+        y: g.startOffset.y + (p.y - g.startY),
+      });
+    }
+  }
+
+  function onPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+    pointersRef.current.delete(e.pointerId);
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+    const left = [...pointersRef.current.values()];
+    if (left.length === 1) {
+      // 双指松开一根，剩下那根继续当拖动
+      const rect = stageRef.current?.getBoundingClientRect();
+      const p = rect
+        ? { x: left[0].x - rect.left - rect.width / 2, y: left[0].y - rect.top - rect.height / 2 }
+        : { x: 0, y: 0 };
+      beginDrag(p);
+    } else if (left.length === 0) {
+      gestureRef.current.mode = 'none';
+    }
+  }
+
+  const zoomPct = Math.round(zoom * 100);
+
+  return (
+    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent
+        hideClose
+        style={{
+          width: `${dialogW}px`,
+          maxWidth: '96vw',
+          maxHeight: '94vh',
+          padding: `${PREVIEW_PAD}px`,
+          gap: `${PREVIEW_GAP}px`,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <DialogTitle className="sr-only">{target.fileName || target.imageId}</DialogTitle>
+        <DialogDescription className="sr-only">{t('open-platform.interactive.mediaPreviewDesc')}</DialogDescription>
+        {/* 顶部工具条：文件名 + 缩放控制 + 关闭（固定 32px 高） */}
+        <div className="flex h-8 w-full shrink-0 items-center gap-1">
+          <p className="min-w-0 flex-1 truncate text-xs font-medium text-slate-600" title={target.fileName}>
+            {target.fileName || target.imageId}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 text-slate-500 hover:bg-white/30"
+            title={t('open-platform.interactive.mediaZoomOut')}
+            disabled={!nat || failed}
+            onClick={() => changeZoom(1 / PREVIEW_ZOOM_STEP)}
+          >
+            <ZoomOut />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 min-w-[44px] shrink-0 px-1 text-[10px] tabular-nums text-slate-500 hover:bg-white/30"
+            title={t('open-platform.interactive.mediaZoomHint')}
+            disabled={!nat || failed}
+            onClick={() => applyTransform(1, { x: 0, y: 0 })}
+          >
+            {zoomPct}%
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 text-slate-500 hover:bg-white/30"
+            title={t('open-platform.interactive.mediaZoomIn')}
+            disabled={!nat || failed}
+            onClick={() => changeZoom(PREVIEW_ZOOM_STEP)}
+          >
+            <ZoomIn />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 text-slate-500 hover:bg-white/30"
+            title={t('open-platform.interactive.mediaZoomReset')}
+            disabled={!nat || failed}
+            onClick={() => applyTransform(1, { x: 0, y: 0 })}
+          >
+            <Maximize2 />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 text-slate-500 hover:bg-white/30"
+            title={t('open-platform.interactive.mediaClose')}
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+
+        {/* 图片舞台：尺寸 = 适应窗口后的图片尺寸；缩放后的图超出部分在此区域内平移裁剪 */}
+        <div
+          ref={stageRef}
+          className={cn(
+            'relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-xl bg-black/10',
+            nat && !failed ? (zoom > 1.001 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in') : '',
+          )}
+          style={{
+            width: nat ? `${fitW}px` : `${Math.max(120, Math.min(280, maxW - PREVIEW_PAD * 2))}px`,
+            height: nat ? `${fitH}px` : '180px',
+            touchAction: 'none',
+          }}
+          title={nat && !failed ? t('open-platform.interactive.mediaZoomHint') : undefined}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          onDoubleClick={() => {
+            if (!nat || failed) return;
+            if (zoomRef.current > 1.001) applyTransform(1, { x: 0, y: 0 });
+            else applyTransform(2, { x: 0, y: 0 });
+          }}
+        >
+          {failed || !target.previewUrl ? (
+            <p className="px-4 py-12 text-center text-xs text-slate-500">
+              {t('open-platform.interactive.mediaPreviewExpired')}
+            </p>
+          ) : (
+            <>
+              {!nat ? (
+                <Loader2 className="absolute h-5 w-5 animate-spin text-slate-400" />
+              ) : null}
+              <img
+                src={target.previewUrl}
+                alt={target.fileName || target.imageId}
+                draggable={false}
+                className="pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none"
+                style={{
+                  width: nat ? `${fitW * zoom}px` : undefined,
+                  height: nat ? `${fitH * zoom}px` : undefined,
+                  transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px)`,
+                  visibility: nat ? 'visible' : 'hidden',
+                }}
+                onLoad={(e) => {
+                  const el = e.currentTarget;
+                  if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                    zoomRef.current = 1;
+                    offsetRef.current = { x: 0, y: 0 };
+                    setZoom(1);
+                    setOffset({ x: 0, y: 0 });
+                    setNat({ w: el.naturalWidth, h: el.naturalHeight });
+                  } else {
+                    setFailed(true);
+                  }
+                }}
+                onError={() => setFailed(true)}
+              />
+            </>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * 素材库额度管理：查看已用 / 上限、分页浏览素材图片、上传（占额度）、删除（释放额度）。
+ * 接口按官方素材管理 /v2/media-images：单机器人上限 100 张，单张 ≤10MB。
+ */
+function MediaSection({ accountId }: { accountId: string }) {
+  const t = useT();
+  const [images, setImages] = useState<OpenPlatformMediaImage[]>([]);
+  const [total, setTotal] = useState(0);
+  const [limit, setLimit] = useState(MEDIA_QUOTA_FALLBACK);
+  const [nextCursor, setNextCursor] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [downloadingId, setDownloadingId] = useState('');
+  const [previewTarget, setPreviewTarget] = useState<OpenPlatformMediaImage | null>(null);
+  const [deletingId, setDeletingId] = useState('');
+  const [removeTarget, setRemoveTarget] = useState<OpenPlatformMediaImage | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const loadPage = useCallback(async (cursor: string, append: boolean) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+    setError('');
+    try {
+      const res = await api.openPlatform.getMedia(accountId, cursor || undefined);
+      if (!res.ok) {
+        setError(resText(res) || t('open-platform.interactive.mediaErrLoad'));
+        return;
+      }
+      const list = res.images ?? [];
+      setImages((prev) => (append ? [...prev, ...list] : list));
+      setTotal(Number(res.total ?? list.length));
+      setNextCursor(String(res.nextCursor ?? ''));
+      if (Number(res.limit) > 0) setLimit(Number(res.limit));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, [accountId]);
+
+  useEffect(() => { void loadPage('', false); }, [loadPage]);
+
+  async function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!MEDIA_FILE_RE.test(file.name)) {
+      toast.error(t('open-platform.interactive.mediaErrType'));
+      return;
+    }
+    if (file.size <= 0) {
+      toast.error(t('open-platform.interactive.mediaErrEmpty'));
+      return;
+    }
+    if (file.size > MEDIA_MAX_BYTES) {
+      toast.error(t('open-platform.interactive.mediaErrSize'));
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await api.openPlatform.uploadMedia(accountId, file);
+      if (!res.ok) {
+        toast.error(resText(res) || t('open-platform.interactive.mediaErrUpload'));
+        return;
+      }
+      toast.success(t('open-platform.interactive.mediaUploaded'));
+      await loadPage('', false);
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!removeTarget) return;
+    const imageId = removeTarget.imageId;
+    setDeletingId(imageId);
+    try {
+      const res = await api.openPlatform.deleteMedia(accountId, imageId);
+      if (!res.ok) {
+        toast.error(resText(res) || t('open-platform.interactive.mediaErrDelete'));
+        return;
+      }
+      toast.success(t('open-platform.interactive.mediaDeleted'));
+      setRemoveTarget(null);
+      await loadPage('', false);
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setDeletingId('');
+    }
+  }
+
+  /** 一键清空：先关确认框，让额度卡上的「清空」按钮转圈；完成后重新拉取第一页 */
+  async function confirmClearAll() {
+    if (clearing || total <= 0) return;
+    setClearOpen(false);
+    setClearing(true);
+    try {
+      const res = await api.openPlatform.clearMedia(accountId);
+      const deleted = Number(res.deleted ?? 0);
+      if (res.ok) {
+        toast.success(t('open-platform.interactive.mediaCleared', { n: deleted }));
+      } else {
+        toast.error(resText(res) || t('open-platform.interactive.mediaErrClear'));
+      }
+      await loadPage('', false);
+    } catch (err) {
+      toast.error(errText(err));
+      await loadPage('', false);
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  /** 下载单张素材：服务端代取字节后走统一 downloadBlob（Android 自动存到 kakake/downloads/） */
+  async function downloadOne(img: OpenPlatformMediaImage) {
+    if (downloadingId || clearing) return;
+    setDownloadingId(img.imageId);
+    try {
+      await api.openPlatform.downloadMedia(
+        accountId,
+        img.imageId,
+        img.fileName || `media-${img.imageId}`,
+      );
+      toast.success(t('open-platform.interactive.mediaDownloaded'));
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setDownloadingId('');
+    }
+  }
+
+  const pct = limit > 0 ? Math.min(100, Math.round((total / limit) * 100)) : 0;
+  const remaining = Math.max(0, limit - total);
+  const full = total >= limit;
+
+  return (
+    <>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+        {/* 额度概览 + 上传 */}
+        <div className="shrink-0 rounded-xl border border-white/30 bg-white/15 p-3">
+          <div className="flex items-end justify-between gap-2">
+            <div>
+              <p className="text-[11px] text-slate-500">{t('open-platform.interactive.mediaQuotaLabel')}</p>
+              <p className="mt-0.5 text-lg font-semibold tabular-nums leading-none text-slate-800">
+                {total}
+                <span className="ml-1 text-xs font-normal text-slate-400">/ {limit}</span>
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-[10px] tabular-nums text-slate-500">
+              {t('open-platform.interactive.mediaRemaining', { n: remaining })}
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/25">
+            <div
+              className={cn(
+                'h-full rounded-full transition-[width] duration-300',
+                pct >= 90 ? 'bg-rose-500/80' : pct >= 70 ? 'bg-amber-500/80' : 'bg-teal-500/80',
+              )}
+              style={{ width: `${Math.max(pct, total > 0 ? 3 : 0)}%` }}
+            />
+          </div>
+          <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
+            {t('open-platform.interactive.mediaHint')}
+          </p>
+          <input
+            ref={fileRef}
+            type="file"
+            accept={MEDIA_ACCEPT}
+            className="hidden"
+            onChange={(e) => { void onPickFile(e); }}
+          />
+          {/* 三个按钮同排等宽；窄容器时由 .kk-media-actions 容器查询把四字标签切成两字，不换行 */}
+          <div className="kk-media-actions mt-2.5">
+            <Button
+              size="sm"
+              className="h-8"
+              disabled={uploading || loading || full || clearing}
+              title={full ? t('open-platform.interactive.mediaFull') : undefined}
+              onClick={() => fileRef.current?.click()}
+            >
+              {uploading ? <Loader2 className="animate-spin" /> : <Upload />}
+              <span className="kk-media-label-full">
+                {uploading ? t('open-platform.interactive.mediaUploading') : t('open-platform.interactive.mediaUploadBtn')}
+              </span>
+              <span className="kk-media-label-short">
+                {uploading ? t('open-platform.interactive.mediaUploadingShort') : t('open-platform.interactive.mediaUploadShort')}
+              </span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={loading || loadingMore || uploading || clearing}
+              onClick={() => void loadPage('', false)}
+            >
+              <RefreshCw className={cn(loading && 'animate-spin')} />
+              <span className="kk-media-label-full">{t('open-platform.refetch')}</span>
+              <span className="kk-media-label-short">{t('open-platform.interactive.mediaRefetchShort')}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-rose-600 hover:bg-rose-500/10 hover:text-rose-700"
+              disabled={loading || loadingMore || uploading || clearing || total <= 0}
+              title={full ? t('open-platform.interactive.mediaFull') : undefined}
+              onClick={() => setClearOpen(true)}
+            >
+              {clearing ? <Loader2 className="animate-spin" /> : <Trash2 />}
+              <span className="kk-media-label-full">
+                {clearing ? t('open-platform.interactive.mediaClearing') : t('open-platform.interactive.mediaClearBtn')}
+              </span>
+              <span className="kk-media-label-short">
+                {clearing ? t('open-platform.interactive.mediaClearingShort') : t('open-platform.interactive.mediaClearShort')}
+              </span>
+            </Button>
+          </div>
+          {full ? (
+            <p className="mt-2 text-[10px] text-rose-600">{t('open-platform.interactive.mediaFull')}</p>
+          ) : null}
+        </div>
+
+        {/* 素材列表 */}
+        {loading ? (
+          <p className="py-4 text-center text-[11px] text-slate-400">{t('open-platform.loading')}</p>
+        ) : error ? (
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-white/30 bg-white/15 py-5 text-center">
+            <p className="max-w-full text-[11px] text-rose-600 [overflow-wrap:anywhere]">{error}</p>
+            <Button variant="outline" size="sm" className="h-8" onClick={() => void loadPage('', false)}>
+              <RefreshCw className="h-3.5 w-3.5" /> {t('open-platform.refetch')}
+            </Button>
+          </div>
+        ) : images.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-white/40 bg-white/10 py-6 text-center">
+            <Images className="h-7 w-7 text-slate-300" />
+            <p className="text-[11px] text-slate-400">{t('open-platform.interactive.mediaEmpty')}</p>
+          </div>
+        ) : (
+          <div className="kk-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
+            {images.map((img) => (
+              <div key={img.imageId} className="flex items-center gap-3 rounded-xl border border-white/30 bg-white/15 p-2">
+                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/20">
+                  <Images className="h-5 w-5 text-slate-400" />
+                  {img.previewUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={img.previewUrl}
+                      alt={img.fileName || img.imageId}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 h-full w-full object-cover"
+                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                    />
+                  ) : null}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-slate-800" title={img.fileName}>
+                    {img.fileName || img.imageId}
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400" title={img.imageId}>
+                    {img.imageId}
+                  </p>
+                  <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                    {t('open-platform.interactive.mediaUploadedAt', { time: formatUnixTime(img.createdAt) })}
+                    {img.expiresAt
+                      ? ` · ${t('open-platform.interactive.mediaExpiresAt', { time: formatUnixTime(img.expiresAt) })}（${t('open-platform.interactive.mediaDaysLeft', { n: daysUntil(img.expiresAt) })}）`
+                      : ''}
+                  </p>
+                </div>
+                {/* 末尾操作区：查看 / 下载 / 删除；均为紧凑高度（≤28px < 缩略图 48px），不改变行高 */}
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-1.5 text-[11px] text-slate-500 hover:bg-white/30 hover:text-teal-700"
+                    disabled={clearing}
+                    title={t('open-platform.interactive.mediaViewBtn')}
+                    onClick={() => setPreviewTarget(img)}
+                  >
+                    {t('open-platform.interactive.mediaViewBtn')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-1.5 text-[11px] text-slate-500 hover:bg-white/30 hover:text-teal-700"
+                    disabled={!!downloadingId || clearing}
+                    onClick={() => void downloadOne(img)}
+                  >
+                    {downloadingId === img.imageId
+                      ? <Loader2 className="h-3 w-3 animate-spin" />
+                      : null}
+                    {t('open-platform.interactive.mediaDownloadBtn')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0 text-slate-400 hover:text-rose-600"
+                    disabled={deletingId === img.imageId || clearing}
+                    title={t('open-platform.deleteBtn')}
+                    onClick={() => setRemoveTarget(img)}
+                  >
+                    {deletingId === img.imageId
+                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      : <Trash2 className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              </div>
+            ))}
+            {nextCursor ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 self-center"
+                disabled={loadingMore}
+                onClick={() => void loadPage(nextCursor, true)}
+              >
+                {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                {t('open-platform.interactive.mediaLoadMore')}
+              </Button>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      <AlertDialog open={!!removeTarget} onOpenChange={(v) => { if (!v) setRemoveTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('open-platform.interactive.mediaConfirmDeleteTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('open-platform.interactive.mediaConfirmDeleteDesc', {
+                name: removeTarget?.fileName || removeTarget?.imageId || '',
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('open-platform.cancelBtn')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => { e.preventDefault(); void confirmDelete(); }}
+            >
+              {t('open-platform.deleteBtn')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={clearOpen} onOpenChange={(v) => { if (!v) setClearOpen(false); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('open-platform.interactive.mediaConfirmClearTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('open-platform.interactive.mediaConfirmClearDesc', { n: total })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('open-platform.cancelBtn')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => { e.preventDefault(); void confirmClearAll(); }}
+            >
+              {t('open-platform.interactive.mediaClearBtn')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 查看：按真实宽高比最大化显示 + 滚轮 / 双指缩放 + 拖动平移 */}
+      {previewTarget ? (
+        <MediaPreviewDialog
+          key={previewTarget.imageId}
+          target={previewTarget}
+          onClose={() => setPreviewTarget(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 /* ------------------------------ 入口 ------------------------------ */
 
-/** 详情弹窗里的三个入口，各自打开一个独立子窗口 */
+/** 详情弹窗里的四个入口，各自打开一个独立子窗口 */
 export function BotInteractiveConfig({ accountId }: { accountId: string }) {
   const t = useT();
-  const [open, setOpen] = useState<'menu' | 'panel' | 'suggest' | null>(null);
-  /** 当前子窗口内是否有未保存修改（由三个编辑器上报） */
+  const [open, setOpen] = useState<'menu' | 'panel' | 'suggest' | 'media' | null>(null);
+  /** 当前子窗口内是否有未保存修改（由各编辑器上报） */
   const [dirty, setDirty] = useState(false);
   /** 有未保存修改时点了关闭：弹出确认，避免直接丢编辑 */
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const handleDirty = useCallback((d: boolean) => setDirty(d), []);
 
-  function openEditor(kind: 'menu' | 'panel' | 'suggest') {
+  function openEditor(kind: 'menu' | 'panel' | 'suggest' | 'media') {
     setDirty(false);
     setOpen(kind);
   }
@@ -1025,7 +1807,7 @@ export function BotInteractiveConfig({ accountId }: { accountId: string }) {
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <EntryButton
           icon={ListTree}
           title={t('open-platform.interactive.menuTitle')}
@@ -1038,14 +1820,18 @@ export function BotInteractiveConfig({ accountId }: { accountId: string }) {
           desc={t('open-platform.interactive.panelDesc')}
           onClick={() => openEditor('panel')}
         />
-        <div className="col-span-2">
-          <EntryButton
-            icon={Sparkles}
-            title={t('open-platform.interactive.suggestTitle')}
-            desc={t('open-platform.interactive.suggestDesc')}
-            onClick={() => openEditor('suggest')}
-          />
-        </div>
+        <EntryButton
+          icon={Sparkles}
+          title={t('open-platform.interactive.suggestTitle')}
+          desc={t('open-platform.interactive.suggestDesc')}
+          onClick={() => openEditor('suggest')}
+        />
+        <EntryButton
+          icon={Images}
+          title={t('open-platform.interactive.mediaTitle')}
+          desc={t('open-platform.interactive.mediaDesc')}
+          onClick={() => openEditor('media')}
+        />
       </div>
 
       <Dialog open={open === 'menu'} onOpenChange={(v) => { if (!v) requestClose(); }}>
@@ -1087,6 +1873,28 @@ export function BotInteractiveConfig({ accountId }: { accountId: string }) {
             </DialogDescription>
           </DialogHeader>
           {open === 'suggest' ? <SuggestSection accountId={accountId} onDirtyChange={handleDirty} /> : null}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={open === 'media'} onOpenChange={(v) => { if (!v) requestClose(); }}>
+        {/*
+          悬浮窗高度固定封顶在视口内（85vh，兼容不支持 dvh 的旧内核），用 flex 列布局把
+          标题与额度卡钉住、素材列表放在剩余空间里自己滚动，避免嵌套滚动导致内容溢出边界。
+          这里用内联样式覆盖 DialogContent 默认的 grid / overflow-y-auto，保证任何内核都生效。
+        */}
+        <DialogContent
+          className="max-w-xl gap-4"
+          style={{ maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        >
+          <DialogHeader className="shrink-0 pr-6 text-left">
+            <DialogTitle className="flex items-center gap-2">
+              <Images className="h-4 w-4 text-teal-700" /> {t('open-platform.interactive.mediaTitle')}
+            </DialogTitle>
+            <DialogDescription>
+              {t('open-platform.interactive.mediaDialogDesc')}
+            </DialogDescription>
+          </DialogHeader>
+          {open === 'media' ? <MediaSection accountId={accountId} /> : null}
         </DialogContent>
       </Dialog>
 

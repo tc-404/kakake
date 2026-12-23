@@ -464,6 +464,38 @@ export interface OpenPlatformInsight {
   fetchedAt?: number;
 }
 
+/* 素材库（QQ 官方素材管理 /v2/media-images，2026-10-21 新增） */
+
+export interface OpenPlatformMediaImage {
+  imageId: string;
+  /** Markdown 引用链接 qqbot-media://... */
+  url: string;
+  fileName: string;
+  /** 临时预览链接（短时效，不持久化） */
+  previewUrl: string;
+  /** 上传时间（Unix 秒） */
+  createdAt: number;
+  /** 过期时间（Unix 秒），每次被消息引用后顺延 */
+  expiresAt: number;
+}
+
+export interface OpenPlatformMediaList {
+  ok: boolean;
+  message?: string;
+  images?: OpenPlatformMediaImage[];
+  nextCursor?: string;
+  /** 当前有效图片总数（与数量上限同一口径） */
+  total?: number;
+  /** 单机器人数量上限 */
+  limit?: number;
+}
+
+export interface OpenPlatformMediaUploadResult {
+  ok: boolean;
+  message?: string;
+  image?: { imageId: string; url: string; previewUrl: string; ttl: number };
+}
+
 /* 自定义菜单与指令面板（bot.q.qq.com/wiki/develop/api-v2/server-inter/menu-panel） */
 
 export type MenuItemType = 'switch' | 'send_message' | 'link' | 'menu';

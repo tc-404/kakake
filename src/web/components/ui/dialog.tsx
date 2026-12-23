@@ -111,12 +111,12 @@ function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
 
 function DialogTitle({ className, ...props }: HeadingProps) {
   return (
-    <Title className={cn('text-lg font-bold leading-none tracking-tight text-slate-800', className)} {...props} />
+    <Title className={cn('min-w-0 max-w-full break-all text-lg font-bold leading-none tracking-tight text-slate-800 [overflow-wrap:anywhere]', className)} {...props} />
   );
 }
 
 function DialogDescription({ className, ...props }: ParagraphProps) {
-  return <Description className={cn('mt-0.5 text-xs text-slate-500', className)} {...props} />;
+  return <Description className={cn('mt-0.5 min-w-0 max-w-full break-all whitespace-normal text-xs text-slate-500 [overflow-wrap:anywhere]', className)} {...props} />;
 }
 
 export {

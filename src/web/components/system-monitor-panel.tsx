@@ -9,6 +9,7 @@ import { DiskCard } from '@/components/disk-card';
 import { cn } from '@/lib/utils';
 import { t, useT } from '@/lib/i18n';
 import { getPerfMode, perfPollMs, subscribeDeviceTier } from '@/lib/device-tier';
+import { isPageScrolling, subscribePageScrolling } from '@/lib/scroll-perf';
 
 const LIVE_SAMPLE_MS = 1000;
 const LIVE_WINDOW_MS = 60_000;
@@ -241,30 +242,36 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
 
   const [ts, setTs] = useState<number[]>([]);
   const tsRef = useRef<number[]>([]);
+  const liveRef = useRef<LiveMetrics | null>(null);
+  const metricsHold = useRef<Metrics | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | undefined;
 
-    const push = (ref: { current: number[] }, set: (v: number[]) => void, v: number) => {
-      const next = [...ref.current, clampPercent(v)].slice(-keep);
-      ref.current = next;
-      set(next);
+    const flushLive = () => {
+      if (liveRef.current) setLive(liveRef.current);
+      setTs(tsRef.current);
+      setCpuSys(cpuSysRef.current);
+      setCpuProc(cpuProcRef.current);
+      setMemSys(memSysRef.current);
+      setMemProc(memProcRef.current);
     };
 
     const tick = async () => {
       try {
         const m = await api.systemMetricsLive();
         if (cancelled) return;
-        setLive(m);
         setError('');
-
         tsRef.current = [...tsRef.current, Date.now()].slice(-keep);
-        setTs(tsRef.current);
-        push(cpuSysRef, setCpuSys, m.cpu.systemPercent ?? 0);
-        push(cpuProcRef, setCpuProc, m.cpu.processPercent ?? 0);
-        push(memSysRef, setMemSys, m.memory.systemPercent ?? 0);
-        push(memProcRef, setMemProc, m.memory.nodePercent ?? 0);
+        cpuSysRef.current = [...cpuSysRef.current, clampPercent(m.cpu.systemPercent ?? 0)].slice(-keep);
+        cpuProcRef.current = [...cpuProcRef.current, clampPercent(m.cpu.processPercent ?? 0)].slice(-keep);
+        memSysRef.current = [...memSysRef.current, clampPercent(m.memory.systemPercent ?? 0)].slice(-keep);
+        memProcRef.current = [...memProcRef.current, clampPercent(m.memory.nodePercent ?? 0)].slice(-keep);
+        liveRef.current = m;
+        // 滚动中只记账、不重渲染。采样仍按原间隔推进，松手后一次刷上。
+        if (isPageScrolling()) return;
+        flushLive();
       } catch (e) {
         if (!cancelled) setError(String(e).replace(/^Error:\s*/i, '') || t('dashboard.fetchFailed'));
       }
@@ -281,9 +288,14 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
     void tick();
     start();
     document.addEventListener('visibilitychange', syncVisibility);
+    const unsubScroll = subscribePageScrolling(() => {
+      if (cancelled || isPageScrolling()) return;
+      flushLive();
+    });
     return () => {
       cancelled = true;
       stop();
+      unsubScroll();
       document.removeEventListener('visibilitychange', syncVisibility);
     };
   }, [perfMode, sampleMs, keep]);
@@ -295,7 +307,12 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
     const tick = async () => {
       try {
         const m = await api.systemMetrics();
-        if (!cancelled) setMetrics(m);
+        if (cancelled) return;
+        if (isPageScrolling()) {
+          metricsHold.current = m;
+          return;
+        }
+        setMetrics(m);
       } catch { void 0; }
     };
 
@@ -309,9 +326,15 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
     void tick();
     start();
     document.addEventListener('visibilitychange', syncVisibility);
+    const unsubScroll = subscribePageScrolling(() => {
+      if (cancelled || isPageScrolling() || !metricsHold.current) return;
+      setMetrics(metricsHold.current);
+      metricsHold.current = null;
+    });
     return () => {
       cancelled = true;
       stop();
+      unsubScroll();
       document.removeEventListener('visibilitychange', syncVisibility);
     };
   }, [perfMode]);

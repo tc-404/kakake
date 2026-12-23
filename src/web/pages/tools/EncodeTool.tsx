@@ -661,7 +661,7 @@ export default function EncodeTool() {
                 src={mediaPreview.url}
                 controls
                 playsInline
-                className="max-h-full w-full rounded-lg bg-black"
+                className="mx-auto block h-auto max-h-full w-auto max-w-full rounded-lg bg-black"
               />
             ) : null}
             {mediaPreview.kind === 'audio' ? (

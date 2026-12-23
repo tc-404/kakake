@@ -55,6 +55,7 @@ import { startProductTour } from '@/components/product-tour';
 import { QuietExternal } from '@/components/quiet-link';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { errText, resText, svcText } from '@/lib/server-error';
+import { loadSettings, readSettingsCache, rememberSettings } from '@/lib/settings-prefetch';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select-menu';
@@ -337,6 +338,14 @@ function pickSettings(state: AppearanceState): AppearanceState {
  * 运行与安全分区：监听地址 / 运行参数 / 四个功能开关 / 登录防护。
  * 自成一个组件——别分区（外观滑条等）的重渲染不会打到这里，反之亦然。
  */
+function runtimeBoot() {
+  const cached = readSettingsCache()?.config;
+  const config = cached ?? DEFAULT_KAKAKE_CONFIG;
+  const port = config.port ?? 8787;
+  const timeoutSec = Math.round((config.apiTimeoutMs ?? 120000) / 1000);
+  return { config, port, timeoutSec, ready: !!cached };
+}
+
 function RuntimeSection() {
   const t = useT();
   const LOG_LEVEL_LABEL: Record<LogLevel, string> = {
@@ -346,27 +355,34 @@ function RuntimeSection() {
     error: t('settings.logLevelError'),
   };
 
-  const [config, setConfig] = useState<KakakeConfig>(DEFAULT_KAKAKE_CONFIG);
+  const [boot] = useState(runtimeBoot);
+  const [config, setConfig] = useState<KakakeConfig>(boot.config);
   /** 监听地址走「失焦才提交」：打字中间态（19 / 192.168.1.）不再被自动保存落盘 */
-  const [hostText, setHostText] = useState('0.0.0.0');
-  const [portText, setPortText] = useState('8787');
-  const [timeoutText, setTimeoutText] = useState('120');
-  const [loading, setLoading] = useState(true);
+  const [hostText, setHostText] = useState(boot.config.host || '0.0.0.0');
+  const [portText, setPortText] = useState(String(boot.port));
+  const [timeoutText, setTimeoutText] = useState(String(boot.timeoutSec));
   const [hostTouched, setHostTouched] = useState(false);
   const [portTouched, setPortTouched] = useState(false);
   const [timeoutTouched, setTimeoutTouched] = useState(false);
   /** 拉到服务端配置后才允许自动保存，避免把加载值又原样写回 */
-  const [configReady, setConfigReady] = useState(false);
+  const [configReady, setConfigReady] = useState(boot.ready);
+  /** 仅挡住「请求还在飞」的这一小段，卡片本身马上画出来 */
+  const [pending, setPending] = useState(!boot.ready);
 
   /** 最近一次成功保存的端口：输入非法时用它顶上，其余参数照常保存 */
-  const lastGoodPort = useRef<number>(8787);
+  const lastGoodPort = useRef<number>(boot.port);
   /** 超时的同一条兜底（此前超时非法会拦下整份配置的自动保存） */
-  const lastGoodTimeout = useRef<number>(120);
+  const lastGoodTimeout = useRef<number>(boot.timeoutSec);
 
   useEffect(() => {
-    api.settings
-      .get()
+    if (boot.ready) {
+      setApiTimeoutMs(boot.timeoutSec * 1000);
+      return;
+    }
+    let cancelled = false;
+    loadSettings()
       .then((r) => {
+        if (cancelled) return;
         setConfig(r.config);
         const port = r.config.port ?? 8787;
         lastGoodPort.current = port;
@@ -378,9 +394,16 @@ function RuntimeSection() {
         setHostText(r.config.host || '0.0.0.0');
         setConfigReady(true);
       })
-      .catch((e) => toast.error(errText(e)))
-      .finally(() => setLoading(false));
-  }, []);
+      .catch((e) => {
+        if (!cancelled) toast.error(errText(e));
+      })
+      .finally(() => {
+        if (!cancelled) setPending(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [boot.ready, boot.timeoutSec]);
 
   /** 运行参数 / 监听地址：改动即自动保存（防抖），不弹「已保存」气泡；端口/地址重启后生效 */
   const configSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -412,6 +435,13 @@ function RuntimeSection() {
           if (portValid) lastGoodPort.current = portToSave;
           if (timeoutOk) lastGoodTimeout.current = timeoutToSave;
           setApiTimeoutMs(timeoutToSave * 1000);
+          rememberSettings({
+            ...config,
+            host: config.host?.trim() || '0.0.0.0',
+            token: '',
+            port: portToSave,
+            apiTimeoutMs: timeoutToSave * 1000,
+          });
         })
         .catch(() => toast.error(t('settings.autoSaveFailed')));
     }, 500);
@@ -458,16 +488,8 @@ function RuntimeSection() {
   const hostChanged = (hostText.trim() || '0.0.0.0') !== (config.host?.trim() || '0.0.0.0');
   const portChanged = portText.trim() !== String(config.port ?? 8787);
 
-  if (loading) {
-    return (
-      <div className="flex w-full items-center gap-2 py-16 text-sm text-slate-400">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        {t('label.loading')}
-      </div>
-    );
-  }
-
   return (
+    <div className={pending ? 'pointer-events-none' : undefined} aria-busy={pending}>
     <SettingsSection id="kk-sec-runtime" labelKey="settings.sectionRuntime">
       <SettingsCard
         className="kk-stagger-item kk-stagger-slow-2"
@@ -609,6 +631,7 @@ function RuntimeSection() {
 
       {isKakakeAndroid() ? null : <LoginGuardCard />}
     </SettingsSection>
+    </div>
   );
 }
 

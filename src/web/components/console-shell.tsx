@@ -18,6 +18,8 @@ import { setLanguageLocal } from '@/lib/language';
 import { useEventSource } from '@/lib/sse';
 import { pushContent } from '@/lib/content-push';
 import { mobileNavMode, pcNavMode, type NavMode } from '@/lib/nav-shape';
+import { bindPageScrollPerf } from '@/lib/scroll-perf';
+import { prefetchSettings } from '@/lib/settings-prefetch';
 import { toast } from 'sonner';
 import { useLiquidIndicator } from '@/hooks/use-liquid-indicator';
 import { useLiquidNavDrag } from '@/hooks/use-liquid-nav-drag';
@@ -103,7 +105,6 @@ const NAV_ITEMS: NavItem[] = [
   // 接口代理：默认序列在系统设置之前，且默认隐藏（编辑模式可打开），
   // 与 nav-layout.ts 的 NAV_HREFS / NAV_HIDABLE / DEFAULT_HIDDEN 三处保持一致
   { value: '/proxy-api', label: 'nav.proxyApi', shortKey: 'nav.short.proxyApi', icon: glyph(NAV_GLYPHS.proxyApi) },
-  { value: '/sponsors', label: 'nav.sponsors', shortKey: 'nav.short.sponsors', icon: glyph(NAV_GLYPHS.sponsors) },
   { value: '/settings', label: 'nav.settings', shortKey: 'nav.short.settings', icon: glyph(NAV_GLYPHS.settings), tour: 'nav-settings' },
 ].filter((item) => !(ANDROID_WEBVIEW && item.value === '/render-tools'));
 
@@ -697,6 +698,14 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
    * 平时不可见，不参与判断，照旧显示。
    */
   const showBrandInHeader = !(isDesktop && sidebarOpen);
+  const pageScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    prefetchSettings();
+    const el = pageScrollRef.current;
+    if (!el) return;
+    return bindPageScrollPerf(el);
+  }, []);
 
   /* ─────────── 侧栏导航自定义（顺序 + 隐藏，存后端 data/nav-layout.json） ─────────── */
   const navLayout = useSyncExternalStore(subscribeNavLayout, getNavLayoutSnapshot, getNavLayoutSnapshot);
@@ -1114,6 +1123,7 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
             style={{ marginTop: 'max(0.75rem, var(--safe-top))' }}
           >
             <div
+              ref={pageScrollRef}
               data-kk-page-scroll
               className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 [-webkit-overflow-scrolling:touch] md:px-6"
             >

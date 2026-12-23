@@ -39,9 +39,6 @@ export const NAV_GLYPHS = {
   // Network
   proxyApi:
     'M12 4v6M5 20v-4h14v4M12 10l-7 10M12 10l7 10M9 4h6',
-  // HeartHandshake
-  sponsors:
-    'M12 20s-7-4.5-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.5-7 9-7 9zM8 12l3 3 5-5',
   // Settings：齿轮
   settings:
     'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1',

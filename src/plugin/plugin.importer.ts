@@ -17,6 +17,31 @@ import { writeJsonAtomic } from '../storage/atomic-file.js';
 /** 'sssx' = 双生插件：一包代码同时挂 OneBot 与 QQ 官方机器人两条协议；'kz' = 扩展插件：不挂任何连接；'tg' = Telegram Bot */
 export type ImportPluginKind = 'kakake' | 'gf' | 'wx' | 'ss' | 'sssx' | 'kz' | 'tg';
 
+/** 导入流程子阶段（供安装进度窗展示） */
+export type ImportStage = 'extract' | 'unload' | 'move' | 'validate';
+
+export interface ImportProgress {
+  stage: ImportStage;
+  /** 解压/复制已处理条目或文件数 */
+  done?: number;
+  /** 解压总条目数（未知为 0） */
+  count?: number;
+}
+
+export type ImportProgressFn = (p: ImportProgress) => void;
+
+export interface ImportOptions {
+  /** 解压硬超时（默认 5 分钟）；测试可覆写 */
+  extractTimeoutMs?: number;
+  /** 目录移动/复制硬超时（默认 2 分钟）；测试可覆写 */
+  moveTimeoutMs?: number;
+}
+
+/** 解压阶段硬超时：正常插件包几秒到几十秒；卡死的解压不能无限占着「安装中」 */
+export const IMPORT_EXTRACT_TIMEOUT_MS = 5 * 60_000;
+/** 移动/复制阶段硬超时 */
+export const IMPORT_MOVE_TIMEOUT_MS = 2 * 60_000;
+
 export interface ImportResult {
   ok: boolean;
   pluginId?: string;
@@ -67,14 +92,28 @@ export class PluginImporter {
     this.tgLoader = new PluginLoader(PATHS.plugins, PATHS.tgPluginsStatus, logger, isTgPluginDir);
   }
 
-  async importFromZip(zipPath: string, signal?: AbortSignal): Promise<ImportResult> {
+  async importFromZip(
+    zipPath: string,
+    signal?: AbortSignal,
+    onProgress?: ImportProgressFn,
+    opts: ImportOptions = {},
+  ): Promise<ImportResult> {
     const tempDir = path.join(PATHS.data, 'tmp', `_extract_${Date.now()}`);
+    const throwIfAborted = () => {
+      if (signal?.aborted) throw new ArchiveCancelledError();
+    };
 
     try {
+      if (signal?.aborted) throw new ArchiveCancelledError();
       fs.mkdirSync(tempDir, { recursive: true });
 
       // 支持 zip / tar / tar.gz / rar / 7z / xz / bz2 等常见压缩包
-      await extractArchive(zipPath, tempDir, signal);
+      onProgress?.({ stage: 'extract' });
+      await extractArchive(zipPath, tempDir, signal, {
+        timeoutMs: opts.extractTimeoutMs ?? IMPORT_EXTRACT_TIMEOUT_MS,
+        onProgress: (done, count) => onProgress?.({ stage: 'extract', done, count }),
+      });
+      throwIfAborted();
 
       const { pluginId: rawId, sourceDir } = this.resolvePluginRoot(tempDir);
       const kind = this.detectKind(rawId, sourceDir);
@@ -117,14 +156,25 @@ export class PluginImporter {
       // 必须先卸载再覆盖：KZ 扩展插件直接跑 plugins/<id>，运行中留着 worker /
       // 子进程句柄会让整目录 rmSync 在 Windows 上 EPERM。钩子失败时宁可放弃安装，
       // 也不能带着未释放的句柄去删目录。
+      onProgress?.({ stage: 'unload' });
       if (this.beforeOverwrite) await this.beforeOverwrite(pluginId, kind);
-      await this.movePluginDir(sourceDir, targetDir);
+      throwIfAborted();
+      onProgress?.({ stage: 'move' });
+      await this.movePluginDir(
+        sourceDir,
+        targetDir,
+        signal,
+        opts.moveTimeoutMs ?? IMPORT_MOVE_TIMEOUT_MS,
+        (done) => onProgress?.({ stage: 'move', done, count: 0 }),
+      );
+      throwIfAborted();
       this.syncPluginManifestIds(targetDir, pluginId);
 
       if (sourceDir !== tempDir && fs.existsSync(tempDir)) {
         try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
       }
 
+      onProgress?.({ stage: 'validate' });
       const entry = loader.rescanPlugin(pluginId);
       if (!entry?.entryPath) {
         return {
@@ -266,8 +316,20 @@ export class PluginImporter {
     return 'kakake';
   }
 
-  private async movePluginDir(sourceDir: string, targetDir: string): Promise<void> {
-    await moveDirectorySafe(sourceDir, targetDir, { overwrite: true, logger: this.logger });
+  private async movePluginDir(
+    sourceDir: string,
+    targetDir: string,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<void> {
+    await moveDirectorySafe(sourceDir, targetDir, {
+      overwrite: true,
+      logger: this.logger,
+      signal,
+      timeoutMs,
+      onProgress,
+    });
   }
 
   private resolvePluginRoot(extractDir: string): { pluginId: string; sourceDir: string } {

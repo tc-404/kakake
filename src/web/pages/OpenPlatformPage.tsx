@@ -689,7 +689,7 @@ export default function OpenPlatformPage() {
                       {insightLoading && !insight ? (
                         <p className="text-xs text-slate-500">{t('open-platform.fetchingFrom')}</p>
                       ) : insight && !insight.ok ? (
-                        <p className="text-xs text-rose-600">{insight.message}</p>
+                        <p className="text-xs text-rose-600 [overflow-wrap:anywhere]">{insight.message}</p>
                       ) : insight?.profile ? (
                         <div className="flex flex-col gap-3">
                           <div className="flex items-center gap-3">
@@ -742,7 +742,7 @@ export default function OpenPlatformPage() {
                                   ) : channels.length ? (
                                     <div className="flex flex-wrap gap-1.5">
                                       {channels.map((c) => (
-                                        <span key={c.id} className="inline-flex items-center gap-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                        <span key={c.id} className="inline-flex max-w-full items-center gap-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px] text-slate-600 [overflow-wrap:anywhere]">
                                           <Hash className="h-3 w-3" />
                                           {c.name || c.id}
                                           <span className="text-slate-400">{CHANNEL_TYPE_KEY[c.type] ? t(CHANNEL_TYPE_KEY[c.type]) : ''}</span>
