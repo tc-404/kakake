@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import express from 'express';
-import { remoteAddressOf } from '../core/net-address.js';
+import { clientAddressOf } from '../core/net-address.js';
 
 const WINDOW_MS = 1000;
 const IP_RATE = 100;
@@ -67,7 +67,7 @@ export function trafficGuard() {
   return (req: Request, res: Response, next: NextFunction): void => {
     const now = Date.now();
     const cost = costOf(req);
-    const ip = remoteAddressOf(req) || 'unknown';
+    const ip = clientAddressOf(req) || 'unknown';
     if (!take(bucketOf(ip, now), IP_RATE, IP_BURST, cost, now)) {
       reject(req, res);
       return;

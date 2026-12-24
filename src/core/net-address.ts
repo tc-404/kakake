@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 /**
  * 远端地址归一化与来源判定。框架常绑 0.0.0.0，故「绑定地址」不可信，只能按
  * 单个请求的来源地址决定是否放行；此处统一口径，避免各处正则不一致。
@@ -76,18 +78,214 @@ export function isTrustedLocalAddress(raw: string | undefined | null): boolean {
 export interface RemoteAddressSource {
   ip?: string | undefined;
   socket?: { remoteAddress?: string | undefined | null } | null | undefined;
+  headers?: Record<string, unknown> | undefined | null;
 }
 
 /**
  * 取请求的来源 IP。
  *
  * 注意：这里只认 TCP 连接的对端地址，**不读 X-Forwarded-For**——该头可被
- * 客户端任意伪造。因此框架挂在反向代理后面时，所有请求看起来都来自代理本身
- * （通常是 127.0.0.1），基于来源地址的放行策略会失效，此时必须靠 Access Token。
+ * 客户端任意伪造。本函数用于本机/内网信任边界判断，必须保持只信对端地址。
+ * 登录限速、日志等需要真实客户端 IP 的地方使用 clientAddressOf()。
  */
 export function remoteAddressOf(req: RemoteAddressSource): string {
   const direct = typeof req.ip === 'string' ? req.ip : '';
   return normalizeIpAddress(direct || req.socket?.remoteAddress || '');
+}
+
+/* ------------------------------------------------------------------ *
+ * 可信反向代理与真实客户端 IP
+ * ------------------------------------------------------------------ */
+
+export interface TrustedProxyRange {
+  family: 4 | 6;
+  /** 已按前缀清零的网络地址 */
+  network: bigint;
+  prefix: number;
+  /** 配置项原文，用于日志/排查 */
+  text: string;
+}
+
+function ipv4ToBigInt(ip: string): bigint | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let out = 0n;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    out = (out << 8n) | BigInt(n);
+  }
+  return out;
+}
+
+function ipv6ToBigInt(ip: string): bigint | null {
+  let text = ip.toLowerCase();
+  if (!text.includes(':')) return null;
+  // 内嵌 IPv4 尾部（::ffff:1.2.3.4 已在 normalizeIpAddress 中归一化，这里兼容其它写法）
+  const lastColon = text.lastIndexOf(':');
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const v4 = ipv4ToBigInt(tail);
+    if (v4 === null) return null;
+    const hi = ((v4 >> 16n) & 0xffffn).toString(16);
+    const lo = (v4 & 0xffffn).toString(16);
+    text = `${text.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  let groups: string[];
+  if (halves.length === 2) {
+    const fill = 8 - head.length - rest.length;
+    if (fill < 1) return null;
+    groups = [...head, ...Array<string>(fill).fill('0'), ...rest];
+  } else {
+    groups = head;
+  }
+  if (groups.length !== 8) return null;
+  let out = 0n;
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    out = (out << 16n) | BigInt(parseInt(group, 16));
+  }
+  return out;
+}
+
+function parseIpValue(ip: string): { family: 4 | 6; value: bigint } | null {
+  const norm = normalizeIpAddress(ip);
+  if (!norm) return null;
+  const kind = isIP(norm);
+  if (kind === 4) {
+    const value = ipv4ToBigInt(norm);
+    return value === null ? null : { family: 4, value };
+  }
+  if (kind === 6) {
+    const value = ipv6ToBigInt(norm);
+    return value === null ? null : { family: 6, value };
+  }
+  return null;
+}
+
+/**
+ * 解析 KAKAKE_TRUSTED_PROXIES：逗号/空白分隔的 IP 或 CIDR 列表。
+ * 例：`127.0.0.1,::1`、`172.17.0.0/16`。非法项会跳过。
+ */
+export function parseTrustedProxyRanges(raw: string | undefined | null): TrustedProxyRange[] {
+  const ranges: TrustedProxyRange[] = [];
+  if (!raw) return ranges;
+  for (const token of String(raw).split(/[,\s]+/)) {
+    const item = token.trim();
+    if (!item) continue;
+    const slash = item.indexOf('/');
+    const ipPart = slash >= 0 ? item.slice(0, slash) : item;
+    const prefixPart = slash >= 0 ? item.slice(slash + 1) : '';
+    const parsed = parseIpValue(ipPart);
+    if (!parsed) continue;
+    const maxBits = parsed.family === 4 ? 32 : 128;
+    let prefix = maxBits;
+    if (slash >= 0) {
+      if (!/^\d{1,3}$/.test(prefixPart)) continue;
+      prefix = Number(prefixPart);
+      if (!Number.isInteger(prefix) || prefix < 0 || prefix > maxBits) continue;
+    }
+    const bits = BigInt(maxBits);
+    const p = BigInt(prefix);
+    const mask = prefix === 0 ? 0n : (((1n << p) - 1n) << (bits - p));
+    ranges.push({
+      family: parsed.family,
+      network: parsed.value & mask,
+      prefix,
+      text: item,
+    });
+  }
+  return ranges;
+}
+
+let trustedProxyRawCache: string | null = null;
+let trustedProxyRangesCache: TrustedProxyRange[] = [];
+
+export function trustedProxyRangesFromEnv(): TrustedProxyRange[] {
+  const raw = (process.env.KAKAKE_TRUSTED_PROXIES || '').trim();
+  if (raw !== trustedProxyRawCache) {
+    trustedProxyRawCache = raw;
+    trustedProxyRangesCache = parseTrustedProxyRanges(raw);
+  }
+  return trustedProxyRangesCache;
+}
+
+export function isTrustedProxyAddress(
+  ip: string,
+  ranges?: TrustedProxyRange[],
+): boolean {
+  const list = ranges ?? trustedProxyRangesFromEnv();
+  if (list.length === 0) return false;
+  const parsed = parseIpValue(ip);
+  if (!parsed) return false;
+  for (const range of list) {
+    if (range.family !== parsed.family) continue;
+    const maxBits = range.family === 4 ? 32 : 128;
+    const shift = BigInt(maxBits - range.prefix);
+    if ((parsed.value >> shift) === (range.network >> shift)) return true;
+  }
+  return false;
+}
+
+function headerText(headers: Record<string, unknown> | undefined | null, name: string): string {
+  if (!headers) return '';
+  const v = headers[name];
+  if (Array.isArray(v)) return v.map((x) => String(x ?? '')).join(',');
+  return typeof v === 'string' ? v : '';
+}
+
+/**
+ * 取客户端真实 IP：仅当 TCP 直连对端在 KAKAKE_TRUSTED_PROXIES 列表内时，
+ * 才信任 X-Forwarded-For（从右往左跳过可信代理）或 X-Real-IP。
+ * 直连对端未配置为可信代理时，代理头全部忽略，返回 TCP 对端地址。
+ *
+ * 用途：登录限速、审计日志、按来源限流等。
+ * 注意：本机/内网信任边界判断（tokenless 放行、/api/local、桌面信任）继续用
+ * remoteAddressOf()，避免伪造代理头绕过本机限制。
+ */
+export function clientAddressOf(
+  req: RemoteAddressSource,
+  ranges?: TrustedProxyRange[],
+): string {
+  const direct = remoteAddressOf(req);
+  const trusted = ranges ?? trustedProxyRangesFromEnv();
+  if (!direct || trusted.length === 0 || !isTrustedProxyAddress(direct, trusted)) {
+    return direct;
+  }
+  const headers = req.headers;
+  if (!headers) return direct;
+
+  const xff = headerText(headers, 'x-forwarded-for');
+  if (xff.trim()) {
+    const entries = xff
+      .split(',')
+      .map((part) => normalizeIpAddress(part))
+      .filter((part) => part.length > 0);
+    let leftmostTrusted = '';
+    let malformed = false;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const candidate = entries[i]!;
+      if (isIP(candidate) === 0) {
+        malformed = true;
+        break;
+      }
+      if (isTrustedProxyAddress(candidate, trusted)) {
+        leftmostTrusted = candidate;
+        continue;
+      }
+      return candidate;
+    }
+    if (!malformed && leftmostTrusted) return leftmostTrusted;
+  }
+
+  const realIp = normalizeIpAddress(headerText(headers, 'x-real-ip'));
+  if (realIp && isIP(realIp) !== 0) return realIp;
+  return direct;
 }
 
 /**

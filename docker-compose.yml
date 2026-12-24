@@ -19,6 +19,8 @@ services:
       KAKAKE_DATA_ROOT: /app
       # 可选：首次启动指定初始登录密码（仅在 data/auth-key.json 尚未创建时生效；已有数据卷时会忽略）
       KAKAKE_INITIAL_PASSWORD: ${KAKAKE_INITIAL_PASSWORD:-}
+      # 可选：可信反向代理地址（IP 或 CIDR，逗号分隔）；只有来自这些地址的请求才采信 X-Forwarded-For / X-Real-IP
+      KAKAKE_TRUSTED_PROXIES: ${KAKAKE_TRUSTED_PROXIES:-}
     volumes:
       - kakake-data:/app/data
       - kakake-plugins:/app/plugins

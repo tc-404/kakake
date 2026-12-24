@@ -41,6 +41,7 @@ import {
   isSharedStoragePath,
 } from './core/runtime-env.js';
 import { configService } from './core/config.service.js';
+import { trustedProxyRangesFromEnv } from './core/net-address.js';
 import { normalizeListenHost, normalizeListenPort } from './core/listen-address.js';
 import { DEFAULT_CONFIG } from './core/types.js';
 import { initDataDirs } from './core/init-data.js';
@@ -737,6 +738,18 @@ async function bootstrap() {
   })();
 
   rootLogger.info(`启动完成 · 后台控制台: ${panelUrl}`);
+  const trustedProxyRaw = (process.env.KAKAKE_TRUSTED_PROXIES || '').trim();
+  if (trustedProxyRaw) {
+    const trustedProxyRanges = trustedProxyRangesFromEnv();
+    if (trustedProxyRanges.length > 0) {
+      rootLogger.info(
+        `可信反向代理: ${trustedProxyRanges.map((r) => r.text).join(', ')}`
+        + '（仅来自这些地址的请求会被采信 X-Forwarded-For / X-Real-IP）',
+      );
+    } else {
+      rootLogger.warn(`KAKAKE_TRUSTED_PROXIES 配置无效，已忽略: ${trustedProxyRaw}`);
+    }
+  }
   if (auth.kind === 'initial') {
     rootLogger.info('当前为初始密钥：首次登录并同意协议后需设置自定义密码');
   }

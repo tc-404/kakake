@@ -2,7 +2,7 @@ import type { Server, IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { configService } from '../core/config.service.js';
-import { remoteAddressOf } from '../core/net-address.js';
+import { clientAddressOf } from '../core/net-address.js';
 import { isBannedSource } from './login-throttle.js';
 import { subscribeLogs } from '../core/log-store.js';
 import { eventBus } from '../event/event-bus.js';
@@ -47,7 +47,7 @@ export function attachPublicWs(server: Server): void {
       return;
     }
 
-    if (isBannedSource(remoteAddressOf(req), req.headers)) {
+if (isBannedSource(clientAddressOf(req), req.headers)) {
       socket.destroy();
       return;
     }

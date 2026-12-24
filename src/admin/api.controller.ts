@@ -13,6 +13,7 @@ import { getLogs, subscribeLogs, clearLogs, formatLogsAsText, type LogEntry, typ
 import { parseLogFile } from '../core/log-file-reader.js';
 import { clearLogFiles } from '../core/log-file-writer.js';
 import { PATHS } from '../paths.js';
+import { clientAddressOf } from '../core/net-address.js';
 import { eventBus } from '../event/event-bus.js';
 import { isDesktopTrustedRequest, isRequestAuthed } from './auth.middleware.js';
 import { globalBlockedMs } from './login-throttle.js';
@@ -133,7 +134,7 @@ async function readTailText(file: string, maxLines: number): Promise<string> {
 function updateSessionKey(req: Request): string {
   const sid = readSessionId(req);
   if (sid) return `sid:${sid}`;
-  const ip = (req.ip || req.socket?.remoteAddress || 'unknown').toString();
+  const ip = clientAddressOf(req) || 'unknown';
   return `ip:${ip}`;
 }
 

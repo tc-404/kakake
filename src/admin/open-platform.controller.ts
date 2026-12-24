@@ -14,7 +14,7 @@ import { kakakeApp } from '../kakake-app.js';
 import { getDauStats } from '../core/dau.js';
 import { PATHS } from '../paths.js';
 import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
-import { remoteAddressOf, describeRemoteAddress } from '../core/net-address.js';
+import { clientAddressOf, describeRemoteAddress } from '../core/net-address.js';
 import { rootLogger } from '../core/logger.js';
 import { ConnectionsApiController } from './connections-api.controller.js';
 import {
@@ -292,7 +292,7 @@ export class OpenPlatformController {
       key: '',
       message: '等待扫码',
       createdAt: Date.now(),
-      ip: remoteAddressOf(req),
+      ip: clientAddressOf(req),
       url: '',
       version: 0,
       qrDataUrl: '',

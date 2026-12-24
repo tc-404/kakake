@@ -92,6 +92,14 @@ server {
 }
 ```
 
+> **反向代理后识别真实客户端 IP（防止登录爆破连坐）**
+>
+> 咔咔珂默认不信任任何代理头，Nginx 后面的请求都会按 Nginx 的地址（同机部署是 `127.0.0.1`）计入登录限速；公网反代时请设置 `KAKAKE_TRUSTED_PROXIES`，否则攻击者连续输错密码会把代理地址一起锁掉。
+>
+> - 源码 / 便携版（Nginx 与咔咔珂同机，`proxy_pass http://127.0.0.1:8787`）：启动前设置 `KAKAKE_TRUSTED_PROXIES=127.0.0.1`；systemd 管理的服务可在对应的 unit 里加一行 `Environment="KAKAKE_TRUSTED_PROXIES=127.0.0.1"` 后重启服务。
+> - Docker 版：Nginx 反代到宿主机映射端口时，框架看到的代理地址通常是 Docker 网桥网关（如 `172.17.0.1`），通过 `-e KAKAKE_TRUSTED_PROXIES=172.17.0.1` 传入（compose / mk 用同名环境变量）；Nginx 在同一个 Docker 网络里时填 Nginx 容器的 IP 或网段。不确定时先留空，触发一次登录失败，运行日志里「来源 x.x.x.x」显示的地址就是框架看到的代理地址。
+> - 多个地址用逗号分隔，支持 CIDR（如 `127.0.0.1,::1`、`172.17.0.0/16`）。只有直连对端在该列表内时才会采信 `X-Forwarded-For` / `X-Real-IP`；上面的 Nginx 配置已用 `$remote_addr` / `$proxy_add_x_forwarded_for` 覆盖这两个头，请保留。
+
 3. 启用并申请证书（certbot 会自动改写为 443 并配置续期）：
 
 ```bash
@@ -224,4 +232,3 @@ cloudflared 只发起**出站**连接——不需要任何入站端口、不关�
 **Tailscale / ZeroTier 照常可用**：同样只走出站连接，跟端口映射无关，纯个人管理依然是零折腾选项。
 
 **一句话建议**：只是自己远程管后台，选 Tailscale 或 SSH 隧道，加密、免证书、不暴露端口三件事一次解决；NAT 服务器想给域名级 HTTPS，有域名（免费也行）就用 Cloudflare Tunnel，没有域名又想加密才考虑 9.2 的 IP 证书（仅限真公网 IP）。
-

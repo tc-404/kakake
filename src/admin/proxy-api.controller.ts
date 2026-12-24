@@ -12,7 +12,7 @@ import { All, Controller, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { configService } from '../core/config.service.js';
 import { matchesAuthKey } from './auth-key.js';
-import { describeRemoteAddress, remoteAddressOf } from '../core/net-address.js';
+import { clientAddressOf } from '../core/net-address.js';
 import { inspectLoginGuard, pauseLoginResponse, recordLoginFailure } from './login-throttle.js';
 import { kakakeApp } from '../kakake-app.js';
 import { getProxyRuntime } from '../proxy/runtime/facade.js';
@@ -117,7 +117,7 @@ export class ProxyApiController {
       ? auth.slice('Bearer '.length)
       : typeof auth === 'string' ? auth : '';
     const key = presented.trim();
-    const source = remoteAddressOf(req);
+  const source = clientAddressOf(req);
     const verdict = inspectLoginGuard(source, key || undefined);
     if (verdict.blockedMs > 0) {
       if (verdict.reason === 'global') {
@@ -129,7 +129,7 @@ export class ProxyApiController {
     }
 
     // 边界三：限流（按来源 IP + 接口短名分桶）
-    const ip = describeRemoteAddress(req.ip) === '未知来源' ? '' : String(req.ip ?? '');
+  const ip = source;
     if (takeProxyApiToken(ip, api) <= 0) {
       res.status(429).json({
         ok: false,

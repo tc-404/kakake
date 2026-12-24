@@ -68,6 +68,7 @@ KAKAKE_HOST_PORT=9000 docker compose up -d
 | `KAKAKE_INITIAL_PASSWORD` | 无 | 首次启动的初始登录密码。仅在数据卷 / 数据目录中还没有 `data/auth-key.json` 时生效；已有数据卷时忽略，不会修改或重置已有密码。首尾空白会被去掉；首次登录后仍需按流程设置自定义密码。 |
 | `KAKAKE_HOST_PORT` | `8787` | `docker compose` 映射到宿主机的端口 |
 | `KAKAKE_DATA_ROOT` | `/app` | 容器内数据根目录，保持默认即可 |
+| `KAKAKE_TRUSTED_PROXIES` | 无 | 可信反向代理地址（IP 或 CIDR，逗号分隔，如 `127.0.0.1,::1`）。只有 TCP 直连对端命中列表时，登录限速与日志才读取 `X-Forwarded-For` / `X-Real-IP` 作为真实客户端 IP；未配置时忽略所有代理头。配置方法见[HTTPS 远程访问教程](./使用教程/HTTPS远程访问教程.md)。 |
 
 首次启动指定初始密码：
 
@@ -83,6 +84,7 @@ KAKAKE_INITIAL_PASSWORD='你的初始密码' docker compose up -d
 - 更换卷名或挂载路径相当于换了一份数据源，旧数据仍留在原卷里，新容器不会读取它。直接用 `docker run` 与用 `docker compose` 默认使用的卷名前缀不同，固定使用一种方式或显式指定同一组卷。
 - 修改 `KAKAKE_INITIAL_PASSWORD` 或重启容器不会重置已有密码；忘记密码时删除数据卷中的 `data/auth-key.json` 后重启可重新初始化（或用 mk 菜单 `[13]` 重置）。
 - 镜像标签：`latest`、版本标签及 `sha-<短哈希>`；本地构建可执行 `docker build -t kakake:local .`。
+- 在 Nginx 等反向代理后面使用时，配置 `KAKAKE_TRUSTED_PROXIES`（`docker run` 加 `-e KAKAKE_TRUSTED_PROXIES=...`，或 `docker compose` 前导出同名变量）。它必须填**咔咔珂看到的代理源地址**：Nginx 与咔咔珂同机（源码/便携部署）通常是 `127.0.0.1`；Docker 映射端口部署时通常是 Docker 网桥网关（如 `172.17.0.1`）；Nginx 与咔咔珂在同一 Docker 网络时填 Nginx 容器 IP 或网段。不确定时先不配置，触发一次登录失败，日志里「来源 x.x.x.x」显示的地址就是代理源地址。Nginx 需用 `$remote_addr` / `$proxy_add_x_forwarded_for` 覆盖 `X-Real-IP` / `X-Forwarded-For`。
 
 ### Linux 命令行安装
 
@@ -125,6 +127,7 @@ Docker 版可选环境变量：
 | `KAKAKE_INITIAL_PASSWORD` | 无 | 首次安装时指定初始登录密码；已有 `data/auth-key.json` 时忽略 |
 | `KAKAKE_DOCKER_IMAGE` | `ghcr.io/tc-404/kakake:latest` | 安装使用的镜像 |
 | `KAKAKE_DOCKER_NAME` | `kakake` | 容器名 |
+| `KAKAKE_TRUSTED_PROXIES` | 无 | 可信反向代理地址（IP/CIDR，逗号分隔），透传给容器用于识别真实客户端 IP |
 
 例如在运行 mk 前执行 `export KAKAKE_INITIAL_PASSWORD='你的初始密码'`，首次选择 Docker 版时就会使用该密码。
 
@@ -195,6 +198,7 @@ docker build -t kakake:local .   # 构建服务端 Docker 镜像（Node 24 + sha
 | `KAKAKE_BOOTSTRAP_DRY_RUN=1` | 只检查依赖，不启动服务 |
 | `KAKAKE_NO_WEB=1` | 不托管 Web 控制台 |
 | `KAKAKE_INITIAL_PASSWORD` | 首次启动指定初始登录密码（`data/auth-key.json` 已存在时忽略） |
+| `KAKAKE_TRUSTED_PROXIES` | 可信反向代理 IP/CIDR 列表（逗号分隔），用于反代后的真实客户端 IP 识别 |
 
 打包脚本：`打包.bat`（Windows / Linux 便携包）、`EXE程序打包.bat`（单文件 EXE）、`Android打包.bat`（APK，需 Android SDK / JDK）。
 

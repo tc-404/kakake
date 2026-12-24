@@ -23,6 +23,7 @@ import { mirrorPrefixFor, getActiveMirrorId, MIRRORS } from './update-check.serv
 const UPLOAD_GUIDE_VIDEO_URL =
   'https://github.com/tc-404/kakake-plugin-main/releases/download/444/kakake-PR.720p.60hz.mp4';
 import { readSessionId } from './auth.middleware.js';
+import { clientAddressOf } from '../core/net-address.js';
 import { registerImportedPluginByKind } from './admin-api.shared.js';
 
 /**
@@ -45,7 +46,7 @@ function parseOrigin(raw?: string): StoreOrigin | undefined {
 function updateSessionKey(req: Request): string {
   const sid = readSessionId(req);
   if (sid) return `sid:${sid}`;
-  const ip = (req.ip || req.socket?.remoteAddress || 'unknown').toString();
+  const ip = clientAddressOf(req) || 'unknown';
   return `ip:${ip}`;
 }
 

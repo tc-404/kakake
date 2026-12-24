@@ -1,7 +1,12 @@
 import type { Request, Response, NextFunction } from 'express';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AuthKeyUnavailableError, getSessionEpoch, getSessionSecret, matchesAuthKey } from './auth-key.js';
-import { describeRemoteAddress, isLoopbackAddress, remoteAddressOf } from '../core/net-address.js';
+import {
+  clientAddressOf,
+  describeRemoteAddress,
+  isLoopbackAddress,
+  remoteAddressOf,
+} from '../core/net-address.js';
 import { IS_ANDROID } from '../core/runtime-env.js';
 import { rootLogger } from '../core/logger.js';
 import type { LoginBlockReason, LoginGuardVerdict } from './login-throttle.js';
@@ -442,7 +447,7 @@ export function banGate() {
       next();
       return;
     }
-    const from = remoteAddressOf(req);
+    const from = clientAddressOf(req);
     if (isBannedSource(from, req.headers)) {
       logBanOnce(from);
       denyBanned(req, res);
@@ -496,7 +501,7 @@ async function runAuthMiddleware(req: Request, res: Response, next: NextFunction
     next();
     return;
   }
-  const clientIp = remoteAddressOf(req);
+  const clientIp = clientAddressOf(req);
 
   // 一次性快捷登录票据：有效即建会话，无效按普通未登录请求继续走
   const queryTicket = extractQueryTicket(req);

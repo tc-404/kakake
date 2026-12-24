@@ -24,7 +24,7 @@ import { pluginHostConsolePath } from './plugin-host-paths.js';
 import { resolvePluginManager } from '../admin/admin-api.shared.js';
 import { appearanceService } from '../admin/appearance.service.js';
 import { injectWatermark } from '../admin/watermark-snippet.js';
-import { isTrustedLocalAddress, remoteAddressOf } from '../core/net-address.js';
+import { clientAddressOf, isTrustedLocalAddress } from '../core/net-address.js';
 import { inboundGuardEnabled } from '../admin/inbound-guard.js';
 
 /** 插件 HTTP 解析：同时覆盖 OneBot / GF / 微信 / KOOK / Telegram 等管理器 */
@@ -754,7 +754,7 @@ function withAccountApi(
   mode: 'auth' | 'noauth',
   explicitAccount?: string,
 ): void {
-  if (mode === 'noauth' && noauthRateLimited(pluginId, remoteAddressOf(req))) {
+    if (mode === 'noauth' && noauthRateLimited(pluginId, clientAddressOf(req))) {
     res.status(429).json({ code: -1, message: '请求过于频繁，请稍后再试' });
     return;
   }

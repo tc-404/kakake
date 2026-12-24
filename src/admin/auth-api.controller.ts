@@ -12,7 +12,7 @@ import { IS_ANDROID } from '../core/runtime-env.js';
 import { PATHS } from '../paths.js';
 import { createSession, destroySession, isRequestAuthed, isDesktopTrustedRequest, sessionCookieValue, clearSessionCookie, clearAllSessions, touchSession, readSessionId, getSessionRecord, SESSION_IDLE_MS, SESSION_ABSOLUTE_MS, createLoginTicket } from './auth.middleware.js';
 import { ensureAuthKey, isInitialAuthKey, matchesAuthKey, setCustomAuthKey } from './auth-key.js';
-import { remoteAddressOf } from '../core/net-address.js';
+import { clientAddressOf } from '../core/net-address.js';
 import { logAction } from '../core/log-store.js';
 import {
   describeBlockReason,
@@ -60,7 +60,7 @@ export class AuthApiController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    const clientIp = remoteAddressOf(req);
+    const clientIp = clientAddressOf(req);
     const input = (body.token ?? body.key ?? '').trim();
 
     // 四层守卫（来源 / 网段 / 密钥指纹 / 全局）：换 IP 撞库也会撞到全局层与指纹层
@@ -211,7 +211,7 @@ export class AuthApiController {
       res.status(401).json({ ok: false, message: 'Unauthorized' });
       return;
     }
-    const clientIp = remoteAddressOf(req);
+    const clientIp = clientAddressOf(req);
     const current = (body.current ?? '').trim();
     const verdict = inspectLoginGuard(clientIp, current);
     if (verdict.blockedMs > 0) {

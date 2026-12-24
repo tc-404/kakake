@@ -137,6 +137,7 @@ docker() { printf '%s\\n' "$@" >> "$LOG"; }
         + src
         + """
 KAKAKE_INITIAL_PASSWORD='InitPass#2026'
+KAKAKE_TRUSTED_PROXIES='127.0.0.1,::1'
 kakake_docker_run_container "/srv/kakake" "ghcr.io/tc-404/kakake:latest" "kakake" 8787
 cat "$LOG"
 """
@@ -144,6 +145,7 @@ cat "$LOG"
     assert proc.returncode == 0, proc.stderr
     args = proc.stdout.splitlines()
     assert "KAKAKE_INITIAL_PASSWORD=InitPass#2026" in args, args
+    assert "KAKAKE_TRUSTED_PROXIES=127.0.0.1,::1" in args, args
     assert "-e" in args
 
 
