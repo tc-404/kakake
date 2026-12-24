@@ -22,6 +22,8 @@ import type {
   PanelItem,
   PanelRecord,
   PanelScope,
+  QqDocsWatchState,
+  QqDocsWatchJob,
   SponsorItem,
 } from './types';
 import type {
@@ -1670,6 +1672,14 @@ export const api = {
       });
       await downloadBlob(res, fallback);
     },
+    /** QQ 开放平台文档更新：读取检测状态、上次报告与基线 */
+    qqDocsState: () => request<QqDocsWatchState>('/api/tools/qq-docs/state'),
+    /** QQ 开放平台文档更新：启动一次后台抓取 + 快照对比 */
+    qqDocsScan: () =>
+      request<{ ok: boolean; started: boolean; job: QqDocsWatchJob; message?: string }>(
+        '/api/tools/qq-docs/scan',
+        { method: 'POST' },
+      ),
   },
 
   openPlatform: {

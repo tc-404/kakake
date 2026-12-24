@@ -64,6 +64,7 @@ import {
   getConnectionAvatarMeta,
   removeConnectionAvatar,
 } from '../connection/connection-avatar.store.js';
+import { getQqDocsWatchState, startQqDocsWatchScan } from '../tools/qq-docs-watch.js';
 
 import { warnProxyDenied, resolveConnectionPluginKindFromConn, resolvePluginManager } from './admin-api.shared.js';
 
@@ -365,6 +366,18 @@ export class ToolsApiController {
     pipeline(nodeStream, res, () => {
       if (!res.writableEnded) res.destroy();
     });
+  }
+
+  /* ---------- 工具：QQ 开放平台文档更新（全站快照 + 结构化 diff） ---------- */
+
+  @Get('tools/qq-docs/state')
+  qqDocsState() {
+    return getQqDocsWatchState();
+  }
+
+  @Post('tools/qq-docs/scan')
+  qqDocsScan() {
+    return startQqDocsWatchScan();
   }
 }
 

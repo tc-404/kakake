@@ -32,7 +32,7 @@ const RESET_NODES: readonly ResetNode[] = [
 type Pos = { top: number; left: number; width: number };
 
 /**
- * 界面外观卡右上角的「恢复默认」：
+ * 设置页置顶栏的「重置」（两字名）：
  * 点击打开悬浮窗，逐个列出可重置的配置节点；点选一项或多项后点「重置所选」才真正重置，
  * 不再是一次点击就把整份外观全部回出厂。
  */
@@ -129,14 +129,14 @@ export function AppearanceResetControl({
       <Button
         ref={btnRef}
         type="button"
-        variant="outline"
+        variant="ghost"
         size="sm"
-        className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+        className="h-8 shrink-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-600 hover:bg-white/35"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={openPopover}
       >
-        <RotateCcw className="h-3.5 w-3.5" />
+        <RotateCcw className="h-4 w-4" />
         {t('settings.resetAppearance')}
       </Button>
 

@@ -555,3 +555,80 @@ export interface OpenPlatformState {
   login: OpenPlatformLogin;
   accounts: OpenPlatformAccount[];
 }
+
+/* QQ 开放平台文档更新（工具） */
+
+export interface QqDocsWatchJob {
+  running: boolean;
+  phase: 'idle' | 'discovering' | 'fetching' | 'diffing' | 'done' | 'error';
+  startedAt: number;
+  finishedAt: number;
+  total: number;
+  done: number;
+  failed: number;
+  current: string;
+  message: string;
+}
+
+export interface QqDocsAddedSection {
+  level: number;
+  heading: string;
+  /** 父级标题路径（如「申请图片上传」），用于区分同名章节 */
+  path?: string;
+  lines: string[];
+  truncatedLines?: boolean;
+}
+
+export interface QqDocsChangedSection {
+  level: number;
+  heading: string;
+  /** 父级标题路径（如「申请图片上传」），用于区分同名章节 */
+  path?: string;
+  added: string[];
+  removed: string[];
+  truncatedLines?: boolean;
+}
+
+export interface QqDocsChangedPage {
+  key: string;
+  url: string;
+  title: string;
+  addedSections: QqDocsAddedSection[];
+  removedSections: QqDocsAddedSection[];
+  changedSections: QqDocsChangedSection[];
+}
+
+export interface QqDocsPageRef {
+  key: string;
+  url: string;
+  title: string;
+  sectionCount?: number;
+}
+
+export interface QqDocsReport {
+  scannedAt: number;
+  durationMs: number;
+  baseline: boolean;
+  summary: {
+    totalPages: number;
+    added: number;
+    removed: number;
+    changed: number;
+    unchanged: number;
+    failed: number;
+  };
+  addedPages: QqDocsPageRef[];
+  removedPages: QqDocsPageRef[];
+  changedPages: QqDocsChangedPage[];
+  /** 修改页面过多时明细只展示前 N 个，这里是被省略明细的页数（总数仍在 summary.changed） */
+  omittedChangedDetails?: number;
+  failedPages: Array<{ url: string; error: string }>;
+  truncated?: boolean;
+}
+
+export interface QqDocsWatchState {
+  ok: boolean;
+  job: QqDocsWatchJob;
+  report: QqDocsReport | null;
+  baseline: { scannedAt: number; pageCount: number } | null;
+}

@@ -284,7 +284,7 @@ registerMessages({
     en: 'Also writes runtime logs into the log/ directory for later review; when off, logs go to the screen only. Existing files are kept.',
   },
 
-  'settings.resetAppearance': { zh: '恢复默认', en: 'Reset' },
+  'settings.resetAppearance': { zh: '重置', en: 'Reset' },
   'settings.resetAppearanceTitle': { zh: '选择要恢复默认的项目', en: 'Choose what to reset' },
   'settings.resetAppearanceConfirm': { zh: '重置所选', en: 'Reset selected' },
   'settings.resetAppearanceDone': { zh: '所选项目已恢复默认', en: 'Selected items were reset' },

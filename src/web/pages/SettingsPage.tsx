@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, Github, Loader2, Compass, Eye, EyeOff, CheckCircle2, AlertTriangle, FileText, Globe } from 'lucide-react';
 import { toast } from 'sonner';
@@ -68,6 +68,13 @@ import {
 function isKakakeAndroid(): boolean {
   return typeof navigator !== 'undefined' && /KakakeAndroid/i.test(navigator.userAgent);
 }
+
+/**
+ * 外观分区 → 设置页置顶栏的挂载点。
+ * 外观的重置状态与逻辑都在 AppearanceSection 里，分区通过这个 setter 把
+ * 「重置」控件挂到顶栏 actions 区（与「重启」并排），不再占用界面外观卡片标题栏。
+ */
+const SettingsHeaderExtraContext = createContext<((node: ReactNode) => void) | null>(null);
 
 function SettingsCard({
   title,
@@ -739,6 +746,7 @@ function LoginGuardCard() {
  */
 function AppearanceSection() {
   const t = useT();
+  const setHeaderExtra = useContext(SettingsHeaderExtraContext);
   /** 测试功能开关：「前端鼠标调整」卡与准星光标只在开启时出现 */
   const testFeatureOn = useTestFeatureEnabled();
   /** 服务端已保存的外观（含背景图元信息） */
@@ -1048,6 +1056,25 @@ function AppearanceSection() {
       .finally(() => setResettingAppearance(false));
   };
 
+  // 把「重置」按钮挂到设置页置顶栏（与维护重启按钮并排），卸下分区或依赖变化时同步更新。
+  // onConfirm 走 ref 转发：拖动外观滑条会频繁重渲染本分区，但顶栏控件不必跟着重建。
+  const resetAppearanceRef = useRef(resetAppearance);
+  resetAppearanceRef.current = resetAppearance;
+  const onHeaderReset = useCallback((sections: AppearanceResetSection[]) => {
+    resetAppearanceRef.current(sections);
+  }, []);
+  useEffect(() => {
+    if (!setHeaderExtra) return;
+    setHeaderExtra(
+      <AppearanceResetControl
+        testFeatureOn={testFeatureOn}
+        resetting={resettingAppearance}
+        onConfirm={onHeaderReset}
+      />,
+    );
+    return () => setHeaderExtra(null);
+  }, [setHeaderExtra, testFeatureOn, resettingAppearance, onHeaderReset]);
+
   return (
     <SettingsSection id="kk-sec-appearance" labelKey="settings.sectionAppearance">
       {/* 自定义标题：标题 + 输入框同一行，不折行、不加说明文字 */}
@@ -1078,14 +1105,6 @@ function AppearanceSection() {
         className="kk-stagger-item kk-stagger-slow-4 lg:col-span-2"
         title={t('settings.appearance')}
         tourId="settings-appearance"
-        inlineExtra
-        extra={
-          <AppearanceResetControl
-            testFeatureOn={testFeatureOn}
-            resetting={resettingAppearance}
-            onConfirm={resetAppearance}
-          />
-        }
       >
         <AppearancePanel
           settings={appearanceDraft}
@@ -1862,12 +1881,24 @@ function SystemSection() {
 
 export default function SettingsPage() {
   const t = useT();
-  // 顶栏放「重启」入口：清理缓存 + 自检 + 重启进程（确认弹窗里交代清理范围）
-  usePageHeader(() => ({ actions: <MaintenanceRestartButton /> }), [t]);
+  // 顶栏放「重置」（外观分区挂载）与「重启」入口：重置按节点选择；重启 = 清理缓存 + 自检 + 重启进程
+  const [headerExtra, setHeaderExtra] = useState<ReactNode>(null);
+  usePageHeader(
+    () => ({
+      actions: (
+        <>
+          {headerExtra}
+          <MaintenanceRestartButton />
+        </>
+      ),
+    }),
+    [t, headerExtra],
+  );
   return (
     /* 设置页是长内容流式页：根层不能 h-full/min-h-0 自锁到视口高度，
        否则竖屏下后半段卡片会溢出滚动容器被裁掉（表现为只剩三分之一内容）。
        高度交给 .kk-page-flow 随内容长高，滚动由外层 [data-kk-page-scroll] 负责。 */
+    <SettingsHeaderExtraContext.Provider value={setHeaderExtra}>
     <div className="flex w-full flex-col gap-6 lg:gap-8">
       {/* 「系统设置」标题已由顶栏显示，这里直接从分区开始，不再占用顶栏下方空间 */}
       <div className="relative flex flex-col gap-6 md:pb-0 lg:gap-8">
@@ -1889,5 +1920,6 @@ export default function SettingsPage() {
         </SettingsSection>
       </div>
     </div>
+    </SettingsHeaderExtraContext.Provider>
   );
 }

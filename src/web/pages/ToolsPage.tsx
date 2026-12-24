@@ -16,6 +16,7 @@ const PluginDevTool = lazy(() => import('@/pages/tools/PluginDevTool'));
 const ImageObfuscationTool = lazy(() => import('@/pages/tools/ImageObfuscationTool'));
 const ImageEditTool = lazy(() => import('@/pages/tools/ImageEditTool'));
 const JsonXmlTool = lazy(() => import('@/pages/tools/JsonXmlTool'));
+const QqDocsWatchTool = lazy(() => import('@/pages/tools/QqDocsWatchTool'));
 
 function ToolFallback() {
   return (
@@ -117,6 +118,13 @@ export default function ToolsPage() {
       return (
         <Suspense fallback={<ToolFallback />}>
           <JsonXmlTool />
+        </Suspense>
+      );
+    }
+    if (toolId === 'qq-docs') {
+      return (
+        <Suspense fallback={<ToolFallback />}>
+          <QqDocsWatchTool />
         </Suspense>
       );
     }

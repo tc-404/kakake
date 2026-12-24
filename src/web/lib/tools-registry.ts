@@ -1,10 +1,10 @@
-import { Binary, Braces, Clapperboard, Puzzle, Shuffle, Wand2, type LucideIcon } from 'lucide-react';
+import { Binary, BookOpen, Braces, Clapperboard, Puzzle, Shuffle, Wand2, type LucideIcon } from 'lucide-react';
 
 /**
  * 工具 id。'simulate' 只保留类型——侧边栏有「模拟消息」独立入口，
  * 工具页不再重复放卡片，但 /tools/simulate 路由仍然可达。
  */
-export type ToolId = 'encode' | 'media' | 'plugin-dev' | 'image-obf' | 'image-edit' | 'json-xml' | 'simulate';
+export type ToolId = 'encode' | 'media' | 'plugin-dev' | 'image-obf' | 'image-edit' | 'json-xml' | 'qq-docs' | 'simulate';
 
 export type ToolMeta = {
   id: ToolId;
@@ -49,6 +49,12 @@ export const TOOLS_REGISTRY: ToolMeta[] = [
     titleKey: 'tools.hubJsonXmlTitle',
     descKey: 'tools.hubJsonXmlDesc',
     icon: Braces,
+  },
+  {
+    id: 'qq-docs',
+    titleKey: 'tools.hubQqDocsTitle',
+    descKey: 'tools.hubQqDocsDesc',
+    icon: BookOpen,
   },
 ];
 
