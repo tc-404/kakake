@@ -367,9 +367,12 @@ async function bootstrap() {
   try { startProcessTreeMonitor(); } catch (e) { rootLogger.warn('[进程树] 监控启动失败:', e); }
 
   const legacyToken = configService.getConfig().token?.trim();
+  // Docker/容器部署可通过环境变量指定首次启动的初始登录密码：
+  // 只在 data/auth-key.json 不存在（新建凭据）时生效，已有数据卷/已有密码文件时完全忽略。
+  const initialPasswordFromEnv = (process.env.KAKAKE_INITIAL_PASSWORD || '').trim();
   let auth: ReturnType<typeof ensureAuthKey>;
   try {
-    auth = ensureAuthKey(legacyToken || undefined);
+    auth = ensureAuthKey(legacyToken || initialPasswordFromEnv || undefined);
   } catch (err) {
     // 坏文件不再被静默重建成随机初始密钥（那会把用户密码永久废掉）。
     // 启动即失败、并明确告诉用户该怎么办。
@@ -379,6 +382,11 @@ async function bootstrap() {
       + '处理：如果是被误改/截断，请恢复备份；确认要重置密码时再删除该文件后重启（会生成新的初始密钥）。',
     );
     throw err;
+  }
+  if (initialPasswordFromEnv && !auth.created) {
+    rootLogger.info('KAKAKE_INITIAL_PASSWORD 已设置，但 data/auth-key.json 已存在，初始密码参数不生效（保留现有登录密码）');
+  } else if (initialPasswordFromEnv && !legacyToken && auth.created) {
+    rootLogger.info('已使用 KAKAKE_INITIAL_PASSWORD 作为首次启动的初始登录密码（首次登录后仍需设置自定义密码）');
   }
   // 明文只在「本次新建」的这一瞬间存在于内存。交接文件必须立刻写，
   // 不能等到打印横幅时再写：中间要初始化插件，任何一步抛错都会让
@@ -767,6 +775,13 @@ async function bootstrap() {
         value: dim('已生成，请在启动它的窗口里查看'),
       });
       rootLogger.info('登录密钥: ***（初始密钥已交给启动器，不写本日志）');
+    } else if (initialPasswordFromEnv && !legacyToken) {
+      // 用户已经通过环境变量指定了初始密码，不把明文再回显到容器日志/终端里
+      rows.push({
+        label: '登录密钥（初始）',
+        value: dim('已按 KAKAKE_INITIAL_PASSWORD 设置'),
+      });
+      rootLogger.info('登录密钥: ***（已按 KAKAKE_INITIAL_PASSWORD 设置，不写本日志）');
     } else {
       rows.push({
         label: '登录密钥（初始）',

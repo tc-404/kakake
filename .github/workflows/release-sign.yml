@@ -174,6 +174,13 @@ jobs:
           fi
           TAG="${{ github.event.release.tag_name }}"
 
+          # README 的固定下载链接用无版本号别名 kakake-exe-win-x64.exe；
+          # 保留带版本号的原始资产，同时复制一份别名随 Release 发布（内容完全一致）。
+          EXE_ORIG="$(ls dist/kakake-exe-*.exe 2>/dev/null | grep -v '/kakake-exe-win-x64\.exe$' | head -1 || true)"
+          if [ -n "$EXE_ORIG" ]; then
+            cp "$EXE_ORIG" dist/kakake-exe-win-x64.exe
+          fi
+
           # 刚构建的便携包 / exe / APK 先上传到 Release，才会被后面的签名循环覆盖到。
           # APK 文件名必须精确为 kakake-android-arm64.apk：Android 更新检查写死了这个名字。
           for f in dist/kakake-win-x64.zip dist/kakake-linux-x64.zip dist/kakake-exe-*.exe dist/kakake-android-arm64.apk; do

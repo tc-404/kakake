@@ -1,0 +1,40 @@
+services:
+  kakake:
+    # 默认本地构建并打 kakake:local 标签；要用 GHCR 已发布镜像可设
+    # KAKAKE_IMAGE=ghcr.io/tc-404/kakake:latest（或直接 docker run）
+    image: ${KAKAKE_IMAGE:-kakake:local}
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:24-bookworm-slim
+        SHARP_RANGE: ^0.35.5
+    # 不写死 container_name，避免与 docker run --name kakake 或其它 compose 项目冲突
+    restart: unless-stopped
+    # 自动发布 Web 控制台端口：宿主机 KAKAKE_HOST_PORT（默认 8787）→ 容器 8787
+    ports:
+      - "${KAKAKE_HOST_PORT:-8787}:8787"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 容器内数据根目录；以下卷都挂载在 /app 下的持久化目录
+      KAKAKE_DATA_ROOT: /app
+      # 可选：首次启动指定初始登录密码（仅在 data/auth-key.json 尚未创建时生效；已有数据卷时会忽略）
+      KAKAKE_INITIAL_PASSWORD: ${KAKAKE_INITIAL_PASSWORD:-}
+    volumes:
+      - kakake-data:/app/data
+      - kakake-plugins:/app/plugins
+      - kakake-plugins-two:/app/plugins_two
+      - kakake-config:/app/config
+      - kakake-log:/app/log
+    healthcheck:
+      test: ["CMD", "node", "-e", "let p=8787; try{p=require('/app/data/config.json').port||8787}catch{} fetch('http://127.0.0.1:'+p+'/').then(r=>process.exit(r.ok||r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  kakake-data:
+  kakake-plugins:
+  kakake-plugins-two:
+  kakake-config:
+  kakake-log:

@@ -1,0 +1,154 @@
+name: Docker Image
+
+# 只负责服务端 Docker 镜像：构建 → 推送到 GHCR → 拉取镜像冒烟测试（Node 24 / sharp / HTTP）。
+# 桌面 exe、Android APK、便携包等分发版由 release-sign.yml 负责，这里不碰。
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'docker/**'
+      - 'docker-compose.yml'
+      - '.github/workflows/docker.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'src/**'
+      - 'scripts/**'
+      - '使用教程/**'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  NODE_IMAGE: node:24-bookworm-slim
+  SHARP_RANGE: ^0.35.5
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            NODE_IMAGE=${{ env.NODE_IMAGE }}
+            SHARP_RANGE=${{ env.SHARP_RANGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Image summary
+        run: |
+          echo "### Docker image built" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ steps.meta.outputs.tags }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "digest: ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    needs: docker
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull published image
+        run: |
+          set -euo pipefail
+          REPO="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          TAG="sha-$(echo '${{ github.sha }}' | cut -c1-7)"
+          IMAGE="ghcr.io/${REPO}:${TAG}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+          docker pull "$IMAGE"
+
+      - name: Verify Node 24
+        run: |
+          set -euo pipefail
+          NODE_V="$(docker run --rm --entrypoint node "$IMAGE" -v)"
+          echo "node: $NODE_V"
+          echo "$NODE_V" | grep -Eq '^v24\.'
+
+      - name: Verify built-in sharp
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node "$IMAGE" -e "const s=require('sharp'); console.log('sharp', s.versions.sharp, 'libvips', s.versions.vips); if(!s.versions.sharp) process.exit(1);"
+
+      - name: Start container and verify HTTP (port 8787)
+        run: |
+          set -euo pipefail
+          docker run -d --name kakake-smoke -p 8787:8787 "$IMAGE"
+          ok=0
+          for i in $(seq 1 45); do
+            code="$(curl -s -o /tmp/kakake-index.html -w '%{http_code}' http://127.0.0.1:8787/ || true)"
+            echo "attempt $i: HTTP $code"
+            if [ "$code" = "200" ] || [ "$code" = "302" ]; then ok=1; break; fi
+            sleep 2
+          done
+          echo '--- container logs ---'
+          docker logs kakake-smoke || true
+          if [ "$ok" != "1" ]; then
+            echo "::error::kakake did not answer on port 8787"
+            exit 1
+          fi
+          echo '--- response head ---'
+          head -c 400 /tmp/kakake-index.html || true
+          echo
+          docker ps --filter name=kakake-smoke
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker logs kakake-smoke 2>&1 | tail -n 200 || true

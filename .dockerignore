@@ -1,0 +1,38 @@
+# 版本库与 CI 自身
+.git
+.gitignore
+.gitattributes
+.github
+
+# 依赖与构建产物（镜像内会重新安装/构建）
+node_modules
+**/node_modules
+packages
+dist
+dist-*
+.build-lock
+*.tsbuildinfo
+
+# 运行时数据与本地配置（绝不进镜像）
+data
+config
+log
+plugins
+plugins_two
+更新记录
+*.log
+.env
+.env.*
+
+# 签名私钥与本地打包脚本
+kakake-sign.key
+kakake-sign.key.txt
+*.jks
+*.keystore
+打包并签名.bat
+打包.bat
+upload-github.bat
+
+# 与本镜像无关的本地产物
+tests
+mk

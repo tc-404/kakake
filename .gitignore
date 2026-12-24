@@ -16,6 +16,14 @@ dist/
 
 # 签名私钥：仅本地与 CI Secret 保存，公钥可公开（见 src/update/verify-keys.ts）
 kakake-sign.key
+kakake-sign.key.txt
+
+# 本地上传/打包辅助脚本：可能包含账号 Token 或签名材料，不入库
+upload-github.bat
+
+# Python 测试缓存
+__pycache__/
+*.pyc
 
 # Android 签名配置与构建产物
 src/Android/keystore/

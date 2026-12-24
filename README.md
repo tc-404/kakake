@@ -12,16 +12,18 @@
 
 ## 安装与运行
 
-[下载最新发行版](https://github.com/tc-404/kakake/releases/latest)
+按运行环境选择安装方式；点击下表中的平台名称，可直接下载最新发行版的对应资源：
 
-| 方式 | 适用平台 | 操作 |
+| 方式 | 适用平台（点击下载最新版） | 说明 |
 | --- | --- | --- |
-| 便携包 | Windows / Linux x64 | 下载 zip，解压后运行 `启动.bat` 或 `./启动.sh`，内置 Node |
-| 单文件 EXE | Windows | 下载 `.exe` 双击运行 |
-| Android APK | Android 11+ arm64 | 安装 `kakake-android-arm64.apk`，无需电脑与 Node |
-| 源码版 | Windows / Linux / macOS / Termux | 需 Node ≥ 20，推荐 22 LTS |
+| 便携包 | [Windows x64](https://github.com/tc-404/kakake/releases/latest/download/kakake-win-x64.zip) · [Linux x64](https://github.com/tc-404/kakake/releases/latest/download/kakake-linux-x64.zip) | 解压后运行 `启动.bat` 或 `./启动.sh`；内置 Node 24，无需另装 Node |
+| 单文件 EXE | [Windows x64](https://github.com/tc-404/kakake/releases/latest/download/kakake-exe-win-x64.exe) | 下载后双击运行，内置运行环境 |
+| Android APK | [Android 11+ arm64](https://github.com/tc-404/kakake/releases/latest/download/kakake-android-arm64.apk) | 安装 `kakake-android-arm64.apk`，无需电脑与 Node |
+| 源码版 | [Windows](https://github.com/tc-404/kakake/archive/refs/heads/main.tar.gz) · [Linux](https://github.com/tc-404/kakake/archive/refs/heads/main.tar.gz) · [macOS](https://github.com/tc-404/kakake/archive/refs/heads/main.tar.gz) · [Termux](https://github.com/tc-404/kakake/archive/refs/heads/main.tar.gz) | 需 Node ≥ 20（推荐 24 LTS）；下载的是最新 main 分支源码压缩包，也可用下方 `git clone` |
 
-源码版：
+完整版本列表与发布说明见 [Releases](https://github.com/tc-404/kakake/releases/latest)。Linux 服务器也可以使用下方的一键安装脚本或 mk 脚本（均支持源码版、便携版和 Docker 版）。
+
+### 源码版
 
 ```bash
 git clone https://github.com/tc-404/kakake.git
@@ -32,7 +34,55 @@ npm start
 
 Windows 可直接双击 `start.bat`；`start.bat force` 强制重建 Web 控制台。
 
-启动后打开 `http://127.0.0.1:8787`，登录密钥在 `data/auth-key.json`。
+启动后打开 `http://127.0.0.1:8787`。首次启动会在终端输出初始登录密钥；登录凭据保存在 `data/auth-key.json`（只保存哈希，不含明文）。
+
+### Docker 部署
+
+服务端镜像为 `ghcr.io/tc-404/kakake`（`linux/amd64`），内置 Node 24 与 sharp，仅包含服务端与 Web 控制台（不含桌面 EXE / Android APK）。首次启动会自动创建数据目录，容器内默认监听 `0.0.0.0:8787`。
+
+直接拉取运行（数据保存在 Docker 命名卷）：
+
+```bash
+docker run -d --name kakake --restart unless-stopped \
+  -p 8787:8787 \
+  -v kakake-data:/app/data \
+  -v kakake-plugins:/app/plugins \
+  -v kakake-plugins-two:/app/plugins_two \
+  -v kakake-config:/app/config \
+  -v kakake-log:/app/log \
+  ghcr.io/tc-404/kakake:latest
+```
+
+也可以使用仓库根目录的 [`docker-compose.yml`](./docker-compose.yml)（自动构建镜像并映射端口）：
+
+```bash
+docker compose up -d --build
+# 调整宿主机端口（默认 8787）：
+KAKAKE_HOST_PORT=9000 docker compose up -d
+```
+
+#### Docker 配置
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `KAKAKE_INITIAL_PASSWORD` | 无 | 首次启动的初始登录密码。仅在数据卷 / 数据目录中还没有 `data/auth-key.json` 时生效；已有数据卷时忽略，不会修改或重置已有密码。首尾空白会被去掉；首次登录后仍需按流程设置自定义密码。 |
+| `KAKAKE_HOST_PORT` | `8787` | `docker compose` 映射到宿主机的端口 |
+| `KAKAKE_DATA_ROOT` | `/app` | 容器内数据根目录，保持默认即可 |
+
+首次启动指定初始密码：
+
+```bash
+# docker run：在命令中加入一行
+-e KAKAKE_INITIAL_PASSWORD='你的初始密码'
+
+# docker compose
+KAKAKE_INITIAL_PASSWORD='你的初始密码' docker compose up -d
+```
+
+- **数据存储**：`data/`、`plugins/`、`plugins_two/`、`config/`、`log/` 保存全部业务数据，代码与依赖在镜像内。使用上面的 `docker run` 或 compose 时，它们位于 Docker 命名卷 `kakake-data`、`kakake-plugins`、`kakake-plugins-two`、`kakake-config`、`kakake-log`（实际位置在宿主 Docker 数据目录）。删除/重建容器、升级镜像不会丢数据；`docker compose down` 会保留数据卷，`docker compose down -v`、`docker volume rm` 或 `docker system prune --volumes` 才会删除数据。
+- 更换卷名或挂载路径相当于换了一份数据源，旧数据仍留在原卷里，新容器不会读取它。直接用 `docker run` 与用 `docker compose` 默认使用的卷名前缀不同，固定使用一种方式或显式指定同一组卷。
+- 修改 `KAKAKE_INITIAL_PASSWORD` 或重启容器不会重置已有密码；忘记密码时删除数据卷中的 `data/auth-key.json` 后重启可重新初始化（或用 mk 菜单 `[13]` 重置）。
+- 镜像标签：`latest`、版本标签及 `sha-<短哈希>`；本地构建可执行 `docker build -t kakake:local .`。
 
 ### Linux 命令行安装
 
@@ -55,19 +105,32 @@ sudo ./kakake.sh --update # 更新应用
 
 ### 用 mk 脚本管理（推荐）
 
-机器上装了 mk 脚本的话，咔咔珂的安装、启动、停止、重启和开机自启都建议在 mk 菜单里操作。mk 统一管理 NapCat 和咔咔珂，省得两套自启抢着拉进程。
+已经使用 mk 管理服务器时，咔咔珂的安装、启动、停止、重启和开机自启建议统一在 mk 菜单里操作。mk 同时管理 NapCat 和咔咔珂，避免两套自启服务重复拉起进程。
 
-mk 脚本就在本仓库根目录（`mk` 文件，和 `kakake.sh` 同一个仓库）。还没装的话，从 GitHub 源仓库下载运行：
+mk 脚本位于仓库根目录（`mk` 文件，与 `kakake.sh` 在同一仓库）。尚未安装时可执行：
 
 ```bash
 curl -fsSL -o mk.sh https://raw.githubusercontent.com/tc-404/kakake/main/mk && sudo bash mk.sh
 ```
 
-进菜单后选咔咔珂相关条目，按提示安装和启动即可。
+进入菜单后选择咔咔珂相关条目，按提示操作即可。咔咔珂菜单 `[2] 安装咔咔珂` 提供三种安装方式：
 
-`kakake` 菜单里的「服务管理 / 开机自启」是给**没装** mk 的环境用的独立方案。两套自启不要同时开，否则会重复拉起进程。
+- `[1] 源码版`、`[2] 便携版`：沿用上文对应的安装目录与运行方式。
+- `[3] Docker 版`：拉取 `ghcr.io/tc-404/kakake:latest`，数据直接保存在宿主安装目录（默认 `/root/kakake`）下的 `data/`、`plugins/`、`plugins_two/`、`config/`、`log/`，自动映射端口并显示登录密钥；后续的启动、停止、重启、状态、查看登录密钥和卸载都在同一菜单中完成。
 
-`kakake` 的「开机自启」只管理咔咔珂自己的 `kakake.service`（Linux）或 Termux:Boot 脚本，源码版和便携版都适用，不影响 mk 或 NapCat 的自启；关闭自启时会同时停止当前服务。
+Docker 版可选环境变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `KAKAKE_INITIAL_PASSWORD` | 无 | 首次安装时指定初始登录密码；已有 `data/auth-key.json` 时忽略 |
+| `KAKAKE_DOCKER_IMAGE` | `ghcr.io/tc-404/kakake:latest` | 安装使用的镜像 |
+| `KAKAKE_DOCKER_NAME` | `kakake` | 容器名 |
+
+例如在运行 mk 前执行 `export KAKAKE_INITIAL_PASSWORD='你的初始密码'`，首次选择 Docker 版时就会使用该密码。
+
+**mk Docker 版的数据说明**：重装或升级 Docker 版会用新镜像重建容器，数据目录保持不变，业务数据不会丢失。如果现有容器是手工 `docker run` / compose 创建的命名卷容器或挂载在其他目录，mk 会先把旧容器中的数据迁移到安装目录，再切换新容器（旧卷作为备份保留）。卸载默认只删除容器并保留数据目录，只有第二次确认选择删除时才会清理数据。
+
+没有使用 mk 时，`kakake` 命令自带「服务管理 / 开机自启」独立方案；已经使用 mk 时，建议统一用 mk 的菜单，两套自启不要同时开启。`kakake` 的开机自启只管理咔咔珂自身的 `kakake.service`（Linux）或 Termux:Boot 脚本，适用于源码版和便携版，关闭时会同时停止当前服务。
 
 ## 配置与数据
 
@@ -76,7 +139,7 @@ curl -fsSL -o mk.sh https://raw.githubusercontent.com/tc-404/kakake/main/mk && s
 | 路径 | 内容 |
 | --- | --- |
 | `data/config.json` | 监听地址、端口、日志级别、API 超时 |
-| `data/auth-key.json` | 后台登录密钥 |
+| `data/auth-key.json` | 后台登录凭据（scrypt 哈希） |
 | `data/connections.json` | 连接配置与 token |
 | `data/plugins.json` | 插件状态 |
 | `plugins/` | 插件安装目录 |
@@ -85,11 +148,11 @@ curl -fsSL -o mk.sh https://raw.githubusercontent.com/tc-404/kakake/main/mk && s
 
 Web 控制台默认监听 `0.0.0.0:8787`。控制台端口与 OneBot 监听端口是两回事。
 
-不要公开 `data/`，也不要把它提交到仓库。
+Docker 部署时，上述目录位于容器内 `/app/` 下的同名挂载卷（或 mk 安装目录下的宿主目录）。`data/` 可能包含连接 token 与登录凭据，请勿公开或提交到仓库。
 
 ## 更新
 
-源码版和便携版支持应用内更新；Linux 安装也可用 `kakake.sh --update`。单文件 EXE 和 Android APK 需下载新版覆盖安装。更新会保留 `data/`、`log/`、`plugins/`、`plugins_two/`。
+源码版和便携版支持应用内更新；Linux 安装也可用 `kakake.sh --update`。单文件 EXE 和 Android APK 需下载新版覆盖安装；Docker 版拉取新镜像并重建容器即可，mk 用户可在咔咔珂菜单 `[2]` 中重新选择 Docker 版。更新会保留 `data/`、`log/`、`plugins/`、`plugins_two/`（Docker 版保留对应的挂载卷或宿主目录）。
 
 ## 连接
 
@@ -109,7 +172,7 @@ Web 控制台默认监听 `0.0.0.0:8787`。控制台端口与 OneBot 监听端�
 
 ## 开发
 
-后端为 Node.js + NestJS + TypeScript，前端为 Vite + React，实时通信用 `ws`。需要 Node ≥ 20，推荐 24 LTS。安装脚本只在找不到 Node 20+ 时才询问安装私有 Node 24.23.0，放在 `/opt/kakake-node`（不塞进应用目录）；便携版内置 24.23.0。
+后端为 Node.js + NestJS + TypeScript，前端为 Vite + React，实时通信用 `ws`。需要 Node ≥ 20，推荐 24 LTS。如果本机没有可用的 Node 20+，`kakake.sh` 安装脚本会提示安装私有 Node 24.23.0 到 `/opt/kakake-node`；便携版内置 Node 24.23.0。
 
 ```bash
 npm install
@@ -120,6 +183,7 @@ npm test               # 运行测试
 npm run build:web      # 仅构建 Web 控制台
 npm run build          # 构建 Web + 服务端
 npm run check:proxy    # 检查统一 API 代理注册表
+docker build -t kakake:local .   # 构建服务端 Docker 镜像（Node 24 + sharp）
 ```
 
 常用环境变量：
@@ -130,6 +194,7 @@ npm run check:proxy    # 检查统一 API 代理注册表
 | `KAKAKE_VERBOSE_BOOT=1` | 显示安装与构建过程 |
 | `KAKAKE_BOOTSTRAP_DRY_RUN=1` | 只检查依赖，不启动服务 |
 | `KAKAKE_NO_WEB=1` | 不托管 Web 控制台 |
+| `KAKAKE_INITIAL_PASSWORD` | 首次启动指定初始登录密码（`data/auth-key.json` 已存在时忽略） |
 
 打包脚本：`打包.bat`（Windows / Linux 便携包）、`EXE程序打包.bat`（单文件 EXE）、`Android打包.bat`（APK，需 Android SDK / JDK）。
 

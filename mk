@@ -7,6 +7,8 @@ set -euo pipefail
 MK_ORIG_ARGS=("$@")
 
 # 2.23.13：QQ 文件下载切换到版本更全的 soloxiaoye2022/QQ-Linux，版本下限降到 3.2.19（新增 3.2.29-3.2.36 等 17 个版本）
+# 2.24.0：咔咔珂安装新增 [3] Docker 版（GHCR 镜像，内置 Node 24 + sharp），并兼容启动/停止/状态/登录信息/卸载
+# 2.24.1：咔咔珂 Docker 版支持 KAKAKE_INITIAL_PASSWORD 指定首次初始密码（已有数据卷时由服务端忽略）
 # 2.23.12：修正 NRM 后台 worker 在 set -e 下失败退出码丢失的问题，安装结果可靠写回日志
 # 2.23.11：咔咔珂 / NotRainMeow / SnowLuma 虚拟屏与桥接全部接入独立会话 + PID 归属校验，按进程组收尾
 # 2.23.10：NapCat / SnowLuma 的 QQ 实例打标记隔离，停止服务不再互相误杀；systemd unit 修正引号与停止语义
@@ -32,7 +34,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.23.13"
+readonly MK_VERSION="2.24.1"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -8506,6 +8508,11 @@ KAKAKE_GH_PICK_TAG=""
 KAKAKE_GH_PICK_ASSET=""
 KAKAKE_GH_PICK_TARBALL=""
 readonly KAKAKE_ADMIN_PORT=8787
+# 咔咔珂 Docker 版：容器名/镜像可用环境变量覆盖（测试仓库或私有镜像用）
+# 正式镜像由 .github/workflows/docker.yml 推送到 ghcr.io/tc-404/kakake
+readonly KAKAKE_DOCKER_IMAGE_DEFAULT="ghcr.io/tc-404/kakake:latest"
+readonly KAKAKE_DOCKER_IMAGE="${KAKAKE_DOCKER_IMAGE:-$KAKAKE_DOCKER_IMAGE_DEFAULT}"
+readonly KAKAKE_DOCKER_NAME="${KAKAKE_DOCKER_NAME:-kakake}"
 readonly KAKAKE_NODE_VER_FILE="${LOG_DIR}/mk-node.version"
 readonly KAKAKE_NODE_MIRROR_FILE="${LOG_DIR}/mk-node.mirror"
 
@@ -8541,12 +8548,146 @@ kakake_is_source() {
     [[ -f "${KAKAKE_HOME}/package.json" && -f "${KAKAKE_HOME}/scripts/bootstrap.mjs" ]]
 }
 
+# ==================== 咔咔珂 Docker 版兼容层 ====================
+# 安装时用 docker run 跑 ghcr.io 镜像，data/plugins/plugins_two/config/log
+# 全部以 bind mount 挂到 KAKAKE_HOME 下的同名目录：这样源码版/便携版时代
+# 已有的配置读取、登录密钥读取、连接管理都不需要改路径就能继续用。
+# 容器里以 node(uid=1000) 运行，安装时会把这几个宿主目录 chown 给 1000:1000。
+
+kakake_docker_engine_installed() {
+    command -v docker >/dev/null 2>&1
+}
+
+kakake_docker_exists() {
+    kakake_docker_engine_installed || return 1
+    docker inspect "$KAKAKE_DOCKER_NAME" >/dev/null 2>&1
+}
+
+# 容器是不是咔咔珂的（带 mk 标签，或镜像名里含 kakake，兼容手工 docker run 的）
+kakake_docker_is_ours() {
+    kakake_docker_exists || return 1
+    local img="" label=""
+    img="$(docker inspect -f '{{.Config.Image}}' "$KAKAKE_DOCKER_NAME" 2>/dev/null || true)"
+    label="$(docker inspect -f '{{index .Config.Labels "mk.kakake"}}' "$KAKAKE_DOCKER_NAME" 2>/dev/null || true)"
+    [[ "$label" == "1" || "$img" == *kakake* ]]
+}
+
+kakake_is_docker() {
+    kakake_docker_is_ours
+}
+
+kakake_docker_running() {
+    kakake_docker_exists || return 1
+    [[ "$(docker inspect -f '{{.State.Running}}' "$KAKAKE_DOCKER_NAME" 2>/dev/null || true)" == "true" ]]
+}
+
+kakake_docker_status_text() {
+    if ! kakake_docker_exists; then
+        printf '%s' "未创建"
+        return 0
+    fi
+    local st="" health=""
+    st="$(docker inspect -f '{{.State.Status}}' "$KAKAKE_DOCKER_NAME" 2>/dev/null || true)"
+    health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$KAKAKE_DOCKER_NAME" 2>/dev/null || true)"
+    if [[ -n "$health" && "$health" != "none" ]]; then
+        printf '%s (%s)' "${st:-未知}" "$health"
+    else
+        printf '%s' "${st:-未知}"
+    fi
+}
+
+kakake_docker_image_of() {
+    kakake_docker_exists || return 1
+    docker inspect -f '{{.Config.Image}}' "$KAKAKE_DOCKER_NAME" 2>/dev/null
+}
+
+# 把旧咔咔珂容器里的数据迁移到宿主 KAKAKE_HOME 目录（Docker 版升级 / 接管手工容器时用）。
+# - 旧容器用命名卷或别处 bind mount：用 docker cp 把 /app/{data,plugins,plugins_two,config,log}
+#   的内容复制到宿主同名目录，旧卷原样保留作备份；
+# - 旧容器已经 bind mount 到当前 KAKAKE_HOME 的目录：数据本来就在宿主目录，跳过不复制。
+# 只读取旧容器，不删除旧卷；调用方在迁移成功后才 docker rm 旧容器。
+kakake_docker_migrate_data_to_host() {
+    local name="$1"
+    local pair dest target md mtype mname msource
+    local src_type="" src_path="" cp_out=""
+    local mounts=""
+
+    mounts="$(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{.Type}}|{{.Name}}|{{.Source}}{{println}}{{end}}' "$name" 2>/dev/null || true)"
+    for pair in \
+        "/app/data:${KAKAKE_HOME}/data" \
+        "/app/plugins:${KAKAKE_HOME}/plugins" \
+        "/app/plugins_two:${KAKAKE_HOME}/plugins_two" \
+        "/app/config:${KAKAKE_HOME}/config" \
+        "/app/log:${KAKAKE_HOME}/log"
+    do
+        dest="${pair%%:*}"
+        target="${pair#*:}"
+        mkdir -p "$target" || {
+            error "创建目录失败: ${target}"
+            return 1
+        }
+
+        src_type=""
+        src_path=""
+        while IFS='|' read -r md mtype mname msource; do
+            if [[ "$md" == "$dest" ]]; then
+                src_type="$mtype"
+                src_path="$msource"
+                break
+            fi
+        done <<< "$mounts"
+
+        # 已经挂到目标宿主目录：数据本来就在里面，不能自己覆盖自己
+        if [[ "$src_type" == "bind" && "$src_path" == "$target" ]]; then
+            continue
+        fi
+
+        info "迁移旧容器数据: ${name}:${dest} → ${target} 喵"
+        if ! cp_out="$(docker cp "$name:${dest}/." "$target/" 2>&1)"; then
+            if printf '%s' "$cp_out" | grep -qiE 'No such file|Could not find|not exist'; then
+                # 旧容器没有这个目录（比如老镜像没建 config/），跳过
+                continue
+            fi
+            error "迁移 ${dest} 失败: ${cp_out}"
+            return 1
+        fi
+    done
+    return 0
+}
+
+# 创建并启动容器：$1=数据根目录 $2=镜像 $3=容器名 $4=端口
+# 端口两头保持一致：config.json 是共享挂载的，容器内就监听同一个 port。
+kakake_docker_run_container() {
+    local home="$1" image="$2" name="$3" port="$4"
+    local -a extra_env=()
+    if [[ -n "${KAKAKE_INITIAL_PASSWORD:-}" ]]; then
+        extra_env=(-e "KAKAKE_INITIAL_PASSWORD=${KAKAKE_INITIAL_PASSWORD}")
+    fi
+    docker run -d \
+        --name "$name" \
+        --restart unless-stopped \
+        --label "mk.kakake=1" \
+        --label "mk.kakake.home=${home}" \
+        -p "${port}:${port}" \
+        -e "KAKAKE_DATA_ROOT=/app" \
+        -e "KAKAKE_INIT_KEY_FILE=/app/data/.init-key" \
+        -v "${home}/data:/app/data" \
+        -v "${home}/plugins:/app/plugins" \
+        -v "${home}/plugins_two:/app/plugins_two" \
+        -v "${home}/config:/app/config" \
+        -v "${home}/log:/app/log" \
+        ${extra_env[@]+"${extra_env[@]}"} \
+        "$image" >/dev/null
+}
+
 kakake_is_installed() {
-    kakake_is_source || kakake_is_portable
+    kakake_is_source || kakake_is_portable || kakake_is_docker
 }
 
 kakake_edition() {
-    if kakake_is_portable; then
+    if kakake_is_docker; then
+        printf '%s' "docker"
+    elif kakake_is_portable; then
         printf '%s' "portable"
     elif kakake_is_source; then
         printf '%s' "source"
@@ -8557,15 +8698,18 @@ kakake_edition() {
 
 kakake_edition_label() {
     case "$(kakake_edition)" in
+        docker) printf '%s' "Docker 版" ;;
         portable) printf '%s' "便携版" ;;
         source) printf '%s' "源码版" ;;
         *) printf '%s' "未知" ;;
     esac
 }
 
-# 相对 KAKAKE_HOME 的进程入口
+# 相对 KAKAKE_HOME 的进程入口（Docker 版不使用宿主入口，走容器）
 kakake_server_entry() {
-    if kakake_is_portable; then
+    if kakake_is_docker; then
+        printf '%s' "docker:${KAKAKE_DOCKER_NAME}"
+    elif kakake_is_portable; then
         printf '%s' "packages/server/main.mjs"
     else
         printf '%s' "scripts/bootstrap.mjs"
@@ -8702,11 +8846,17 @@ kakake_get_admin_port() {
 
 # 有效产物：Vite packages/web/dist/index.html
 kakake_web_built() {
+    # Docker 版的 Web 产物在镜像里，宿主目录没有 packages/web/dist
+    if kakake_is_docker; then
+        return 0
+    fi
     [[ -f "$KAKAKE_WEB_DIST_INDEX" ]]
 }
 
 kakake_web_label() {
-    if kakake_web_built; then
+    if [[ "$(kakake_edition)" == "docker" ]]; then
+        echo "Docker 镜像内置"
+    elif kakake_web_built; then
         echo "Vite packages/web/dist"
     elif [[ -f "$KAKAKE_WEB_NEXT_BUILD_ID" || -f "$KAKAKE_WEB_NEXT_LEGACY" ]]; then
         echo "仅残留 Next.js 产物（需重建为 Vite）"
@@ -8810,8 +8960,23 @@ kakake_key_looks_valid() {
 # 首启明文只出现在启动横幅里，而 mk 把服务端 stdout 重定向进了运行日志，
 # 所以从「本次启动」之后的那段日志里捞一次；捞不到就按「已加密」处理。
 kakake_initial_key_from_log() {
-    [[ -f "$KAKAKE_LOG" ]] || return 0
     local from="" line="" key="" esc=$'\033'
+    # Docker 版日志在容器 stdout（docker logs），不在 mk 的宿主日志文件
+    if kakake_is_docker; then
+        line="$(docker logs --tail 400 "$KAKAKE_DOCKER_NAME" 2>&1 \
+            | sed -E "s/${esc}\[[0-9;]*[A-Za-z]//g" \
+            | grep -F '登录密钥（初始）' | tail -1 || true)"
+        if [[ -z "$line" ]]; then
+            return 0
+        fi
+        key="$(printf '%s\n' "$line" | grep -oE '[A-Za-z0-9_-]{16,32}' | tail -1 || true)"
+        if ! kakake_key_looks_valid "$key"; then
+            return 0
+        fi
+        printf '%s' "$key"
+        return 0
+    fi
+    [[ -f "$KAKAKE_LOG" ]] || return 0
     from="$(grep -n '^===== Kakake start ' "$KAKAKE_LOG" 2>/dev/null | tail -1 | cut -d: -f1 || true)"
     if [[ -n "$from" ]]; then
         line="$(tail -n +"$from" "$KAKAKE_LOG" 2>/dev/null \
@@ -9306,6 +9471,11 @@ kakake_is_running() {
 # 是否有咔咔珂相关进程（用于停止/清理，不代表服务可用）
 kakake_has_process() {
     local pid="" cwd=""
+
+    if kakake_is_docker; then
+        kakake_docker_running
+        return $?
+    fi
 
     if [[ -f "$KAKAKE_PID_FILE" ]]; then
         pid="$(tr -d '[:space:]' < "$KAKAKE_PID_FILE" 2>/dev/null || true)"
@@ -10338,6 +10508,7 @@ kakake_do_install() {
     else
         echo "  [1] 源码版（开发版）— 从 GitHub 拉取源码，需装 Node、可构建 Web"
         echo "  [2] 便携版 — 从 GitHub 拉取便携包，内置 Node、免装免构建"
+        echo "  [3] Docker 版 — 拉取 ghcr.io 镜像运行，内置 Node 24 + sharp，免装 Node、免构建（需 Docker）"
         echo "  [0] 取消"
     fi
     echo
@@ -10436,6 +10607,14 @@ kakake_do_install() {
                     ;;
             esac
             ;;
+        3)
+            if mk_is_termux; then
+                error "Termux 里没有 Docker，请选择 [1] 源码版 喵"
+                return 1
+            fi
+            kakake_do_install_docker
+            return $?
+            ;;
         *)
             warn "无法识别该选项 喵"
             return 1
@@ -10451,6 +10630,10 @@ kakake_do_install() {
         read -r -p "是否重新安装为所选版本? [y/N]: " reinstall
         [[ "$reinstall" =~ ^[Yy]$ ]] || return 0
         kakake_stop || true
+        if kakake_is_docker; then
+            info "移除旧的 Docker 容器 ${KAKAKE_DOCKER_NAME}（data/plugins 会保留迁移） 喵"
+            docker rm -f "$KAKAKE_DOCKER_NAME" >/dev/null 2>&1 || true
+        fi
     fi
 
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
@@ -10612,6 +10795,214 @@ kakake_do_install() {
     fi
 }
 
+# ==================== 咔咔珂 Docker 版安装 / 启停 / 卸载 ====================
+
+kakake_docker_start() {
+    local name="$KAKAKE_DOCKER_NAME" port="" i=0
+    if ! kakake_docker_engine_installed || ! docker_daemon_ok; then
+        error "Docker 守护进程没起来，请先到主菜单「Docker操作」启动 Docker 喵"
+        return 1
+    fi
+    if ! kakake_is_docker; then
+        error "没找到咔咔珂 Docker 容器 (${name})，请重新安装 Docker 版 喵"
+        return 1
+    fi
+    port="$(kakake_get_admin_port)"
+    if kakake_http_alive "$port"; then
+        warn "咔咔珂已在正常运行 (Docker 版) 喵"
+        kakake_show_login_info
+        return 0
+    fi
+    info "正在启动咔咔珂 Docker 容器 ${name} 喵"
+    if kakake_docker_running; then
+        if ! docker restart "$name" >/dev/null 2>&1; then
+            error "重启容器 ${name} 失败，看看: docker logs ${name}"
+            return 1
+        fi
+    else
+        if ! docker start "$name" >/dev/null 2>&1; then
+            error "启动容器 ${name} 失败，看看: docker logs ${name}"
+            return 1
+        fi
+    fi
+    while (( i < 60 )); do
+        if kakake_http_alive "$port"; then
+            kakake_open_admin_port
+            info "咔咔珂启动好啦 (Docker 版 · 后台运行) 喵"
+            kakake_show_login_info
+            info "退出 mk 菜单不会停止咔咔珂，请使用「停止咔咔珂」关闭 喵"
+            return 0
+        fi
+        sleep 2
+        ((i++)) || true
+    done
+    error "等待超时（HTTP :${port} 无响应），看看: docker logs ${name}"
+    docker logs --tail 40 "$name" 2>&1 || true
+    return 1
+}
+
+kakake_docker_stop() {
+    local name="$KAKAKE_DOCKER_NAME"
+    rm -f "$KAKAKE_INIT_KEY_FILE" 2>/dev/null || true
+    if ! kakake_docker_engine_installed; then
+        error "没找到 docker 命令，无法操作容器 ${name} 喵"
+        return 1
+    fi
+    if ! kakake_docker_exists; then
+        info "咔咔珂 Docker 容器不存在，无需停止 喵"
+        return 0
+    fi
+    if kakake_docker_running; then
+        info "正在停止咔咔珂 Docker 容器 ${name} 喵"
+        if ! docker stop "$name" >/dev/null 2>&1; then
+            error "停止容器 ${name} 失败，请执行: docker stop ${name}"
+            return 1
+        fi
+    fi
+    if kakake_docker_running; then
+        error "容器仍在运行，请检查: docker ps"
+        return 1
+    fi
+    info "咔咔珂已经停下来 (Docker 容器 ${name}) 喵"
+    return 0
+}
+
+kakake_do_uninstall_docker() {
+    title "卸载咔咔珂 (Docker 版)"
+    local confirm="" purge="" admin_port=""
+    admin_port="$(kakake_get_admin_port)"
+    echo "  将删除容器 ${KAKAKE_DOCKER_NAME}（镜像保留）"
+    echo "  数据目录 ${KAKAKE_HOME} 默认保留，data/、plugins/ 等不会丢"
+    echo
+    read -r -p "确认卸载咔咔珂 Docker 版容器? [y/N]: " confirm
+    [[ "$confirm" =~ ^[Yy]$ ]] || {
+        info "已取消卸载 喵"
+        return 0
+    }
+    if kakake_docker_engine_installed && kakake_docker_exists; then
+        docker rm -f "$KAKAKE_DOCKER_NAME" >/dev/null 2>&1 || true
+    fi
+    if [[ -d "$KAKAKE_HOME" ]]; then
+        read -r -p "是否同时删除数据目录 ${KAKAKE_HOME}（data/plugins 等）? [y/N]: " purge || purge=""
+        if [[ "$purge" =~ ^[Yy]$ ]]; then
+            rm -rf "$KAKAKE_HOME"
+            info "数据目录已删除 喵"
+        else
+            info "数据目录已保留: ${KAKAKE_HOME}（重新安装 Docker 版会自动复用） 喵"
+        fi
+    fi
+    rm -f "$KAKAKE_LOG" "$KAKAKE_PID_FILE" "$KAKAKE_INSTALL_LOG" "$KAKAKE_INIT_KEY_FILE" 2>/dev/null || true
+    if ! kakake_port_listening "$admin_port"; then
+        napcat_firewall_close_port "$admin_port" || true
+    fi
+    info "咔咔珂 Docker 容器已删除 喵"
+}
+
+kakake_do_install_docker() {
+    require_root || return 1
+    local image="$KAKAKE_DOCKER_IMAGE" name="$KAKAKE_DOCKER_NAME"
+    local port="" reinstall="" i=0 had_docker=0
+
+    title "安装咔咔珂（Docker 版）"
+    if mk_is_termux; then
+        error "Termux 里没有 Docker，请选源码版 喵"
+        return 1
+    fi
+    if ! kakake_docker_engine_installed; then
+        error "没找到 docker，请先到主菜单「Docker操作」安装 Docker 喵"
+        return 1
+    fi
+    if ! docker_daemon_ok; then
+        error "Docker 守护进程没起来，请先到主菜单「Docker操作」启动服务 喵"
+        return 1
+    fi
+
+    echo "  镜像: ${image}"
+    echo "  容器名: ${name}"
+    echo "  数据目录: ${KAKAKE_HOME}"
+    echo "  镜像内置 Node 24 + sharp；自动挂载 data/plugins/plugins_two/config/log 并发布端口"
+    echo
+
+    if kakake_is_docker; then
+        had_docker=1
+    fi
+    if kakake_is_installed; then
+        warn "小MK发现咔咔珂已装好 ($(kakake_edition_label)) 喵"
+        info "安装 Docker 版会先停掉旧版本，data/ 与 plugins/ 保留 喵"
+        read -r -p "是否继续安装为 Docker 版? [y/N]: " reinstall
+        [[ "$reinstall" =~ ^[Yy]$ ]] || {
+            info "已取消安装 喵"
+            return 0
+        }
+        kakake_stop || true
+        sleep 1
+    fi
+
+    mkdir -p "$KAKAKE_HOME/data" "$KAKAKE_HOME/plugins" "$KAKAKE_HOME/plugins_two" \
+        "$KAKAKE_HOME/config" "$KAKAKE_HOME/log" "$LOG_DIR" \
+        || { error "创建数据目录失败: ${KAKAKE_HOME}"; return 1; }
+    # 已存在 Docker 版：先把旧容器里的数据（命名卷 / 其它 bind mount / 容器层）
+    # 复制到宿主数据目录，再重建容器；旧容器和旧卷在复制失败时都保留。
+    if [[ "$had_docker" -eq 1 ]] && kakake_docker_exists; then
+        if ! kakake_docker_migrate_data_to_host "$name"; then
+            error "迁移旧容器数据失败，已中止安装（旧容器保留，数据未动） 喵"
+            return 1
+        fi
+    fi
+    # 容器内以 node(1000:1000) 运行，bind mount 目录需要对应属主
+    chown -R 1000:1000 "$KAKAKE_HOME/data" "$KAKAKE_HOME/plugins" "$KAKAKE_HOME/plugins_two" \
+        "$KAKAKE_HOME/config" "$KAKAKE_HOME/log" 2>/dev/null \
+        || warn "设置数据目录属主为 1000:1000 失败，容器内 node 用户可能写不进数据目录 喵"
+
+    port="$(kakake_get_admin_port)"
+    : > "$KAKAKE_INSTALL_LOG"
+    info "正在拉取镜像 ${image}（第一次会慢一些） 喵"
+    if ! docker pull "$image" >> "$KAKAKE_INSTALL_LOG" 2>&1; then
+        error "镜像拉取失败，详见: ${KAKAKE_INSTALL_LOG}"
+        tail -n 15 "$KAKAKE_INSTALL_LOG" 2>/dev/null || true
+        return 1
+    fi
+
+    if kakake_docker_exists; then
+        if ! kakake_docker_is_ours; then
+            error "已有同名容器 ${name} 但不是咔咔珂的，请设置 KAKAKE_DOCKER_NAME 换个名字或先处理该容器 喵"
+            return 1
+        fi
+        info "移除旧咔咔珂容器 ${name}（数据目录保留） 喵"
+        docker rm -f "$name" >/dev/null 2>&1 || {
+            error "删除旧容器 ${name} 失败"
+            return 1
+        }
+    fi
+
+    rm -f "$KAKAKE_INIT_KEY_FILE" 2>/dev/null || true
+    info "正在创建并启动容器 ${name}（端口 ${port}） 喵"
+    if ! kakake_docker_run_container "$KAKAKE_HOME" "$image" "$name" "$port" >> "$KAKAKE_INSTALL_LOG" 2>&1; then
+        error "创建/启动容器失败，详见: ${KAKAKE_INSTALL_LOG}"
+        tail -n 15 "$KAKAKE_INSTALL_LOG" 2>/dev/null || true
+        return 1
+    fi
+
+    while (( i < 60 )); do
+        if kakake_http_alive "$port"; then
+            break
+        fi
+        sleep 2
+        ((i++)) || true
+    done
+    if ! kakake_http_alive "$port"; then
+        error "容器已创建，但等待 120 秒后 HTTP :${port} 仍无响应"
+        docker logs --tail 40 "$name" 2>&1 || true
+        return 1
+    fi
+
+    kakake_open_admin_port
+    info "咔咔珂 Docker 版装好并已启动 (容器: ${name}) 喵"
+    kakake_show_login_info
+    echo "  容器日志: docker logs -f ${name}"
+    echo "  升级: 在菜单 [2] 重新选择 Docker 版即可（会拉取最新镜像，数据保留）"
+}
+
 kakake_start_panel_cursor_up() {
     local i=0
     for ((i=0; i<KAKAKE_START_PANEL_LINES; i++)); do
@@ -10645,6 +11036,11 @@ kakake_start() {
     if ! kakake_is_installed; then
         error "咔咔珂还没装，请先安装咔咔珂"
         return 1
+    fi
+
+    if kakake_is_docker; then
+        kakake_docker_start
+        return $?
     fi
 
     node_bin="$(kakake_resolve_node_bin 2>/dev/null || true)"
@@ -10816,6 +11212,11 @@ KAKRUNEOF
 
 kakake_stop() {
     local pid="" port="" p=""
+
+    if kakake_is_docker; then
+        kakake_docker_stop
+        return $?
+    fi
 
     port="$(kakake_get_admin_port)"
     rm -f "$KAKAKE_INIT_KEY_FILE" 2>/dev/null || true
@@ -10997,7 +11398,16 @@ kakake_show_login_info() {
             warn "尚未生成 ${KAKAKE_AUTH_KEY_FILE}，请先成功启动一次框架 喵"
         fi
     fi
-    if kakake_node_installed; then
+    if [[ "$(kakake_edition)" == "docker" ]]; then
+        local cnode=""
+        if kakake_docker_running; then
+            cnode="$(docker exec "$KAKAKE_DOCKER_NAME" node -v 2>/dev/null | head -1 || true)"
+        fi
+        echo "  Docker 容器: ${KAKAKE_DOCKER_NAME} [$(kakake_docker_status_text)]"
+        if [[ -n "$cnode" ]]; then
+            echo "  Node 版本: ${cnode} (Docker 镜像内置)"
+        fi
+    elif kakake_node_installed; then
         echo "  Node 版本: $(kakake_get_node_version || echo 未知) ($(kakake_node_source_label))"
     fi
     if kakake_web_built; then
@@ -11063,6 +11473,10 @@ kakake_reset_login_key() {
 }
 
 kakake_do_uninstall() {
+    if kakake_is_docker; then
+        kakake_do_uninstall_docker
+        return $?
+    fi
     title "卸载咔咔珂"
     echo "  将删除 ${KAKAKE_HOME} 及运行状态"
     echo
@@ -11747,12 +12161,15 @@ kakake_autostart_relink() {
 
 menu_kakake_dir() {
     local cur="$KAKAKE_HOME"
-    local choice="" new="" ans="" moved=0
+    local choice="" new="" ans="" moved=0 was_docker=0
 
     while true; do
         title "咔咔珂安装目录"
         show_nav_hint
         echo "  当前: ${cur}"
+        if kakake_is_docker; then
+            echo "  当前形态: Docker 版（容器 ${KAKAKE_DOCKER_NAME} 以 bind mount 挂载 ${cur}）"
+        fi
         if [[ -n "$KAKAKE_HOME_FROM_ENV" ]]; then
             echo "  来源: 环境变量 KAKAKE_HOME（优先级最高）"
         elif [[ -f "$KAKAKE_HOME_CFG" ]]; then
@@ -11763,6 +12180,9 @@ menu_kakake_dir() {
         echo
         echo "  kakake 是绿色便携的：data/、plugins/、log/ 都在安装目录内，"
         echo "  换目录等于整体搬家，放到数据盘就不必占系统盘了。"
+        if kakake_is_docker; then
+            echo "  Docker 版搬家后需要移除旧容器，并到菜单 [2] 重新安装 Docker 版按新目录重建容器。"
+        fi
         echo
         echo "  [2] 修改安装目录"
         if [[ -f "$KAKAKE_HOME_CFG" ]]; then
@@ -11819,6 +12239,10 @@ menu_kakake_dir() {
                     echo "  只改目录不会自动搬家，旧的 data/ 与 plugins/ 会留在原处。"
                     read -r -p "  是否把整个目录迁移过去? [y/N]: " ans
                     if [[ "$ans" =~ ^[Yy]$ ]]; then
+                        was_docker=0
+                        if kakake_is_docker; then
+                            was_docker=1
+                        fi
                         info "先停止正在运行的咔咔珂…"
                         kakake_stop >/dev/null 2>&1 || true
                         if ! mkdir -p "$(dirname "$new")" 2>/dev/null; then
@@ -11843,6 +12267,10 @@ menu_kakake_dir() {
                         moved=1
                         # 自启配置里写的是搬家前的绝对路径，不改写就会一直指向已搬走的旧目录
                         kakake_autostart_relink "$cur" "$new"
+                        if [[ "$was_docker" -eq 1 ]]; then
+                            docker rm -f "$KAKAKE_DOCKER_NAME" >/dev/null 2>&1 || true
+                            info "已移除旧的 Docker 容器；到菜单 [2] 重新选择 Docker 版，会按新目录重建容器（数据已迁到 ${new}） 喵"
+                        fi
                     fi
                 fi
 
@@ -11880,8 +12308,8 @@ menu_kakake() {
     while true; do
         title "咔咔珂配置 (mk ${MK_VERSION})"
         show_nav_hint
-        echo "  [2] 安装咔咔珂"
-        echo "  [3] 安装 Node.js"
+        echo "  [2] 安装咔咔珂（源码 / 便携 / Docker）"
+        echo "  [3] 安装 Node.js（Docker 版无需）"
         echo "  [4] 卸载 Node.js"
         echo "  [5] 启动咔咔珂"
         echo "  [6] 停止咔咔珂"
@@ -11909,17 +12337,24 @@ menu_kakake() {
         if kakake_is_installed; then
             echo -e "  ${GREEN}* 安装方式: $(kakake_edition_label)${NC}"
         fi
-        if [[ -n "$node_bin" ]]; then
-            echo -e "  ${GREEN}* Node.js ${kakake_node_ver} (${node_src})${NC}"
+        if kakake_is_docker; then
+            echo -e "  ${CYAN}* Docker 容器: ${KAKAKE_DOCKER_NAME} [$(kakake_docker_status_text)]${NC}"
+            echo -e "  ${CYAN}* Docker 镜像: $(kakake_docker_image_of 2>/dev/null || echo 未知)${NC}"
         else
-            echo -e "  ${YELLOW}* Node.js 还没装${NC}"
-            if kakake_is_portable; then
-                echo -e "  ${YELLOW}  → 便携版应自带 runtime/bin/node，帮忙检查一下目录完整性${NC}"
+            if [[ -n "$node_bin" ]]; then
+                echo -e "  ${GREEN}* Node.js ${kakake_node_ver} (${node_src})${NC}"
+            else
+                echo -e "  ${YELLOW}* Node.js 还没装${NC}"
+                if kakake_is_portable; then
+                    echo -e "  ${YELLOW}  → 便携版应自带 runtime/bin/node，帮忙检查一下目录完整性${NC}"
+                fi
             fi
         fi
         if kakake_is_installed; then
             port="$(kakake_get_admin_port)"
-            if kakake_web_built; then
+            if [[ "$(kakake_edition)" == "docker" ]]; then
+                echo -e "  ${GREEN}* Web UI 镜像内置 · 端口 ${port}${NC}"
+            elif kakake_web_built; then
                 echo -e "  ${GREEN}* Web UI 已构建 · 端口 ${port}${NC}"
             else
                 echo -e "  ${YELLOW}* Web UI 未构建 · 端口 ${port}${NC}"
@@ -11960,7 +12395,10 @@ menu_kakake() {
                ;;
             9) kakake_show_login_info; press_enter ;;
             10)
-                if kakake_is_portable; then
+                if kakake_is_docker; then
+                    info "Docker 版的 Web UI 已内置在镜像里，无需在宿机构建 喵"
+                    info "升级请在 [2] 重新安装 Docker 版（会拉取最新镜像，数据保留） 喵"
+                elif kakake_is_portable; then
                     warn "便携版 Web UI 已随包提供，无需/无法在此重建 喵"
                     if kakake_web_built; then
                         info "当前 dist 正常: ${KAKAKE_WEB_DIST_INDEX} 喵"
@@ -14932,6 +15370,13 @@ autostart_toggle_napcat() {
 }
 
 autostart_toggle_kakake() {
+    if kakake_is_docker; then
+        info "Docker 版由容器的 --restart unless-stopped 随 Docker 服务自动拉起，无需额外的 systemd 自启 喵"
+        if ! kakake_docker_running; then
+            info "当前容器是停止状态；到咔咔珂菜单 [5] 启动一次即可 喵"
+        fi
+        return 0
+    fi
     if autostart_kakake_enabled; then
         autostart_kakake_disable
         info "咔咔珂开机自启已关闭 喵"
