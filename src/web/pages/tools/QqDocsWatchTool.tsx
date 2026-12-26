@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  AlertTriangle, BookOpen, ExternalLink, Loader2, Minus, PencilLine, Plus, RefreshCw,
+  AlertTriangle, BookOpen, ChevronDown, ExternalLink, History, Loader2, Minus, PencilLine, Plus, RefreshCw,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -210,7 +210,7 @@ function SummaryStat({ label, value, tone }: { label: string; value: number; ton
   );
 }
 
-function DocsReportView({ report }: { report: QqDocsReport }) {
+function DocsReportView({ report, historyCount = 0 }: { report: QqDocsReport; historyCount?: number }) {
   const t = useT();
   const { summary } = report;
 
@@ -252,9 +252,14 @@ function DocsReportView({ report }: { report: QqDocsReport }) {
       </div>
 
       {changedCount === 0 ? (
-        <div className="kk-glass flex items-center gap-2 rounded-2xl border border-teal-300/50 bg-teal-500/10 p-4 text-sm text-teal-900">
-          <BookOpen className="h-4 w-4 shrink-0 text-teal-700" />
-          {t('tools.qqDocsNoChanges')}
+        <div className="kk-glass flex flex-col gap-1 rounded-2xl border border-teal-300/50 bg-teal-500/10 p-4 text-sm text-teal-900">
+          <div className="flex items-center gap-2">
+            <BookOpen className="h-4 w-4 shrink-0 text-teal-700" />
+            {t('tools.qqDocsNoChanges')}
+          </div>
+          {historyCount > 0 ? (
+            <p className="pl-6 text-[11px] leading-relaxed text-teal-800/80">{t('tools.qqDocsHistoryKeptHint')}</p>
+          ) : null}
         </div>
       ) : null}
 
@@ -293,6 +298,56 @@ function DocsReportView({ report }: { report: QqDocsReport }) {
         </section>
       ) : null}
     </div>
+  );
+}
+
+function HistorySection({ history }: { history: QqDocsReport[] }) {
+  const t = useT();
+  const [openAt, setOpenAt] = useState<number | null>(null);
+  if (history.length === 0) return null;
+  return (
+    <section className="kk-glass flex flex-col gap-2 rounded-2xl border border-white/40 p-3.5">
+      <div className="flex items-start gap-2">
+        <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+        <div className="min-w-0">
+          <h3 className="text-xs font-semibold text-slate-700">{t('tools.qqDocsHistoryTitle', { n: history.length })}</h3>
+          <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">{t('tools.qqDocsHistoryHint')}</p>
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {history.map((entry, i) => {
+          const open = openAt === i;
+          const s = entry.summary;
+          return (
+            <div key={entry.scannedAt} className="rounded-xl border border-white/30 bg-white/15">
+              <button
+                type="button"
+                onClick={() => setOpenAt(open ? null : i)}
+                aria-expanded={open}
+                className="flex w-full cursor-pointer items-center gap-2 p-2.5 text-left transition-colors hover:bg-white/20"
+              >
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-600">{formatTime(entry.scannedAt)}</span>
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                  {s.added ? <span className="rounded-full bg-teal-500/15 px-1.5 py-0.5 text-teal-800">+{s.added} 页</span> : null}
+                  {s.removed ? <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-rose-700">-{s.removed} 页</span> : null}
+                  {s.changed ? <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-amber-800">~{s.changed} 页</span> : null}
+                  {s.failed ? <span className="rounded-full bg-rose-500/10 px-1.5 py-0.5 text-rose-700">{t('tools.qqDocsSummaryFailed')} {s.failed}</span> : null}
+                </span>
+                <span className="shrink-0 text-[10px] text-slate-400">
+                  {open ? t('tools.qqDocsHistoryCollapse') : t('tools.qqDocsHistoryExpand')}
+                </span>
+                <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform', open && 'rotate-180')} />
+              </button>
+              {open ? (
+                <div className="border-t border-white/25 p-3">
+                  <DocsReportView report={entry} />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -355,7 +410,7 @@ export default function QqDocsWatchTool() {
   const pct = job && job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-2 no-scrollbar">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 pb-4">
       <div className="kk-glass flex flex-col gap-3 rounded-2xl border border-white/40 p-4 sm:p-5">
         <div className="flex items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-500/15 text-teal-700 ring-1 ring-teal-500/20">
@@ -434,13 +489,18 @@ export default function QqDocsWatchTool() {
           <span className="break-all">{loadError}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>{t('open-platform.refetch')}</Button>
         </div>
-      ) : report ? (
-        <DocsReportView report={report} />
       ) : (
-        <div className="kk-glass flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/45 px-4 py-10 text-center">
-          <BookOpen className="h-7 w-7 text-slate-300" />
-          <p className="max-w-lg text-xs leading-relaxed text-slate-500">{t('tools.qqDocsNoReport')}</p>
-          <p className="max-w-lg text-[11px] leading-relaxed text-slate-400">{t('tools.qqDocsFirstBaselineHint')}</p>
+        <div className="flex flex-col gap-4">
+          {report ? (
+            <DocsReportView report={report} historyCount={state?.history.length ?? 0} />
+          ) : (
+            <div className="kk-glass flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/45 px-4 py-10 text-center">
+              <BookOpen className="h-7 w-7 text-slate-300" />
+              <p className="max-w-lg text-xs leading-relaxed text-slate-500">{t('tools.qqDocsNoReport')}</p>
+              <p className="max-w-lg text-[11px] leading-relaxed text-slate-400">{t('tools.qqDocsFirstBaselineHint')}</p>
+            </div>
+          )}
+          <HistorySection history={state?.history ?? []} />
         </div>
       )}
     </div>

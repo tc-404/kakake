@@ -397,6 +397,11 @@ const toolsMessages = {
   'tools.qqDocsDuration': { zh: '耗时 {s} 秒', en: 'Took {s}s' },
   'tools.qqDocsNoTitle': { zh: '（无标题）', en: '(untitled)' },
   'tools.qqDocsAutoRefresh': { zh: '检测进行中，完成后会自动刷新结果', en: 'Check in progress; results refresh automatically when done' },
+  'tools.qqDocsHistoryTitle': { zh: '历史变更记录（{n}）', en: 'Change history ({n})' },
+  'tools.qqDocsHistoryHint': { zh: '检测到变更时自动归档；之后重复点「开始检测」即使当次无变化，也不会覆盖或丢失这些记录。', en: 'Runs with changes are archived automatically; re-running a check never erases earlier change details, even when the latest run finds nothing.' },
+  'tools.qqDocsHistoryExpand': { zh: '查看明细', en: 'View details' },
+  'tools.qqDocsHistoryCollapse': { zh: '收起明细', en: 'Hide details' },
+  'tools.qqDocsHistoryKeptHint': { zh: '本次检测没有变化；此前检测到的变更记录保留在下方历史变更记录中。', en: 'This run found no changes; earlier changes are kept in the change history below.' },
 
   // ───────── JSON/XML 格式化与校验 ─────────
   'tools.jsonxmlPlaceholder': { zh: '粘贴 JSON 或 XML 文本，或选择文件…', en: 'Paste JSON or XML text, or choose a file…' },

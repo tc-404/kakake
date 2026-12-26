@@ -241,7 +241,7 @@ function highlightJson(value: unknown, indent = 0): ReactNode {
     return <span className="text-emerald-600">{value}</span>;
   }
   if (typeof value === 'string') {
-    return <span className="text-sky-600">&quot;{value}&quot;</span>;
+    return <span className="text-sky-600">{JSON.stringify(value)}</span>;
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return '[]';
@@ -266,7 +266,7 @@ function highlightJson(value: unknown, indent = 0): ReactNode {
         {'{\n'}
         {entries.map(([k, v], i) => (
           <span key={k}>
-            {pad}  <span className="text-rose-600">&quot;{k}&quot;</span>
+            {pad}  <span className="text-rose-600">{JSON.stringify(k)}</span>
             {': '}
             {highlightJson(v, indent + 1)}
             {i < entries.length - 1 ? ',\n' : '\n'}
@@ -1088,7 +1088,6 @@ export default function LogsPage() {
         entry={selected}
         open={!!selected}
         onOpenChange={(v) => !v && setSelected(null)}
-        onCopyAll={copyAllVisible}
       />
 
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
@@ -1223,12 +1222,10 @@ function LogDetailPanel({
   entry,
   open,
   onOpenChange,
-  onCopyAll,
 }: {
   entry: UiLog | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCopyAll: () => void;
 }) {
   const t = useT();
   const isMobile = useIsMobile();
@@ -1242,6 +1239,17 @@ function LogDetailPanel({
     if (!entry) return;
     void copyToClipboard(entryPlainText(entry, t)).then((ok) => {
       if (ok) toast.success(t('logs.copiedContent'));
+      else toast.error(t('logs.copyFailed'));
+    });
+  };
+
+  // 只复制日志原文：有 detail 时只复制 detail 原文（如上报事件的原始 JSON），
+  // 不带 message 里后端拼出来的摘要（时间、级别、来源、事件中文描述等）
+  const copyBody = () => {
+    if (!entry) return;
+    const raw = entry.detail?.trim() || entry.message || '';
+    void copyToClipboard(raw || '(empty)').then((ok) => {
+      if (ok) toast.success(t('logs.copiedRaw'));
       else toast.error(t('logs.copyFailed'));
     });
   };
@@ -1285,9 +1293,9 @@ function LogDetailPanel({
               )}
             </div>
 
-            <div className="flex w-full items-stretch justify-center gap-2">
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-stretch sm:justify-center">
               <Button
-                className="h-10 min-w-0 flex-1 basis-0 justify-center"
+                className="h-10 w-full min-w-0 justify-center sm:flex-1 sm:basis-0"
                 onClick={copyThis}
               >
                 <Copy className="h-4 w-4 shrink-0" />
@@ -1295,11 +1303,11 @@ function LogDetailPanel({
               </Button>
               <Button
                 variant="outline"
-                className="h-10 min-w-0 flex-1 basis-0 justify-center"
-                onClick={onCopyAll}
+                className="h-10 w-full min-w-0 justify-center sm:flex-1 sm:basis-0"
+                onClick={copyBody}
               >
                 <Copy className="h-4 w-4 shrink-0" />
-                <span className="truncate">{t('logs.copyAll')}</span>
+                <span className="truncate">{t('logs.copyRaw')}</span>
               </Button>
             </div>
           </div>

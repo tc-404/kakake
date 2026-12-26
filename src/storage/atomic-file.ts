@@ -166,11 +166,12 @@ export function hardenSensitiveFilePermissions(dataDir: string): { fixed: string
     }
   }
 
+  // 日志只报数量，不列举具体文件名：敏感文件清单本身不应写进可查看 / 分享的日志里
   if (fixed.length > 0) {
-    log.info(`已收紧敏感文件权限（0o600）：${fixed.join('、')}`);
+    log.info(`已自动加固本机数据文件的访问权限（${fixed.length} 项，仅当前系统账号可读写）`);
   }
   if (failed.length > 0) {
-    log.warn(`部分敏感文件权限收紧失败：${failed.join('；')}`);
+    log.warn(`部分数据文件权限加固失败（${failed.length} 项），不影响框架运行；如使用多用户服务器，请手动检查数据目录权限`);
   }
   return { fixed, failed };
 }

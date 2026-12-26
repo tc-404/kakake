@@ -4,6 +4,7 @@ import type { LogCategory, LogEntry } from './log-store.js';
 import { PATHS } from '../paths.js';
 import { formatLocalDate } from './log-time.js';
 import { resolveLogLayout } from './log-layout.js';
+import { serializeDetail } from './log-format.js';
 
 const SYSTEM_FILE = 'system.log';
 const HEALTH_INTERVAL_MS = 200;
@@ -150,8 +151,10 @@ export function writeLogToFile(entry: LogEntry): void {
     const line = entry.message ? `${prefix}${entry.message}` : prefix.trim();
     // 兜底上限：即使某个调用点绕过 serializeDetail 直接塞大对象，单行也不会再把日志撑到几百 MB
     const rawDetail = entry.detail?.trim();
+    // 兜底上限：即使某个调用点绕过 serializeDetail 直接塞大对象，单行也不会再把日志撑到几百 MB。
+    // 超限时复用 serializeDetail 的结构化裁剪，JSON 详情仍保持合法可解析，不再从中间硬切。
     const detail = rawDetail && rawDetail.length > 4096
-      ? `${rawDetail.slice(0, 4096)}…[已截断 ${rawDetail.length - 4096} 字符]`
+      ? serializeDetail(rawDetail, 4096)
       : rawDetail;
     w.write(detail ? `[${time}] [${levelTag}] ${line} | ${detail}\n` : `[${time}] [${levelTag}] ${line}\n`);
   } catch {

@@ -25,13 +25,17 @@ const SITEMAP_URL = 'https://bot.q.qq.com/wiki/sitemap.xml';
 const WATCH_DIR = path.join(PATHS.data, 'qq-docs-watch');
 const SNAPSHOT_FILE = path.join(WATCH_DIR, 'snapshot.json');
 const REPORT_FILE = path.join(WATCH_DIR, 'last-report.json');
+const HISTORY_FILE = path.join(WATCH_DIR, 'history.json');
 const META_FILE = path.join(WATCH_DIR, 'meta.json');
 
 const FETCH_CONCURRENCY = 5;
 const FETCH_TIMEOUT_MS = 20_000;
 const FETCH_RETRIES = 2;
 const MAX_SECTION_REPORT_LINES = 160;
-const MAX_TOTAL_REPORT_LINES = 1200;
+/** 单个变更页面报告中新增/删除行的总预算（注意是「每页」预算，不是整份报告） */
+const MAX_PAGE_REPORT_LINES = 1200;
+/** 历史变更记录最多保留的条数（只归档有变更的检测结果） */
+const MAX_HISTORY_ENTRIES = 30;
 const MAX_REPORT_LINE_CHARS = 2000;
 const MAX_CHANGED_PAGE_DETAILS = 60;
 const MAX_DISCOVERED_PAGES = 2000;
@@ -102,6 +106,12 @@ export interface DocsPageRef {
   url: string;
   title: string;
   sectionCount?: number;
+}
+
+export interface DocsHistoryFile {
+  version: 1;
+  /** 按时间倒序，只包含有变更的检测报告 */
+  entries: DocsReport[];
 }
 
 export interface DocsReport {
@@ -578,7 +588,7 @@ export function diffLines(oldLines: string[], newLines: string[]): { added: stri
  * 只按「级别+标题」匹配时，文档里大量重复的「示例」「请求参数」会按出现顺序硬配，
  * 一旦中间插入/删除一个同名章节，后面全部错位；带上父级路径后各归其位。
  */
-export function sectionIdentity(sections: DocSection[]): Array<{ key: string; path: string }> {
+export function sectionIdentity(sections: DocSection[]): Array<{ key: string; base: string; path: string }> {
   const stack: Array<{ level: number; heading: string }> = [];
   const used = new Map<string, number>();
   return sections.map((s) => {
@@ -589,8 +599,60 @@ export function sectionIdentity(sections: DocSection[]): Array<{ key: string; pa
     const occ = (used.get(base) || 0) + 1;
     used.set(base, occ);
     if (level > 0) stack.push({ level, heading: s.heading });
-    return { key: occ > 1 ? `${base}#${occ}` : base, path };
+    return { key: occ > 1 ? `${base}#${occ}` : base, base, path };
   });
+}
+
+/** 行集合相似度（Jaccard）；用于同名重复章节按内容配对，而不是死板按出现顺序 */
+function linesSimilarity(a: string[], b: string[]): number {
+  if (a.length === 0 && b.length === 0) return 1;
+  if (a.length === 0 || b.length === 0) return 0;
+  const setA = new Set(a);
+  const setB = new Set(b);
+  let both = 0;
+  for (const line of setA) if (setB.has(line)) both += 1;
+  const union = setA.size + setB.size - both;
+  return union === 0 ? 1 : both / union;
+}
+
+/**
+ * 同一身份（同父级、同级、同标题）下的章节配对：
+ * - 先按行内容相似度贪心匹配（内容相同的优先成对）
+ * - 剩下没配上的按出现顺序两两配对（视为章节被改写，报 changed 而不是删除+新增）
+ * - 多出来的旧章节记为删除，多出来的新章节记为新增
+ * 这样删掉/插入同名兄弟章节时，后面的同名章节会按内容认回原位，不会整体错位成「删一节+加一节」。
+ */
+export function matchSectionGroup(
+  oldLines: string[][],
+  newLines: string[][],
+): Array<[newIndex: number, oldIndex: number]> {
+  const n = oldLines.length;
+  const m = newLines.length;
+  const pairs: Array<[number, number]> = [];
+  if (n === 0 || m === 0) return pairs;
+  const usedOld = new Array<boolean>(n).fill(false);
+  const usedNew = new Array<boolean>(m).fill(false);
+  const candidates: Array<{ ni: number; oi: number; score: number; dist: number }> = [];
+  for (let ni = 0; ni < m; ni += 1) {
+    for (let oi = 0; oi < n; oi += 1) {
+      const score = linesSimilarity(oldLines[oi], newLines[ni]);
+      if (score > 0) candidates.push({ ni, oi, score, dist: Math.abs(ni - oi) });
+    }
+  }
+  candidates.sort((x, y) => (y.score - x.score) || (x.dist - y.dist) || (x.ni - y.ni) || (x.oi - y.oi));
+  for (const c of candidates) {
+    if (usedNew[c.ni] || usedOld[c.oi]) continue;
+    usedNew[c.ni] = true;
+    usedOld[c.oi] = true;
+    pairs.push([c.ni, c.oi]);
+  }
+  const restNew: number[] = [];
+  const restOld: number[] = [];
+  for (let ni = 0; ni < m; ni += 1) if (!usedNew[ni]) restNew.push(ni);
+  for (let oi = 0; oi < n; oi += 1) if (!usedOld[oi]) restOld.push(oi);
+  const zip = Math.min(restNew.length, restOld.length);
+  for (let k = 0; k < zip; k += 1) pairs.push([restNew[k], restOld[k]]);
+  return pairs;
 }
 
 export function diffPageSections(oldSections: DocSection[], newSections: DocSection[]): {
@@ -610,20 +672,49 @@ export function diffPageSections(oldSections: DocSection[], newSections: DocSect
     budget.left = 0;
     return { lines: lines.slice(0, limit).map(clip), truncated: true };
   };
-  const budget = { left: MAX_TOTAL_REPORT_LINES };
+  const budget = { left: MAX_PAGE_REPORT_LINES };
 
   const oldIds = sectionIdentity(oldSections);
   const newIds = sectionIdentity(newSections);
-  const oldMap = new Map<string, { section: DocSection; path: string }>();
-  oldSections.forEach((section, i) => oldMap.set(oldIds[i].key, { section, path: oldIds[i].path }));
+  const oldGroups = new Map<string, Array<{ section: DocSection; order: number }>>();
+  const newGroups = new Map<string, Array<{ section: DocSection; order: number }>>();
+  oldSections.forEach((section, i) => {
+    const base = oldIds[i].base;
+    const list = oldGroups.get(base);
+    if (list) list.push({ section, order: i });
+    else oldGroups.set(base, [{ section, order: i }]);
+  });
+  newSections.forEach((section, i) => {
+    const base = newIds[i].base;
+    const list = newGroups.get(base);
+    if (list) list.push({ section, order: i });
+    else newGroups.set(base, [{ section, order: i }]);
+  });
+
+  // newIndex -> oldIndex
+  const matchMap = new Map<number, number>();
+  const matchedOld = new Set<number>();
+  for (const [base, newList] of newGroups) {
+    const oldList = oldGroups.get(base) || [];
+    if (oldList.length === 0) continue;
+    const pairs = matchSectionGroup(
+      oldList.map((e) => e.section.lines),
+      newList.map((e) => e.section.lines),
+    );
+    for (const [ni, oi] of pairs) {
+      matchMap.set(newList[ni].order, oldList[oi].order);
+      matchedOld.add(oldList[oi].order);
+    }
+  }
+
   const addedSections: AddedSectionReport[] = [];
   const removedSections: AddedSectionReport[] = [];
   const changedSections: ChangedSectionReport[] = [];
 
   newSections.forEach((next, i) => {
     const id = newIds[i];
-    const matched = oldMap.get(id.key);
-    if (!matched) {
+    const oldIndex = matchMap.get(i);
+    if (oldIndex === undefined) {
       const capped = capLines(next.lines, budget);
       addedSections.push({
         level: next.level,
@@ -634,8 +725,7 @@ export function diffPageSections(oldSections: DocSection[], newSections: DocSect
       });
       return;
     }
-    oldMap.delete(id.key);
-    const prev = matched.section;
+    const prev = oldSections[oldIndex];
     const d = diffLines(prev.lines, next.lines);
     if (d.added.length === 0 && d.removed.length === 0) return;
     const addedCap = capLines(d.added, budget);
@@ -649,16 +739,17 @@ export function diffPageSections(oldSections: DocSection[], newSections: DocSect
       ...(addedCap.truncated || removedCap.truncated ? { truncatedLines: true } : {}),
     });
   });
-  for (const { section: s, path: parentPath } of oldMap.values()) {
+  oldSections.forEach((s, i) => {
+    if (matchedOld.has(i)) return;
     const capped = capLines(s.lines, budget);
     removedSections.push({
       level: s.level,
       heading: s.heading,
-      ...(parentPath ? { path: parentPath } : {}),
+      ...(oldIds[i].path ? { path: oldIds[i].path } : {}),
       lines: capped.lines,
       ...(capped.truncated ? { truncatedLines: true } : {}),
     });
-  }
+  });
   return { addedSections, removedSections, changedSections };
 }
 
@@ -742,6 +833,15 @@ export function isSitemapShrinkSuspicious(prevCount: number, sitemapCount: numbe
   return prevCount >= 20 && sitemapCount < prevCount * 0.5;
 }
 
+/**
+ * 大面积「下线」保护：若一次扫描把超过一半的原有页面判成 404/重定向，
+ * 更可能是整站被临时重定向或站点故障，而不是官方真删了一半文档。
+ * 这种情况下中止本次检测、保留旧快照，避免把快照清空。
+ */
+export function isRemovalWaveSuspicious(prevCount: number, removedCount: number): boolean {
+  return prevCount >= 20 && removedCount > prevCount * 0.5;
+}
+
 export async function discoverDocsUrls(): Promise<string[]> {
   const { status, text } = await fetchText(SITEMAP_URL, 30_000);
   if (status < 200 || status >= 300) throw new Error(`sitemap 请求失败（HTTP ${status}）`);
@@ -778,8 +878,62 @@ function readMeta(): DocsMeta | null {
   return readJsonSafe<DocsMeta | null>(META_FILE, null, { label: 'qq-docs-watch/meta.json' });
 }
 
+function isValidReport(r: unknown): r is DocsReport {
+  if (!r || typeof r !== 'object') return false;
+  const o = r as Partial<DocsReport>;
+  if (typeof o.scannedAt !== 'number' || !o.summary || typeof o.summary !== 'object') return false;
+  return Array.isArray(o.addedPages) && Array.isArray(o.removedPages)
+    && Array.isArray(o.changedPages) && Array.isArray(o.failedPages)
+    && typeof o.summary.added === 'number' && typeof o.summary.removed === 'number'
+    && typeof o.summary.changed === 'number';
+}
+
+/** 报告是否包含实际变更（基线报告与零变更报告都不算） */
+export function reportHasChanges(r: DocsReport | null | undefined): boolean {
+  if (!r || r.baseline) return false;
+  return r.summary.added + r.summary.removed + r.summary.changed > 0;
+}
+
+/** 把有变更的报告追加进历史（最新在前、按 scannedAt 去重、限制条数）；零变更扫描原样返回历史 */
+export function appendChangeHistory(
+  history: DocsReport[],
+  report: DocsReport,
+  max = MAX_HISTORY_ENTRIES,
+): DocsReport[] {
+  if (!reportHasChanges(report)) return history;
+  if (history.some((e) => e.scannedAt === report.scannedAt)) return history;
+  return [report, ...history].sort((a, b) => b.scannedAt - a.scannedAt).slice(0, max);
+}
+
 function readLastReport(): DocsReport | null {
-  return readJsonSafe<DocsReport | null>(REPORT_FILE, null, { label: 'qq-docs-watch/last-report.json' });
+  const raw = readJsonSafe<DocsReport | null>(REPORT_FILE, null, { label: 'qq-docs-watch/last-report.json' });
+  return isValidReport(raw) ? raw : null;
+}
+
+function readHistory(): DocsReport[] {
+  const file = readJsonSafe<Partial<DocsHistoryFile> | null>(HISTORY_FILE, null, {
+    label: 'qq-docs-watch/history.json',
+  });
+  if (!file || !Array.isArray(file.entries)) return [];
+  return file.entries.filter(isValidReport).slice(0, MAX_HISTORY_ENTRIES);
+}
+
+/**
+ * 读取历史记录；旧版本只有 last-report.json，若里面是一份有变更的报告，
+ * 而历史里还没有它，就把它补进历史，避免升级时丢掉已有记录。
+ */
+function readHistoryWithLegacy(): DocsReport[] {
+  const history = readHistory();
+  const last = readLastReport();
+  if (reportHasChanges(last) && !history.some((e) => e.scannedAt === last!.scannedAt)) {
+    return appendChangeHistory(history, last!);
+  }
+  return history;
+}
+
+function writeHistory(entries: DocsReport[]): void {
+  const file: DocsHistoryFile = { version: 1, entries: entries.slice(0, MAX_HISTORY_ENTRIES) };
+  writeJsonFile(HISTORY_FILE, file);
 }
 
 function writeJsonFile(file: string, data: unknown): void {
@@ -807,6 +961,7 @@ export function getQqDocsWatchState() {
     ok: true,
     job: { ...job },
     report: readLastReport(),
+    history: readHistoryWithLegacy(),
     baseline: meta ? { scannedAt: meta.scannedAt, pageCount: meta.pageCount } : null,
   };
 }
@@ -877,7 +1032,8 @@ async function runScan(): Promise<void> {
         const gone = e instanceof DocsGoneError
           || (e instanceof DocsHttpError && (e.status === 404 || e.status === 410));
         outcomes.set(url, { url, ok: false, gone, error: errorMessage(e) });
-        job.failed += 1;
+        // 已确认下线的页面不算抓取失败；进度里的失败数只反映网络/解析异常
+        if (!gone) job.failed += 1;
       } finally {
         doneCount += 1;
         job.done = doneCount;
@@ -939,6 +1095,13 @@ async function runScan(): Promise<void> {
     });
   }
 
+  // 异常下线潮保护：官方整站临时重定向/故障时不要把快照清空，保留旧快照等下次复查
+  if (isRemovalWaveSuspicious(prevKeys.length, removedPages.length)) {
+    throw new Error(
+      `检测到 ${removedPages.length}/${prevKeys.length} 个页面同时下线（超过一半），疑似整站临时重定向或站点故障，已中止本次检测并保留旧快照`,
+    );
+  }
+
   addedPages.sort((a, b) => a.url.localeCompare(b.url));
   removedPages.sort((a, b) => a.url.localeCompare(b.url));
   changedPages.sort((a, b) => a.url.localeCompare(b.url));
@@ -958,8 +1121,6 @@ async function runScan(): Promise<void> {
     pageCount: Object.keys(newPages).length,
     sitemapUrl: SITEMAP_URL,
   };
-  writeJsonFile(SNAPSHOT_FILE, snapshot);
-  writeJsonFile(META_FILE, meta);
 
   const totalAdded = baseline ? 0 : addedPages.length;
   const totalRemoved = removedPages.length;
@@ -987,7 +1148,13 @@ async function runScan(): Promise<void> {
       ? { truncated: true }
       : {}),
   };
+  // 写入顺序：先归档变更报告，再写本次报告，最后推进快照。
+  // 任何一步中途失败都不会把「已检测到的变更」弄丢（最坏是下次重扫再报一次）。
+  const history = appendChangeHistory(readHistoryWithLegacy(), report);
+  if (reportHasChanges(report)) writeHistory(history);
   writeJsonFile(REPORT_FILE, report);
+  writeJsonFile(SNAPSHOT_FILE, snapshot);
+  writeJsonFile(META_FILE, meta);
 
   job.finishedAt = Date.now();
   job.phase = 'done';

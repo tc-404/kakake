@@ -56,9 +56,10 @@ registerMessages({
   'logs.detailView': { zh: '查看完整日志内容', en: 'View full log content' },
   'logs.detailTitle': { zh: '日志详情', en: 'Log details' },
   'logs.copiedContent': { zh: '日志内容已复制', en: 'Log content copied' },
+  'logs.copiedRaw': { zh: '日志原文已复制', en: 'Raw log copied' },
   'logs.copyFailed': { zh: '复制失败，请手动选中复制', en: 'Copy failed, please select and copy manually' },
   'logs.copyFull': { zh: '一键复制完整内容', en: 'Copy full content' },
-  'logs.copyAll': { zh: '复制全部日志', en: 'Copy all logs' },
+  'logs.copyRaw': { zh: '复制日志原文', en: 'Copy raw log' },
 
   // toast 提示
   'logs.loaded': { zh: '已载入 {file}', en: 'Loaded {file}' },

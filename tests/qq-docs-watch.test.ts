@@ -5,14 +5,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  appendChangeHistory,
   diffLines,
   diffPageSections,
   extractDocSections,
   hashSections,
   isRedirectedDoc,
+  isRemovalWaveSuspicious,
   isSitemapShrinkSuspicious,
+  matchSectionGroup,
+  reportHasChanges,
   sliceChangedPageDetails,
 } from '../src/tools/qq-docs-watch.js';
+import type { DocsReport } from '../src/tools/qq-docs-watch.js';
 
 const SAMPLE_HTML = `<!doctype html><html><head><title>素材管理 | QQ 机器人官方文档</title></head><body>
 <header>站点导航 不该进正文</header>
@@ -345,4 +350,87 @@ test('修改页面过多时明细切片：只展开前 60 个并给出省略数�
   assert.equal(detailed.length, 60);
   assert.equal(omitted, 15);
   assert.deepEqual(sliceChangedPageDetails(pages.slice(0, 10)), { detailed: pages.slice(0, 10), omitted: 0 });
+});
+
+test('同名章节删除/插入：按内容认回原位，不会整体错位成删一节+加一节', () => {
+  // 删掉第一个同名「示例」，第二个「示例」内容不变
+  const before = [
+    { level: 1, heading: '接口', lines: [] },
+    { level: 2, heading: '示例', lines: ['第一个示例'] },
+    { level: 2, heading: '示例', lines: ['第二个示例'] },
+  ];
+  const afterDeleteFirst = [
+    { level: 1, heading: '接口', lines: [] },
+    { level: 2, heading: '示例', lines: ['第二个示例'] },
+  ];
+  const d1 = diffPageSections(before, afterDeleteFirst);
+  assert.equal(d1.addedSections.length, 0, '不应报新增');
+  assert.equal(d1.changedSections.length, 0, '不应报修改');
+  assert.equal(d1.removedSections.length, 1);
+  assert.deepEqual(d1.removedSections[0].lines, ['第一个示例']);
+
+  // 在第一个位置插入新的同名「示例」，原有两条内容不变
+  const afterInsert = [
+    { level: 1, heading: '接口', lines: [] },
+    { level: 2, heading: '示例', lines: ['全新示例'] },
+    { level: 2, heading: '示例', lines: ['第一个示例'] },
+    { level: 2, heading: '示例', lines: ['第二个示例'] },
+  ];
+  const d2 = diffPageSections(before, afterInsert);
+  assert.equal(d2.removedSections.length, 0, '不应报删除');
+  assert.equal(d2.changedSections.length, 0, '不应报修改');
+  assert.equal(d2.addedSections.length, 1);
+  assert.deepEqual(d2.addedSections[0].lines, ['全新示例']);
+
+  // 组内配对：内容相同的优先成对
+  assert.deepEqual(matchSectionGroup([['A'], ['B']], [['B']]), [[0, 1]]);
+});
+
+test('历史记录归档：零变更/基线扫描不会覆盖或清空已有变更记录', () => {
+  const mk = (scannedAt: number, changed: number, baseline = false): DocsReport => ({
+    scannedAt,
+    durationMs: 10,
+    baseline,
+    summary: { totalPages: 10, added: 0, removed: 0, changed, unchanged: 10 - changed, failed: 0 },
+    addedPages: [],
+    removedPages: [],
+    changedPages: [],
+    failedPages: [],
+  });
+  const changedReport = mk(1000, 2);
+  const zeroReport = mk(2000, 0);
+  const baselineReport = mk(500, 0, true);
+  const changed2 = mk(3000, 1);
+
+  assert.equal(reportHasChanges(changedReport), true);
+  assert.equal(reportHasChanges(zeroReport), false);
+  assert.equal(reportHasChanges(baselineReport), false);
+
+  // 场景复现：先有变更，再点一次刷新（零变更），历史里那条变更记录仍在
+  let history = appendChangeHistory([], changedReport);
+  history = appendChangeHistory(history, zeroReport);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].scannedAt, 1000);
+  assert.equal(history[0].summary.changed, 2);
+
+  // 再来一次新变更：最新在前
+  history = appendChangeHistory(history, changed2);
+  assert.deepEqual(history.map((h) => h.scannedAt), [3000, 1000]);
+
+  // 同 scannedAt 不重复入档
+  history = appendChangeHistory(history, changed2);
+  assert.deepEqual(history.map((h) => h.scannedAt), [3000, 1000]);
+
+  // 条数上限
+  const many = Array.from({ length: 40 }, (_, i) => mk(100 + i, 1));
+  const capped = many.reduce<DocsReport[]>((acc, r) => appendChangeHistory(acc, r), []);
+  assert.equal(capped.length, 30);
+  assert.equal(capped[0].scannedAt, 139);
+});
+
+test('异常下线潮保护：超过一半页面同时下线时判为可疑，避免清空快照', () => {
+  assert.equal(isRemovalWaveSuspicious(198, 0), false);
+  assert.equal(isRemovalWaveSuspicious(198, 99), false, '恰好一半不触发');
+  assert.equal(isRemovalWaveSuspicious(198, 100), true);
+  assert.equal(isRemovalWaveSuspicious(19, 19), false, '小基线不触发');
 });

@@ -32,7 +32,7 @@ function pruneLegacyDefaultConnection(): void {
   const kept = data.connections.filter((c) => !isLegacyPlaceholder(c));
   if (kept.length === data.connections.length) return;
   configService.saveConnections({ connections: kept });
-  rootLogger.info(`已移除旧版预置的默认连接占位（${data.connections.length - kept.length} 条）`);
+  rootLogger.info(`已清理旧版本遗留的无效默认连接 ${data.connections.length - kept.length} 条（无需处理）`);
 }
 
 /** 首次启动初始化 data/ 目录与默认配置 */
@@ -48,7 +48,7 @@ export function initDataDirs(): void {
   ]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
-      rootLogger.info(`创建目录: ${dir}`);
+      rootLogger.info(`首次启动：已创建必要目录 ${dir}`);
     }
   }
 
@@ -56,12 +56,12 @@ export function initDataDirs(): void {
 
   if (!fs.existsSync(PATHS.config)) {
     configService.saveConfig(DEFAULT_CONFIG);
-    rootLogger.info('已写入默认 config.json');
+    rootLogger.info('首次启动：已生成默认设置文件 config.json（之后可在网页设置里修改）');
   }
 
   if (!fs.existsSync(PATHS.connections)) {
     configService.saveConnections(DEFAULT_CONNECTIONS);
-    rootLogger.info('已写入默认 connections.json');
+    rootLogger.info('首次启动：已生成默认连接配置文件 connections.json（可在网页里添加/修改连接）');
   }
 
   pruneLegacyDefaultConnection();

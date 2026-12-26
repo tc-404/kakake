@@ -39,43 +39,130 @@ export function truncateText(text: string, max = TEXT_LIMIT): string {
 /**
  * 日志详情里的长文本摘要：上传接口的 file_data 是整段 base64 文件，
  * 直接 JSON.stringify 会把几十 MB 的媒体载荷写进日志（实测单条 91MB）。
- * 这里在序列化前把长字符串换成长度标记，既保留「传了什么文件」，又不留原文。
+ *
+ * 截断规则（JSON 安全）：
+ * - 对对象 / 数组做「结构化裁剪」而不是把 JSON 字符串从中间一刀切：
+ *   长字符串换成 `[已省略 N 字符]` 之类的占位符，深层容器 / 超长数组 / 超多字段
+ *   折叠成带数量的占位标记，最后按多档预算逐级收紧，保证结果仍是**合法 JSON**，
+ *   前端可以正常解析并格式化高亮显示。
+ * - 只有传入本身就是普通长文本（string / 非 JSON）时，才按字符截断并在末尾注明省略量。
  */
-function sanitizeDetailValue(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') {
-    return value.length > 512 ? `[已省略 ${value.length} 字符]` : value;
+function truncateDetailString(value: string, maxString: number, hardCap = 512): string {
+  const len = value.length;
+  // 超长字符串（如 base64 载荷）直接丢弃原文，只保留长度标记，避免日志被撑爆
+  if (len > hardCap) return `[已省略 ${len} 字符]`;
+  if (len <= maxString) return value;
+  return `${value.slice(0, maxString)}…[已省略 ${len - maxString} 字符]`;
+}
+
+interface SanitizeLimits {
+  maxString: number;
+  maxArray: number;
+  maxDepth: number;
+  maxKeys: number;
+}
+
+/** 预算从宽到紧的多档裁剪参数：先只压缩「值」，仍超预算才动数组项 / 字段 / 深度 */
+const NO_STRUCT_LIMIT = Number.MAX_SAFE_INTEGER;
+const HARD_DEPTH_LIMIT = 200;
+const SANITIZE_PASSES: SanitizeLimits[] = [
+  // 第 1 阶段：保留完整键与数组结构，只处理超长字符串值（>512 字符如 base64 直接替换成省略标记）
+  { maxString: 512, maxArray: NO_STRUCT_LIMIT, maxDepth: HARD_DEPTH_LIMIT, maxKeys: NO_STRUCT_LIMIT },
+  // 第 2 阶段：仍然不动结构，继续压缩长字符串值（保留前缀 + 省略量），直到塞进预算
+  { maxString: 240, maxArray: NO_STRUCT_LIMIT, maxDepth: HARD_DEPTH_LIMIT, maxKeys: NO_STRUCT_LIMIT },
+  { maxString: 120, maxArray: NO_STRUCT_LIMIT, maxDepth: HARD_DEPTH_LIMIT, maxKeys: NO_STRUCT_LIMIT },
+  { maxString: 60, maxArray: NO_STRUCT_LIMIT, maxDepth: HARD_DEPTH_LIMIT, maxKeys: NO_STRUCT_LIMIT },
+  { maxString: 30, maxArray: NO_STRUCT_LIMIT, maxDepth: HARD_DEPTH_LIMIT, maxKeys: NO_STRUCT_LIMIT },
+  // 第 3 阶段：只压值已经压不动（键/数组本身太多太长），才开始截数组项、字段与深层容器
+  { maxString: 30, maxArray: 60, maxDepth: 8, maxKeys: 80 },
+  { maxString: 20, maxArray: 30, maxDepth: 6, maxKeys: 50 },
+  { maxString: 12, maxArray: 15, maxDepth: 5, maxKeys: 30 },
+  { maxString: 8, maxArray: 8, maxDepth: 4, maxKeys: 20 },
+];
+
+function sanitizeDetailValue(value: unknown, depth: number, limits: SanitizeLimits): unknown {
+  if (value === null) return null;
+  if (typeof value === 'string') return truncateDetailString(value, limits.maxString);
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'bigint') return String(value);
+  if (typeof value !== 'object') return String(value);
+
+  // 只在容器层做深度折叠；标量（字符串 / 数字等）无论多深都保留，避免深层字段被误杀成「[…]」
+  if (depth >= limits.maxDepth) {
+    if (Array.isArray(value)) return `[… 数组 ${value.length} 项已省略]`;
+    const keys = Object.keys(value as Record<string, unknown>);
+    return `[… 对象 ${keys.length} 字段已省略]`;
   }
-  if (depth > 4) return '[…]';
+
   if (Array.isArray(value)) {
-    return value.slice(0, 50).map((v) => sanitizeDetailValue(v, depth + 1));
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, v] of Object.entries(value)) {
-      out[key] = typeof v === 'string' && v.length > 512
-        ? `[已省略 ${v.length} 字符]`
-        : sanitizeDetailValue(v, depth + 1);
-    }
+    const out: unknown[] = [];
+    const limit = Math.min(value.length, limits.maxArray);
+    for (let i = 0; i < limit; i += 1) out.push(sanitizeDetailValue(value[i], depth + 1, limits));
+    if (value.length > limit) out.push(`[… 其余 ${value.length - limit} 项已省略]`);
     return out;
   }
-  return value;
+
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).filter((k) => {
+    const v = obj[k];
+    return v !== undefined && typeof v !== 'function' && typeof v !== 'symbol';
+  });
+  const out: Record<string, unknown> = {};
+  const limit = Math.min(keys.length, limits.maxKeys);
+  for (let i = 0; i < limit; i += 1) {
+    const k = keys[i];
+    out[k] = sanitizeDetailValue(obj[k], depth + 1, limits);
+  }
+  if (keys.length > limit) out['…'] = `其余 ${keys.length - limit} 个字段已省略`;
+  return out;
+}
+
+/** 所有档位都放不下时的兜底：仍返回合法 JSON，只保留对象类型与字段名线索 */
+function fallbackDetailJson(data: unknown, rawLength: number): string {
+  const shortMarker = '内容过长已省略';
+  if (Array.isArray(data)) {
+    return JSON.stringify({ _已省略: shortMarker, _类型: 'array', _项数: data.length, _原长度: rawLength });
+  }
+  const keys = data && typeof data === 'object' ? Object.keys(data as Record<string, unknown>) : [];
+  for (const keep of [40, 20, 10, 5, 0]) {
+    const obj: Record<string, unknown> = { _已省略: shortMarker, _原长度: rawLength };
+    if (keep > 0) obj._字段 = keys.slice(0, keep).join(',');
+    const s = JSON.stringify(obj);
+    if (s.length <= 400) return s;
+  }
+  return JSON.stringify({ _已省略: shortMarker });
 }
 
 export function serializeDetail(data: unknown, max = UI_DETAIL_LIMIT): string | undefined {
   if (data === undefined || data === null) return undefined;
   try {
-    const s = typeof data === 'string'
-      ? (() => {
-          if (data.length <= max) return data;
-          const omitted = data.length - max;
-          const suffix = `…[已省略 ${omitted} 字符]`;
-          return `${data.slice(0, Math.max(0, max - suffix.length))}${suffix}`;
-        })()
-      : JSON.stringify(sanitizeDetailValue(data));
-    if (s.length <= max) return s;
-    return `${s.slice(0, max)}…[已截断 ${s.length - max} 字符]`;
+    if (typeof data === 'string') {
+      // 本身就是 JSON 文本的对象字符串（调用方直接传了 stringify 结果）：同样走结构化裁剪，别切坏 JSON
+      const trimmed = data.trim();
+      if ((trimmed.startsWith('{') || trimmed.startsWith('[')) && (data.length > max || data.length > 512)) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          const structured = serializeDetail(parsed, max);
+          if (structured !== undefined) return structured;
+        } catch { /* 不是合法 JSON，按普通文本处理 */ }
+      }
+      if (data.length <= max) return data;
+      const omitted = data.length - max;
+      const suffix = `…[已省略 ${omitted} 字符]`;
+      return `${data.slice(0, Math.max(0, max - suffix.length))}${suffix}`;
+    }
+    for (const limits of SANITIZE_PASSES) {
+      const s = JSON.stringify(sanitizeDetailValue(data, 0, limits));
+      if (s.length <= max) return s;
+    }
+    const rawLength = (() => {
+      try { return JSON.stringify(data).length; } catch { return 0; }
+    })();
+    const fallback = fallbackDetailJson(data, rawLength);
+    return fallback.length <= max ? fallback : JSON.stringify({ _已省略: '内容过长' });
   } catch {
-    return String(data);
+    const text = String(data);
+    return text.length <= max ? text : `${text.slice(0, Math.max(0, max))}…`;
   }
 }
 

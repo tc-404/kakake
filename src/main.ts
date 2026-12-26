@@ -144,7 +144,7 @@ function precompressedStatic(rootDir: string) {
 
 function mountSpa(expressApp: express.Application): void {
   if (process.env.KAKAKE_NO_WEB === '1') {
-    rootLogger.info('KAKAKE_NO_WEB=1：不托管 Web 控制台');
+    rootLogger.info('已设置 KAKAKE_NO_WEB=1：本次启动不提供网页控制台（只运行机器人与接口）');
     expressApp.use((req: Request, res: Response, next: NextFunction) => {
       if (isFrameworkPassthroughPath(req.path || '')) {
         next();
@@ -158,7 +158,7 @@ function mountSpa(expressApp: express.Application): void {
   const dist = PATHS.webSpaDist;
   const indexHtml = path.join(dist, 'index.html');
   if (!fs.existsSync(indexHtml)) {
-    rootLogger.warn('Web UI 未构建，请运行 npm run build:web');
+    rootLogger.warn('网页控制台界面还没构建：请先执行 npm run build:web 后重启（未构建期间只能通过接口使用）');
     expressApp.use((req: Request, res: Response, next: NextFunction) => {
       if (isFrameworkPassthroughPath(req.path || '')) {
         next();
@@ -385,9 +385,9 @@ async function bootstrap() {
     throw err;
   }
   if (initialPasswordFromEnv && !auth.created) {
-    rootLogger.info('KAKAKE_INITIAL_PASSWORD 已设置，但 data/auth-key.json 已存在，初始密码参数不生效（保留现有登录密码）');
+    rootLogger.info('已设置 KAKAKE_INITIAL_PASSWORD，但检测到已有登录密码，本次不使用该初始密码（继续沿用原密码）');
   } else if (initialPasswordFromEnv && !legacyToken && auth.created) {
-    rootLogger.info('已使用 KAKAKE_INITIAL_PASSWORD 作为首次启动的初始登录密码（首次登录后仍需设置自定义密码）');
+    rootLogger.info('首次启动的初始登录密码已按 KAKAKE_INITIAL_PASSWORD 设置（首次登录后仍需修改为自己的密码）');
   }
   // 明文只在「本次新建」的这一瞬间存在于内存。交接文件必须立刻写，
   // 不能等到打印横幅时再写：中间要初始化插件，任何一步抛错都会让
@@ -439,7 +439,7 @@ async function bootstrap() {
   rootLogger.info(`运行环境: ${describeRuntime()}`);
   checkTermuxEnvironment(config.port);
   if (auth.created) {
-    rootLogger.info(`已创建登录密钥文件: ${PATHS.authKey}`);
+    rootLogger.info('首次启动：已生成登录密码凭据文件（保存在数据目录，请勿删除，删除后需要重新设置登录密码）');
   }
 
   const connectionManager = new ConnectionManager(rootLogger.child('[连接] '));
@@ -737,28 +737,28 @@ async function bootstrap() {
     return parts.join(' / ');
   })();
 
-  rootLogger.info(`启动完成 · 后台控制台: ${panelUrl}`);
+  rootLogger.info(`启动完成 · 网页控制台地址（在浏览器打开）: ${panelUrl}`);
   const trustedProxyRaw = (process.env.KAKAKE_TRUSTED_PROXIES || '').trim();
   if (trustedProxyRaw) {
     const trustedProxyRanges = trustedProxyRangesFromEnv();
     if (trustedProxyRanges.length > 0) {
       rootLogger.info(
-        `可信反向代理: ${trustedProxyRanges.map((r) => r.text).join(', ')}`
-        + '（仅来自这些地址的请求会被采信 X-Forwarded-For / X-Real-IP）',
+        `已信任的反向代理地址: ${trustedProxyRanges.map((r) => r.text).join(', ')}`
+        + '（只有从这些地址转发进来的请求，才会被采信真实访客 IP）',
       );
     } else {
-      rootLogger.warn(`KAKAKE_TRUSTED_PROXIES 配置无效，已忽略: ${trustedProxyRaw}`);
+      rootLogger.warn(`KAKAKE_TRUSTED_PROXIES 填写格式无效，已忽略: ${trustedProxyRaw}（应填用逗号分隔的 IP 或网段，如 127.0.0.1,172.17.0.1）`);
     }
   }
   if (auth.kind === 'initial') {
-    rootLogger.info('当前为初始密钥：首次登录并同意协议后需设置自定义密码');
+    rootLogger.info('当前使用初始登录密码：首次登录并同意用户协议后，需要设置自己的新登录密码');
   }
-  // 原话「会话：无互动 30 分钟退出」被不少新手读成「框架会自动退出」——
-  // 这里把主语说清楚：退出的是登录状态，进程一直在跑
+  // 原话「登录有效期：单次登录最长 3 小时」被不少新手读成「框架只能运行 3 小时」——
+  // 这里明确写清楚：到期的只是网页登录状态，框架与机器人在后台一直运行，不关也不重启
   rootLogger.info(
     IS_ANDROID
-      ? '登录有效期：Android 版不自动超时退出登录（仅退出登录，框架不会关闭）· 重启框架后需重新登录'
-      : '登录有效期：30 分钟无操作自动退出登录（仅退出登录，框架不会关闭）· 单次登录最长 3 小时 · 重启框架需重新登录',
+      ? '网页登录说明：Android 版不需要重新登录；重启框架后才要重新登录（不会关闭，也不影响机器人运行）'
+      : '网页登录说明：30 分钟无操作或单次登录满 3 小时后，只是网页需要重新登录；框架和机器人仍在后台正常运行，不会停止',
   );
 
   // ===== 屏幕横幅：地址 / 登录密钥 / 快捷登录，不进日志文件 =====
@@ -784,32 +784,32 @@ async function bootstrap() {
   if (auth.created) {
     if (initKeyHandedOff) {
       rows.push({
-        label: '登录密钥（初始）',
+        label: '初始登录密码',
         value: dim('已生成，请在启动它的窗口里查看'),
       });
-      rootLogger.info('登录密钥: ***（初始密钥已交给启动器，不写本日志）');
+      rootLogger.info('初始登录密码: ***（已交给启动器，不写入日志）');
     } else if (initialPasswordFromEnv && !legacyToken) {
       // 用户已经通过环境变量指定了初始密码，不把明文再回显到容器日志/终端里
       rows.push({
-        label: '登录密钥（初始）',
+        label: '初始登录密码',
         value: dim('已按 KAKAKE_INITIAL_PASSWORD 设置'),
       });
-      rootLogger.info('登录密钥: ***（已按 KAKAKE_INITIAL_PASSWORD 设置，不写本日志）');
+      rootLogger.info('初始登录密码: ***（已按 KAKAKE_INITIAL_PASSWORD 设置，不写入日志）');
     } else {
       rows.push({
-        label: '登录密钥（初始）',
+        label: '初始登录密码',
         value: auth.key,
         paint: (s) => bold(brightYellow(s)),
       });
-      rows.push({ label: '', value: '只显示这一次，记下来', paint: dim });
-      rootLogger.info('登录密钥: ***（已创建初始密钥）');
+      rows.push({ label: '', value: '只显示这一次，请记好', paint: dim });
+      rootLogger.info('初始登录密码: ***（已生成，仅显示在启动画面）');
     }
   } else {
     rows.push({
-      label: `登录密钥${auth.kind === 'custom' ? '（自定义）' : '（初始）'}`,
-      value: dim('已加密存储；忘记密码请停止框架后删除 data/auth-key.json 再重启重置'),
+      label: auth.kind === 'custom' ? '登录密码' : '初始登录密码',
+      value: dim('已加密保存；忘记密码需停止框架后清空数据目录重新初始化（详见文档）'),
     });
-    rootLogger.info('登录密钥: ***（已加密存储于 data/auth-key.json）');
+    rootLogger.info('登录密码: ***（已加密保存）');
   }
 
   printTicketLogin(`快捷登录${wildcard ? '（本机）' : ''}`, localHost, config.port, bootTicket, rows);
@@ -839,8 +839,10 @@ async function bootstrap() {
     printTicketLogin('快捷登录（公网）', publicHost, config.port, bootTicket);
   }
   rows.push({
-    label: '会话说明',
-    value: '30 分钟无操作只会退出登录，框架一直在运行；刷新页面重新登录即可',
+    label: '网页登录',
+    value: IS_ANDROID
+      ? 'Android 版登录长期有效、不会自动退出；重启框架后需要重新登录'
+      : '30 分钟无操作或单次登录满 3 小时，只是网页要重新登录；框架和机器人一直正常运行',
     paint: dim,
   });
 

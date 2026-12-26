@@ -630,5 +630,7 @@ export interface QqDocsWatchState {
   ok: boolean;
   job: QqDocsWatchJob;
   report: QqDocsReport | null;
+  /** 历史变更记录（只归档有变更的检测，最新在前） */
+  history: QqDocsReport[];
   baseline: { scannedAt: number; pageCount: number } | null;
 }
