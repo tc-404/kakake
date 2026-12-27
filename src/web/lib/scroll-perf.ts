@@ -21,6 +21,11 @@ export function subscribePageScrolling(fn: () => void): () => void {
 function setScrolling(next: boolean): void {
   if (scrolling === next) return;
   scrolling = next;
+  // 滚动期间临时关闭滚动内容里的 backdrop-filter / 暂停氛围漂移，停稳后恢复。
+  // 只改根节点 class，具体降级规则见 shell-layout.css，避免每个滚动帧改样式。
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('kk-page-scrolling', next);
+  }
   for (const fn of listeners) fn();
 }
 

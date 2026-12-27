@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useLang, useT } from '@/lib/i18n';
+import { useLayoutEdit } from '@/lib/layout-edit';
+import { DashboardWidget } from '@/components/dashboard-widget';
 import {
   Loader2, Package, Puzzle, RefreshCw, Upload, BookOpen, ExternalLink, Github, Search, Activity, Trash2, X,
   ChevronDown, ChevronUp, Share2, Download, Settings2, Pencil,
@@ -220,6 +222,7 @@ export default function PluginsPage() {
   const navigate = useNavigate();
   const t = useT();
   const lang = useLang();
+  const { layoutReady } = useLayoutEdit();
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
   const [pages, setPages] = useState<ExtensionPage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -309,8 +312,9 @@ export default function PluginsPage() {
   // 计数归零时标签会消失：兜底回「全部」，避免停在一个不可达的筛选上
   const activeFilter = filterTabs.some((tab) => tab.id === filter) ? filter : 'all';
   const filterIndex = Math.max(0, filterTabs.findIndex((tab) => tab.id === activeFilter));
-  // lang 也要进 key：中英切换会改变标签宽度/换行，指示条必须重测
-  const layoutKey = `${lang}-${counts.all}-${counts.kakake}-${counts.gf}-${counts.wx}-${counts.ss}-${counts.tg}-${counts.sssx}-${counts.kz}`;
+  // lang 也要进 key：中英切换会改变标签宽度/换行，指示条必须重测；
+  // layoutReady 进 key：布局就绪前筛选栏占位未挂载，就绪后必须重新测量一次
+  const layoutKey = `${lang}-${counts.all}-${counts.kakake}-${counts.gf}-${counts.wx}-${counts.ss}-${counts.tg}-${counts.sssx}-${counts.kz}-${layoutReady ? 1 : 0}`;
   const { navRef, setItemRef, box } = useLiquidIndicator(filterIndex, filterTabs.length, layoutKey);
   // 长按拖动切换分类：与侧栏同源的液态手势，横向版。
   const fullEffects = useFullEffects();
@@ -327,6 +331,8 @@ export default function PluginsPage() {
     restBoxRef,
     itemCount: filterTabs.length,
     fullEffects,
+    // 布局就绪后筛选栏才真正挂载，enabled 由 false→true 触发 effect 重新绑定 nav
+    enabled: layoutReady,
     onCommit: (index) => {
       const tab = filterTabs[index];
       if (tab) setFilter(tab.id);
@@ -351,7 +357,7 @@ export default function PluginsPage() {
     });
   }, [plugins, activeFilter, query]);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.plugins.rescan();
@@ -364,7 +370,7 @@ export default function PluginsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [load, t]);
 
   const onMasterToggle = async (plugin: PluginItem, enable: boolean) => {
     setTogglingId(plugin.id);
@@ -635,7 +641,15 @@ export default function PluginsPage() {
         </div>
       ) : null}
       {/* 界面标题由顶栏显示；上传与刷新也已移到顶栏，这里只留搜索框 */}
-      <div className="kk-stagger-item kk-stagger-1 shrink-0 space-y-3">
+      {!layoutReady ? (
+        <>
+          <div className="h-10 w-full shrink-0 animate-pulse rounded-xl bg-white/25" />
+          <div className="h-[3.25rem] w-full shrink-0 animate-pulse rounded-[1.15rem] bg-white/25" />
+          <div className="h-12 w-full shrink-0 animate-pulse rounded-[1.15rem] bg-white/25" />
+        </>
+      ) : (
+        <>
+      <DashboardWidget id="plugins.toolbar" className="kk-stagger-item kk-stagger-1 shrink-0 space-y-3">
         <div data-tour="plugins-toolbar" className="flex flex-col gap-2 md:flex-row md:items-center">
           <div className="relative min-w-0 w-full md:flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 z-[1] h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -664,13 +678,14 @@ export default function PluginsPage() {
             }}
           />
         </div>
-      </div>
+      </DashboardWidget>
 
       {/* 水平紧凑统计条 */}
+      <DashboardWidget id="plugins.stats" className="kk-stagger-item kk-stagger-2 shrink-0">
       <div
         data-tour="plugins-stats"
         className={cn(
-          'kk-stagger-item kk-stagger-2 grid shrink-0 grid-cols-3 gap-px overflow-hidden rounded-[1.15rem]',
+          'grid grid-cols-3 gap-px overflow-hidden rounded-[1.15rem]',
           GLASS_CTRL,
         )}
       >
@@ -702,12 +717,14 @@ export default function PluginsPage() {
           </div>
         </div>
       </div>
+      </DashboardWidget>
 
       {/* 悬浮玻璃药丸 Tabs · 液态滑动指示 */}
       {/* top-12 = 顶栏高度：顶栏是悬浮的，吸顶栏要停在它下沿而不是滚到它背后。
           z-10 要低于顶栏的 z-20，否则吸顶后会盖住顶栏 */}
-      <div data-tour="plugins-filter" className="sticky top-12 z-10 -mx-1 shrink-0 px-1 py-1">
+      <DashboardWidget id="plugins.filter" className="sticky top-12 z-10 -mx-1 shrink-0 px-1 py-1">
         <div
+          data-tour="plugins-filter"
           ref={navRef as RefObject<HTMLDivElement>}
           className={cn(
             // 中文：不换行 + 等分，四个（六个）按钮永远在同一行且宽度一致
@@ -791,7 +808,9 @@ export default function PluginsPage() {
             );
           })}
         </div>
-      </div>
+      </DashboardWidget>
+        </>
+      )}
 
       <div className="min-h-0 flex-1 pb-2">
         {loading && plugins.length === 0 ? (

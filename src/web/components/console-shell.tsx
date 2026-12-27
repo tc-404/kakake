@@ -5,7 +5,7 @@ import {
 // 导航项统一走用户指定的 glyph(d) 声明式格式：items = [{ value, label, icon }]
 import { glyph, withIconClass, GlassSurface, GlassBackdrop, useFullEffects } from '@/components/glisse-surface';
 import { NAV_GLYPHS } from '@/lib/glisse-glyphs';
-import { useEffect, useRef, useState, Suspense, lazy, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense, lazy, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/utils';
 import { openExternalUrl } from '@/lib/external-link';
 import { useBrandTitle } from '@/hooks/use-brand-title';
@@ -26,6 +26,7 @@ import { useLiquidNavDrag } from '@/hooks/use-liquid-nav-drag';
 import { useNavReorder } from '@/hooks/use-nav-reorder';
 import {
   applyNavLayout,
+  DEFAULT_NAV_LAYOUT,
   getNavLayoutSnapshot,
   isNavHidable,
   isNavLayoutLoaded,
@@ -36,6 +37,7 @@ import {
   type NavLayout,
 } from '@/lib/nav-layout';
 import { Button } from '@/components/ui/button';
+import { LayoutEditContext } from '@/lib/layout-edit';
 import { AmbientVideo } from '@/components/ambient-video';
 import { BackgroundPresetLayer } from '@/components/background-preset-layer';
 import { AuthGuard, clearAuthGateCache } from '@/components/auth-guard';
@@ -66,6 +68,24 @@ const NAV_TOUR_ID: Record<string, string> = {
   '/logs': 'nav-logs',
   '/settings': 'nav-settings',
 };
+
+/** 页面路由 → 对应的组件隐藏列表字段（没有组件化的页面不在此表内） */
+type PageHiddenKey = 'dashboardHidden' | 'pluginsHidden' | 'openPlatformHidden' | 'logsHidden' | 'settingsHidden';
+const PAGE_WIDGET_HIDDEN_KEY: Record<string, PageHiddenKey> = {
+  '/': 'dashboardHidden',
+  '/plugins': 'pluginsHidden',
+  '/open-platform': 'openPlatformHidden',
+  '/logs': 'logsHidden',
+  '/settings': 'settingsHidden',
+};
+
+function withPageHidden(layout: NavLayout, key: PageHiddenKey, list: string[]): NavLayout {
+  if (key === 'dashboardHidden') return { ...layout, dashboardHidden: list };
+  if (key === 'pluginsHidden') return { ...layout, pluginsHidden: list };
+  if (key === 'openPlatformHidden') return { ...layout, openPlatformHidden: list };
+  if (key === 'logsHidden') return { ...layout, logsHidden: list };
+  return { ...layout, settingsHidden: list };
+}
 
 /**
  * Android APK 内嵌 WebView 的标记：Kotlin 侧在 userAgent 里追加了 KakakeAndroid/1.0。
@@ -323,6 +343,7 @@ function SidebarNav({
       ref={navRef as RefObject<HTMLElement>}
       className={cn(
         'kk-nav relative px-3 py-2',
+        renderEdit && 'kk-nav--editing',
         dragging && 'kk-nav--dragging',
         // 编辑时不再选中文字：拖排序会把文字一起刷蓝
         renderEdit ? 'select-none' : undefined,
@@ -554,13 +575,20 @@ function GitHubRepoLink({ className }: { className?: string }) {
 }
 
 function Brand({ version, title }: { version: string; title: string }) {
-  // 侧栏按四字宽度收窄了，品牌字相应降一档；版本徽标放不下时换行，不硬挤
+  // 侧栏按四字宽度收窄了，品牌字相应降一档；版本徽标放不下时换行，不硬挤。
+  // 极窄栏（容器查询见 shell-layout.css）：完整品牌字与版本徽标放不下，改成居中的首字方牌。
+  const initial = Array.from(title.trim())[0] || 'K';
   return (
-    <div className="min-w-0 leading-tight">
+    <div data-tour="brand-title" className="kk-sidebar-brand min-w-0 leading-tight" title={title}>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span data-tour="brand-title" className="kk-logo-text truncate text-lg font-semibold tracking-tight">{title}</span>
-        {version ? <UpdateCenter version={version} large /> : null}
+        <span className="kk-brand-full kk-logo-text truncate text-lg font-semibold tracking-tight">{title}</span>
+        {version ? (
+          <span className="kk-brand-version">
+            <UpdateCenter version={version} large />
+          </span>
+        ) : null}
       </div>
+      <span aria-hidden className="kk-brand-mini kk-logo-text">{initial}</span>
     </div>
   );
 }
@@ -711,6 +739,8 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
   const navLayout = useSyncExternalStore(subscribeNavLayout, getNavLayoutSnapshot, getNavLayoutSnapshot);
   /** 编辑中的草稿：改动先落在它身上，点「完成」才落库，中途放弃也不影响线上显示 */
   const [navDraft, setNavDraft] = useState<NavLayout>(navLayout);
+  /** 当前路由对应的页面组件隐藏列表字段；没有组件化的页面为 null */
+  const pageHiddenKey = PAGE_WIDGET_HIDDEN_KEY[pathname] ?? null;
   const [navSaving, setNavSaving] = useState(false);
 
   // 进来拉一次；此后 store 里一直有值
@@ -757,6 +787,33 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
         : [...d.hidden, href];
       return { ...d, hidden };
     });
+  };
+
+  /** 编辑模式里切换当前页面组件的冻结草稿：点对勾才和导航布局一起落库 */
+  const togglePageWidget = useCallback((id: string) => {
+    if (!pageHiddenKey) return;
+    setNavDraft((d) => {
+      const list = d[pageHiddenKey];
+      const hidden = list.includes(id)
+        ? list.filter((h) => h !== id)
+        : [...list, id];
+      return withPageHidden(d, pageHiddenKey, hidden);
+    });
+  }, [pageHiddenKey]);
+
+  /** 重置草稿：侧边栏恢复出厂顺序与默认显隐，不影响各页面的组件隐藏草稿 */
+  const resetSidebarDraft = () => {
+    setNavDraft((d) => ({
+      ...d,
+      order: [...DEFAULT_NAV_LAYOUT.order],
+      hidden: [...DEFAULT_NAV_LAYOUT.hidden],
+    }));
+  };
+
+  /** 重置草稿：当前页面组件全部恢复显示，不影响侧边栏草稿和其他页面 */
+  const resetPageDraft = () => {
+    if (!pageHiddenKey) return;
+    setNavDraft((d) => withPageHidden(d, pageHiddenKey, []));
   };
 
   /** 完成编辑：落库成功才退出，失败就留在编辑态让人重试 */
@@ -841,6 +898,24 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
     }
     navigate('/login', { replace: true });
   };
+
+  /*
+   * 布局编辑上下文必须稳定引用：
+   * 页面每渲染一次都会调用 usePageHeader（其 effect 里的 patch 会触发外壳重渲染），
+   * 若这里每次新建对象/Set，消费该上下文的页面（总览、插件列表）会被外壳带着重渲染，
+   * 与 usePageHeader 形成「渲染 → setPatch → 外壳重渲染 → 页面消费上下文重渲染」的死循环，
+   * 会把路由切换（React 过渡）一直饿死——URL 变了但页面不换。
+   */
+  const layoutReady = isNavLayoutLoaded();
+  const pageHiddenList = pageHiddenKey
+    ? (navEdit ? navDraft[pageHiddenKey] : navLayout[pageHiddenKey])
+    : null;
+  const layoutEditValue = useMemo(() => ({
+    editing: navEdit,
+    layoutReady,
+    hiddenWidgets: new Set<string>(pageHiddenList ?? []),
+    toggleWidget: togglePageWidget,
+  }), [navEdit, layoutReady, pageHiddenList, togglePageWidget]);
 
   return (
     <>
@@ -933,12 +1008,12 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
           {/* 完整特效档：glisse 玻璃材质铺满侧栏，盖住 .kk-sidebar 自身的背景/阴影；
               低配档此层不渲染，侧栏样式与改动前完全一致。 */}
           <GlassSurface />
-          {/* 内容保持固定宽度：外层收放到 0 时文字不会被压得重排 */}
-          <div className={cn('flex h-full flex-col', SIDEBAR_W)}>
-            <div className="flex min-h-[4rem] shrink-0 flex-col justify-center gap-1 px-3 py-3">
+          {/* 内容保持固定宽度：外层收放到 0 时文字不会被压得重排；作为容器查询基准适配极窄档 */}
+          <div className={cn('kk-sidebar-inner flex h-full flex-col', SIDEBAR_W)}>
+            <div className="kk-sidebar-head flex min-h-[4rem] shrink-0 flex-col justify-center gap-1 px-3 py-3">
               <Brand version={version} title={brandTitle} />
             </div>
-            <div className="mx-3 h-px shrink-0 bg-gradient-to-r from-transparent via-white/55 to-transparent" />
+            <div className="kk-sidebar-divider mx-3 h-px shrink-0 bg-gradient-to-r from-transparent via-white/55 to-transparent" />
             <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar py-3">
               <SidebarNav
                 layout={navEdit ? navDraft : navLayout}
@@ -947,41 +1022,76 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
                 onReorder={(order) => setNavDraft((d) => ({ ...d, order }))}
               />
             </div>
-            <div className="mx-3 my-1 h-px shrink-0 bg-gradient-to-r from-transparent via-white/40 to-transparent" />
-            <div className="shrink-0 p-2 pt-1.5">
-              {/* 导航编辑与 GitHub 同一行：编辑在左、仓库在右；最窄档换行堆叠（见 iconRowClass） */}
-              <div className={cn('mb-1.5 flex items-center gap-1', iconRowClass)}>
-                <button
-                  type="button"
-                  data-tour="nav-edit"
-                  onClick={() => (navEdit ? void finishNavEdit() : enterNavEdit())}
-                  disabled={navSaving}
-                  title={navEdit ? t('navEdit.done') : t('navEdit.enter')}
-                  aria-label={navEdit ? t('navEdit.done') : t('navEdit.enter')}
-                  className={cn(
-                    // 只留图标：侧栏底部这一行是「编辑 + GitHub」两个同尺寸的图标按钮，
-                    // 多出「编辑导航」四个字会让左边这枚明显更宽、整行看着偏重
-                    'inline-flex items-center justify-center rounded-lg transition-colors',
-                    'hover:bg-white/35',
-                    // 极窄档收成 28px：32 + 4 + 32 加上左右内边距会超出下限宽度，
-                    // 右边那枚会被 aside 的 overflow-hidden 切掉一角。
-                    // 手机（< 20%）与电脑（< 105px）各判一次，尺寸类同样分两份。
-                    iconBtnClass,
-                    navEdit
-                      ? 'bg-white/45 text-slate-800'
-                      : 'text-muted-foreground hover:text-slate-800',
-                    navSaving && 'opacity-60',
-                  )}
-                >
-                  {/*
-                    铅笔 ↔ 对勾：换个 key 强制重新挂载，让新图标自己转进来，
-                    否则两个图标是直接替换、没有交代。
-                  */}
-                  <span key={navEdit ? 'done' : 'edit'} className="kk-nav-edit-icon inline-flex">
-                    {navEdit ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-                  </span>
-                </button>
-                <GitHubRepoLink className={iconBtnClass} />
+            <div className="kk-sidebar-divider mx-3 my-1 h-px shrink-0 bg-gradient-to-r from-transparent via-white/40 to-transparent" />
+            <div className="kk-sidebar-footer shrink-0 p-2 pt-1.5">
+              {/* 导航编辑与 GitHub 同一行：编辑在左、仓库在右；编辑模式时编辑右侧滑出两枚重置按钮 */}
+              <div className={cn('kk-sidebar-toolbar mb-1.5 flex items-center gap-1', iconRowClass)}>
+                <div className={cn('kk-sidebar-toolcluster flex min-w-0 items-center', navEdit ? 'gap-1' : 'gap-0')}>
+                  <button
+                    type="button"
+                    data-tour="nav-edit"
+                    onClick={() => (navEdit ? void finishNavEdit() : enterNavEdit())}
+                    disabled={navSaving}
+                    title={navEdit ? t('navEdit.done') : t('navEdit.enter')}
+                    aria-label={navEdit ? t('navEdit.done') : t('navEdit.enter')}
+                    className={cn(
+                      // 只留图标：侧栏底部这一行是「编辑 + GitHub」两个同尺寸的图标按钮，
+                      // 多出「编辑导航」四个字会让左边这枚明显更宽、整行看着偏重
+                      'kk-sidebar-tool-btn inline-flex items-center justify-center rounded-lg transition-colors',
+                      'hover:bg-white/35',
+                      // 极窄档收成 28px：32 + 4 + 32 加上左右内边距会超出下限宽度，
+                      // 右边那枚会被 aside 的 overflow-hidden 切掉一角。
+                      // 手机（< 20%）与电脑（< 105px）各判一次，尺寸类同样分两份。
+                      iconBtnClass,
+                      // 编辑模式一行要容纳 编辑 + 两个重置 + GitHub 共四枚，统一收成 28px，
+                      // 默认 148px 侧栏内宽 132px 刚好放得下（4×28 + 3×4）。
+                      navEdit && 'h-7 w-7 md:h-7 md:w-7',
+                      navEdit
+                        ? 'bg-white/45 text-slate-800'
+                        : 'text-muted-foreground hover:text-slate-800',
+                      navSaving && 'opacity-60',
+                    )}
+                  >
+                    {/*
+                      铅笔 ↔ 对勾：换个 key 强制重新挂载，让新图标自己转进来，
+                      否则两个图标是直接替换、没有交代。
+                    */}
+                    <span key={navEdit ? 'done' : 'edit'} className="kk-nav-edit-icon inline-flex">
+                      {navEdit ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
+                    </span>
+                  </button>
+                  <div
+                    className="kk-sidebar-reset-group"
+                    data-open={navEdit ? 'true' : 'false'}
+                    aria-hidden={!navEdit}
+                  >
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={resetSidebarDraft}
+                        disabled={!navEdit || navSaving}
+                        title={t('navEdit.resetSidebar')}
+                        aria-label={t('navEdit.resetSidebar')}
+                        className="kk-sidebar-reset-btn kk-sidebar-tool-btn"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pageHiddenKey) resetPageDraft();
+                        }}
+                        disabled={!navEdit || navSaving || !pageHiddenKey}
+                        title={pageHiddenKey ? t('navEdit.resetPage') : t('navEdit.resetPageUnavailable')}
+                        aria-label={pageHiddenKey ? t('navEdit.resetPage') : t('navEdit.resetPageUnavailable')}
+                        className="kk-sidebar-reset-btn kk-sidebar-tool-btn"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <GitHubRepoLink className={cn(iconBtnClass, 'kk-sidebar-tool-btn', navEdit && 'h-7 w-7 md:h-7 md:w-7')} />
               </div>
               {/*
                 退出登录从顶栏移到侧栏：顶栏只留标题与当前界面的操作。
@@ -1127,7 +1237,9 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
               data-kk-page-scroll
               className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 [-webkit-overflow-scrolling:touch] md:px-6"
             >
-              {children}
+              <LayoutEditContext.Provider value={layoutEditValue}>
+                {children}
+              </LayoutEditContext.Provider>
             </div>
           </main>
         </div>

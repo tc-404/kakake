@@ -56,6 +56,8 @@ import { QuietExternal } from '@/components/quiet-link';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { errText, resText, svcText } from '@/lib/server-error';
 import { loadSettings, readSettingsCache, rememberSettings } from '@/lib/settings-prefetch';
+import { useLayoutEdit } from '@/lib/layout-edit';
+import { DashboardWidget } from '@/components/dashboard-widget';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select-menu';
@@ -76,7 +78,14 @@ function isKakakeAndroid(): boolean {
  */
 const SettingsHeaderExtraContext = createContext<((node: ReactNode) => void) | null>(null);
 
+/** 当前页组件是否显示：编辑模式全部显示以便冻结 / 恢复，普通模式看保存的隐藏集合 */
+function useSettingsWidgetVisible(): (id: string) => boolean {
+  const { editing, hiddenWidgets } = useLayoutEdit();
+  return (id: string) => editing || !hiddenWidgets.has(id);
+}
+
 function SettingsCard({
+  widgetId,
   title,
   description,
   children,
@@ -86,6 +95,7 @@ function SettingsCard({
   compact = false,
   inlineExtra = false,
 }: {
+  widgetId: string;
   title: string;
   description?: string;
   children: ReactNode;
@@ -99,12 +109,12 @@ function SettingsCard({
   inlineExtra?: boolean;
 }) {
   return (
+    <DashboardWidget id={widgetId} className={className}>
     <section
       data-tour={tourId}
       className={cn(
         'kk-glass flex h-full flex-col rounded-[1.25rem]',
         compact ? 'p-4 sm:p-5' : 'p-5 sm:p-6',
-        className,
       )}
     >
       <header className={cn('shrink-0', compact ? 'mb-3' : 'mb-5')}>
@@ -142,6 +152,7 @@ function SettingsCard({
       </header>
       <div className={cn('min-w-0 flex-1', compact ? 'space-y-3' : 'space-y-4')}>{children}</div>
     </section>
+    </DashboardWidget>
   );
 }
 
@@ -190,12 +201,14 @@ function FormRow({
 
 /** 带说明的开关卡：标题 + 一句解释 + 开关 */
 function SwitchSettingCard({
+  widgetId,
   id,
   title,
   description,
   checked,
   onChange,
 }: {
+  widgetId: string;
   id: string;
   title: string;
   description: string;
@@ -203,7 +216,8 @@ function SwitchSettingCard({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <section className="kk-glass kk-stagger-item kk-stagger-slow-4 flex items-center justify-between gap-4 rounded-[1.25rem] p-5 sm:p-6">
+    <DashboardWidget id={widgetId} className="kk-stagger-item kk-stagger-slow-4 h-full">
+    <section className="kk-glass flex h-full items-center justify-between gap-4 rounded-[1.25rem] p-5 sm:p-6">
       <div className="min-w-0">
         <h2 className="text-lg font-semibold tracking-tight text-slate-800">{title}</h2>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">{description}</p>
@@ -216,6 +230,7 @@ function SwitchSettingCard({
         className="shrink-0"
       />
     </section>
+    </DashboardWidget>
   );
 }
 
@@ -495,10 +510,24 @@ function RuntimeSection() {
   const hostChanged = (hostText.trim() || '0.0.0.0') !== (config.host?.trim() || '0.0.0.0');
   const portChanged = portText.trim() !== String(config.port ?? 8787);
 
+  const showWidget = useSettingsWidgetVisible();
+  const android = isKakakeAndroid();
+  const runtimeVisible = showWidget('settings.listenAddress')
+    || showWidget('settings.runtimeParams')
+    || showWidget('settings.logToFile')
+    || (!android && (
+      showWidget('settings.publicApi')
+      || showWidget('settings.proxyApi')
+      || showWidget('settings.inboundGuard')
+      || showWidget('settings.loginGuard')
+    ));
+  if (!runtimeVisible) return null;
+
   return (
     <div className={pending ? 'pointer-events-none' : undefined} aria-busy={pending}>
     <SettingsSection id="kk-sec-runtime" labelKey="settings.sectionRuntime">
       <SettingsCard
+        widgetId="settings.listenAddress"
         className="kk-stagger-item kk-stagger-slow-2"
         title={t('settings.listenAddress')}
         tourId="settings-listen"
@@ -552,6 +581,7 @@ function RuntimeSection() {
       </SettingsCard>
 
       <SettingsCard
+        widgetId="settings.runtimeParams"
         className="kk-stagger-item kk-stagger-slow-3"
         title={t('settings.runtimeParams')}
         tourId="settings-runtime"
@@ -603,6 +633,7 @@ function RuntimeSection() {
       {isKakakeAndroid() ? null : (
         <>
           <SwitchSettingCard
+        widgetId="settings.publicApi"
             id="publicApi"
             title={t('settings.publicApi')}
             description={t('settings.publicApiDesc')}
@@ -611,6 +642,7 @@ function RuntimeSection() {
           />
 
           <SwitchSettingCard
+        widgetId="settings.proxyApi"
             id="proxyApi"
             title={t('settings.proxyApi')}
             description={t('settings.proxyApiDesc')}
@@ -619,6 +651,7 @@ function RuntimeSection() {
           />
 
           <SwitchSettingCard
+        widgetId="settings.inboundGuard"
             id="inboundGuard"
             title={t('settings.inboundGuard')}
             description={t('settings.inboundGuardDesc')}
@@ -629,6 +662,7 @@ function RuntimeSection() {
       )}
 
       <SwitchSettingCard
+        widgetId="settings.logToFile"
         id="logToFile"
         title={t('settings.logToFile')}
         description={t('settings.logToFileDesc')}
@@ -665,6 +699,7 @@ function LoginGuardCard() {
 
   return (
     <SettingsCard
+        widgetId="settings.loginGuard"
       className="kk-stagger-item kk-stagger-slow-7"
       title={t('settings.loginGuard')}
       tourId="settings-login-guard"
@@ -1075,12 +1110,23 @@ function AppearanceSection() {
     return () => setHeaderExtra(null);
   }, [setHeaderExtra, testFeatureOn, resettingAppearance, onHeaderReset]);
 
+  const showWidget = useSettingsWidgetVisible();
+  const appearanceVisible = showWidget('settings.title')
+    || showWidget('settings.appearance')
+    || showWidget('settings.colorScheme')
+    || showWidget('settings.watermark')
+    || showWidget('settings.performanceMode')
+    || showWidget('settings.backgroundPreset')
+    || (testFeatureOn && showWidget('settings.cursor'));
+  if (!appearanceVisible) return null;
+
   return (
     <SettingsSection id="kk-sec-appearance" labelKey="settings.sectionAppearance">
       {/* 自定义标题：标题 + 输入框同一行，不折行、不加说明文字 */}
+      <DashboardWidget id="settings.title" className="kk-stagger-item kk-stagger-slow-4 lg:col-span-2">
       <section
         data-tour="settings-title"
-        className="kk-glass kk-stagger-item kk-stagger-slow-4 rounded-[1.25rem] p-5 sm:p-6 lg:col-span-2"
+        className="kk-glass rounded-[1.25rem] p-5 sm:p-6"
       >
         <div data-tour="row-title" className="flex items-center gap-3 sm:gap-4">
           <Label
@@ -1100,8 +1146,10 @@ function AppearanceSection() {
           />
         </div>
       </section>
+      </DashboardWidget>
 
       <SettingsCard
+        widgetId="settings.appearance"
         className="kk-stagger-item kk-stagger-slow-4 lg:col-span-2"
         title={t('settings.appearance')}
         tourId="settings-appearance"
@@ -1121,6 +1169,7 @@ function AppearanceSection() {
       </SettingsCard>
 
       <SettingsCard
+        widgetId="settings.colorScheme"
         className="kk-stagger-item kk-stagger-slow-5 lg:col-span-2"
         title={t('settings.colorScheme')}
         tourId="settings-color"
@@ -1139,6 +1188,7 @@ function AppearanceSection() {
       */}
       {testFeatureOn && (
         <SettingsCard
+        widgetId="settings.cursor"
           className="kk-stagger-item kk-stagger-slow-5 lg:col-span-2"
           title={t('settings.cursorPanel')}
           tourId="settings-cursor"
@@ -1156,9 +1206,10 @@ function AppearanceSection() {
         非空即开启、清空即关闭，铺满 8787 下的所有界面且高于全部悬浮窗。
         卡片内部只有「标题 + 输入框 + 开关」一行，外加三根滑动条。
       */}
+      <DashboardWidget id="settings.watermark" className="kk-stagger-item kk-stagger-slow-5 lg:col-span-2">
       <section
         data-tour="settings-watermark"
-        className="kk-glass kk-stagger-item kk-stagger-slow-5 rounded-[1.25rem] p-5 sm:p-6 lg:col-span-2"
+        className="kk-glass rounded-[1.25rem] p-5 sm:p-6"
       >
         <WatermarkPanel
           settings={appearanceDraft}
@@ -1166,8 +1217,10 @@ function AppearanceSection() {
           onChange={pushAppearance}
         />
       </section>
+      </DashboardWidget>
 
       <SettingsCard
+        widgetId="settings.performanceMode"
         className="kk-stagger-item kk-stagger-slow-5 lg:col-span-2"
         title={t('settings.performanceMode')}
         description={t('settings.performanceModeDesc')}
@@ -1178,6 +1231,7 @@ function AppearanceSection() {
 
       {/* 低配档照常显示（禁用 + 说明），整卡隐藏会显得「开过的东西自己不见了」 */}
       <SettingsCard
+        widgetId="settings.backgroundPreset"
         className="kk-stagger-item kk-stagger-slow-5 lg:col-span-2"
         title={t('settings.backgroundPreset')}
         description={t('settings.backgroundPresetDesc')}
@@ -1352,6 +1406,7 @@ function StoreOriginCard() {
 
   return (
     <SettingsCard
+        widgetId="settings.storeOrigin"
       className="kk-stagger-item kk-stagger-slow-6"
       title={t('settings.storeOrigin')}
       tourId="settings-store-origin"
@@ -1497,6 +1552,7 @@ function GithubTokenCard() {
 
   return (
     <SettingsCard
+        widgetId="settings.githubToken"
       className="kk-stagger-item kk-stagger-slow-6"
       title="GitHub API Token"
       tourId="settings-github"
@@ -1625,7 +1681,8 @@ function MultiThreadCard() {
   };
 
   return (
-    <section className="kk-glass kk-stagger-item kk-stagger-slow-6 flex flex-col rounded-[1.25rem] p-5 sm:p-6 lg:col-span-2">
+    <DashboardWidget id="settings.multiThread" className="kk-stagger-item kk-stagger-slow-6 lg:col-span-2">
+    <section className="kk-glass flex flex-col rounded-[1.25rem] p-5 sm:p-6">
       <div className="flex items-center justify-between gap-4">
         <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-800">
           {t('settings.multiThread')}
@@ -1700,6 +1757,7 @@ function MultiThreadCard() {
         </div>
       ) : null}
     </section>
+    </DashboardWidget>
   );
 }
 
@@ -1739,7 +1797,8 @@ function TestFeatureCard() {
   };
 
   return (
-    <section className="kk-glass kk-stagger-item kk-stagger-slow-6 flex flex-col rounded-[1.25rem] p-5 sm:p-6 lg:col-span-2">
+    <DashboardWidget id="settings.testFeature" className="kk-stagger-item kk-stagger-slow-6 lg:col-span-2">
+    <section className="kk-glass flex flex-col rounded-[1.25rem] p-5 sm:p-6">
       <div className="flex items-center justify-between gap-4">
         <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-800">
           {t('settings.testFeature')}
@@ -1753,14 +1812,23 @@ function TestFeatureCard() {
         />
       </div>
     </section>
+    </DashboardWidget>
   );
 }
 
 function StoreSection() {
   const t = useT();
+  const showWidget = useSettingsWidgetVisible();
+  if (
+    !showWidget('settings.resourceWebsite')
+    && !showWidget('settings.storeOrigin')
+    && !showWidget('settings.githubToken')
+    && !showWidget('settings.language')
+  ) return null;
   return (
     <SettingsSection id="kk-sec-store" labelKey="settings.sectionStore">
       <SettingsCard
+        widgetId="settings.resourceWebsite"
         className="kk-stagger-item kk-stagger-slow-6"
         title={t('settings.resourceWebsite')}
         tourId="settings-resource"
@@ -1781,6 +1849,7 @@ function StoreSection() {
       <GithubTokenCard />
 
       <SettingsCard
+        widgetId="settings.language"
         className="kk-stagger-item kk-stagger-slow-6"
         title={t('settings.language')}
         tourId="settings-language"
@@ -1818,6 +1887,7 @@ function AgreementCard() {
 
   return (
     <SettingsCard
+        widgetId="settings.agreement"
       className="kk-stagger-item kk-stagger-slow-6"
       title={t('settings.agreement')}
       description={t('settings.agreementDesc')}
@@ -1849,9 +1919,17 @@ function AgreementCard() {
 
 function SystemSection() {
   const t = useT();
+  const showWidget = useSettingsWidgetVisible();
+  if (
+    !showWidget('settings.tour')
+    && !showWidget('settings.agreement')
+    && !showWidget('settings.multiThread')
+    && !showWidget('settings.testFeature')
+  ) return null;
   return (
     <SettingsSection id="kk-sec-system" labelKey="settings.sectionSystem">
       <SettingsCard
+        widgetId="settings.tour"
         className="kk-stagger-item kk-stagger-slow-6"
         title={t('settings.tour')}
         description={t('settings.tourDesc')}
@@ -1881,6 +1959,8 @@ function SystemSection() {
 
 export default function SettingsPage() {
   const t = useT();
+  const { layoutReady } = useLayoutEdit();
+  const showWidget = useSettingsWidgetVisible();
   // 顶栏放「重置」（外观分区挂载）与「重启」入口：重置按节点选择；重启 = 清理缓存 + 自检 + 重启进程
   const [headerExtra, setHeaderExtra] = useState<ReactNode>(null);
   usePageHeader(
@@ -1894,6 +1974,15 @@ export default function SettingsPage() {
     }),
     [t, headerExtra],
   );
+  if (!layoutReady) {
+    return (
+      <div className="flex w-full flex-col gap-6 lg:gap-8">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-40 w-full animate-pulse rounded-[1.25rem] bg-white/25" />
+        ))}
+      </div>
+    );
+  }
   return (
     /* 设置页是长内容流式页：根层不能 h-full/min-h-0 自锁到视口高度，
        否则竖屏下后半段卡片会溢出滚动容器被裁掉（表现为只剩三分之一内容）。
@@ -1908,8 +1997,10 @@ export default function SettingsPage() {
         <SystemSection />
 
         {/* 维护自检报告：放在页面最底端——重启入口在顶栏，这里是它的「结果回执」 */}
+        {showWidget('settings.maintenanceReport') ? (
         <SettingsSection id="kk-sec-maintenance" labelKey="settings.maintenance">
           <SettingsCard
+        widgetId="settings.maintenanceReport"
             className="kk-stagger-item kk-stagger-slow-6 lg:col-span-2"
             title={t('settings.maintenanceLast')}
             description={t('settings.maintenanceHeaderHint')}
@@ -1918,6 +2009,7 @@ export default function SettingsPage() {
             <MaintenanceReportCard />
           </SettingsCard>
         </SettingsSection>
+        ) : null}
       </div>
     </div>
     </SettingsHeaderExtraContext.Provider>

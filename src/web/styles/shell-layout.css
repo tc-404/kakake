@@ -400,3 +400,209 @@ input:-webkit-autofill:focus {
 [class*='backdrop-blur-3xl'] {
   --tw-backdrop-blur: blur(calc(var(--kk-blur) * 2.9));
 }
+
+/*
+ * 页面滚动期间的临时降级：
+ *
+ * 滚动内容里同时出现多张大尺寸毛玻璃卡片（总览的系统监控、磁盘、系统信息等）时，
+ * Chromium 每帧都要为每张 backdrop-filter 卡片重新采样并模糊身后内容，叠加上
+ * 氛围层的缓慢漂移动画，GPU 合成跟不上，表现为滚动时整页（包括鼠标指针与悬停反馈）
+ * 一起发涩。滚动期间临时关掉滚动内容里的 backdrop-filter 并暂停氛围漂移，
+ * 停稳 140ms 后由 scroll-perf.ts 移除 class 恢复，标题、文字、卡片底色都不变。
+ * 只作用于 [data-kk-page-scroll] 内部，侧栏 / 顶栏等固定玻璃不动，避免整屏跳变。
+ */
+html.kk-page-scrolling [data-kk-page-scroll] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html.kk-page-scrolling .kk-ambient::before,
+html.kk-page-scrolling .kk-login-ambient::before {
+  animation-play-state: paused !important;
+}
+
+/*
+ * 侧边栏编辑模式：编辑按钮右侧滑出的两枚重置按钮（侧边栏 / 当前页面）。
+ * 用 grid-template-columns 0fr→1fr 做宽度展开动画，子层 min-width:0 + overflow:hidden
+ * 才能在收起时真正把宽度压到 0；停用态保留占位为 0，不挤压 GitHub 按钮。
+ */
+.kk-sidebar-reset-group {
+  display: grid;
+  grid-template-columns: 0fr;
+  min-width: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-columns calc(0.2s * var(--kk-motion, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+    opacity calc(0.16s * var(--kk-motion, 1)) ease;
+}
+.kk-sidebar-reset-group[data-open='true'] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+.kk-sidebar-reset-group > div {
+  min-width: 0;
+  overflow: hidden;
+}
+.kk-sidebar-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.5rem;
+  color: hsl(var(--muted-foreground));
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.kk-sidebar-reset-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.45);
+  color: rgb(15 118 110);
+}
+.kk-sidebar-reset-btn:focus-visible {
+  outline: 2px solid hsl(var(--primary) / 0.7);
+  outline-offset: 2px;
+}
+.kk-sidebar-reset-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+.kk-sidebar-reset-btn:disabled:hover {
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+}
+@media (prefers-reduced-motion: reduce) {
+  .kk-sidebar-reset-group {
+    transition: none;
+  }
+}
+html.kk-lowtier .kk-sidebar-reset-group {
+  transition: none;
+}
+
+/*
+ * 磁盘区域固定默认配色：整个区域（标题、环形图中心文字、统计项、进度条）
+ * 使用固定 HEX / rgba 常量与固定 slate 文本色，不跟随「配色方案」里的
+ * 全局字体色 / 组件及按钮色 / 品牌 Logo 色，也不参与全局字体渐变。
+ * 这里的 color 只是兜底，内部元素均显式指定固定色。
+ */
+.kk-disk-fixed {
+  color: #1e293b;
+}
+
+/*
+ * 侧边栏极窄档适配（容器查询，按侧栏自身宽度判断，不依赖视口断点）：
+ * 覆盖电脑 50px 下限与手机 20vw 下限。原则是窄到放不下时改为居中 / 换行 / 收起，
+ * 不让内容被 aside 的 overflow-hidden 吞掉。
+ */
+.kk-sidebar-inner {
+  container-type: inline-size;
+  container-name: kk-sidebar;
+}
+
+.kk-brand-mini {
+  display: none;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  background: rgb(var(--kk-glass-base) / 0.35);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* 版本徽标比品牌字宽：侧栏放不下整枚徽标时先隐藏，避免溢出被裁 */
+@container kk-sidebar (max-width: 130px) {
+  .kk-brand-version {
+    display: none;
+  }
+}
+
+/* 极窄档：收紧各区块留白；底部工具栏允许换行居中，按钮收 24px；导航项收紧内边距 */
+@container kk-sidebar (max-width: 104px) {
+  .kk-sidebar-head {
+    min-height: 0;
+    padding: 0.5rem 0.375rem;
+  }
+  .kk-sidebar-divider {
+    margin-left: 0.375rem;
+    margin-right: 0.375rem;
+  }
+  .kk-sidebar-footer {
+    padding: 0.375rem;
+  }
+  .kk-sidebar-footer .kk-sidebar-logout {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
+  }
+  .kk-sidebar-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.25rem;
+  }
+  .kk-sidebar-toolcluster {
+    display: contents;
+  }
+  .kk-sidebar-inner .kk-sidebar-tool-btn {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  .kk-sidebar-reset-btn {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  /* 收起态在极窄档直接移除（零宽网格项仍会吃掉一个 gap，导致多余换行） */
+  .kk-sidebar-reset-group[data-open="false"] {
+    display: none;
+  }
+  .kk-sidebar-inner .kk-nav {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+  }
+  .kk-sidebar-inner .kk-nav-item {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
+    gap: 0.25rem;
+  }
+  /* 编辑提示整句在 50px 栏里会被折成一字一行，极窄档不显示 */
+  .kk-sidebar-inner .kk-nav-edit-hint {
+    display: none;
+  }
+}
+
+/* 品牌字放不下：改成居中首字方牌 */
+@container kk-sidebar (max-width: 76px) {
+  .kk-sidebar-head {
+    align-items: center;
+  }
+  .kk-brand-full {
+    display: none;
+  }
+  .kk-brand-mini {
+    display: inline-flex;
+  }
+}
+
+/* 两枚重置按钮并排都放不下时改为上下排列（24×2 + 间距 > 可用宽度） */
+@container kk-sidebar (max-width: 72px) {
+  .kk-sidebar-reset-group > div {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
+/* 图标档编辑模式：图标与操作按钮从左右并排改为上下居中，50px 栏也能完整显示 */
+@container kk-sidebar (max-width: 79px) {
+  .kk-sidebar-inner .kk-nav--editing .kk-nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.125rem;
+    padding: 0.25rem 0.125rem;
+  }
+  .kk-sidebar-inner .kk-nav--editing .kk-nav-tools {
+    margin-left: 0;
+  }
+}

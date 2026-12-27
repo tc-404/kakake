@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { getDeviceTier } from '@/lib/device-tier';
 import { useT } from '@/lib/i18n';
 import { isPageScrolling } from '@/lib/scroll-perf';
@@ -288,14 +288,25 @@ export function SparklineCard({
     return out;
   };
 
-  const arr1 = history.length > 0 ? history : [currentPercent];
-  const arr2 = history2 && history2.length > 0 ? history2 : null;
-  const pts1 = toPts(arr1);
-  const pts2 = history2 ? toPts(arr2 ?? [current2 ?? 0]) : null;
-  const line1 = smoothLinePath(pts1, bigDeltaPx);
-  const area1 = areaFromLine(line1, pts1, h);
-  const line2 = pts2 ? smoothLinePath(pts2, bigDeltaPx) : '';
-  const area2 = pts2 ? areaFromLine(line2, pts2, h) : '';
+  /*
+   * 曲线几何（两条序列的坐标点 / 样条路径 / 面积闭合）只在数据或时钟推进时重算。
+   * 悬浮读数每移动一次鼠标就 setHoverRatio，若把这些一起重算，等于拖鼠标时
+   * 每秒近百次重建 120 段样条字符串 + 120 个 toFixed，正好卡在悬停跟踪上；
+   * 它们与 hoverRatio 无关，用 useMemo 缓存后，鼠标移动只更新十字线与气泡。
+   */
+  const geom = useMemo(() => {
+    const a1 = history.length > 0 ? history : [currentPercent];
+    const a2 = history2 && history2.length > 0 ? history2 : null;
+    const p1 = toPts(a1);
+    const p2 = history2 ? toPts(a2 ?? [current2 ?? 0]) : null;
+    const l1 = smoothLinePath(p1, bigDeltaPx);
+    const ar1 = areaFromLine(l1, p1, h);
+    const l2 = p2 ? smoothLinePath(p2, bigDeltaPx) : '';
+    const ar2 = p2 ? areaFromLine(l2, p2, h) : '';
+    return { arr1: a1, arr2: a2, pts2: p2, line1: l1, area1: ar1, line2: l2, area2: ar2 };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- toPts 只读这些原始值
+  }, [history, currentPercent, history2, current2, hasTimes, times, renderNow, windowMs, bigDeltaPx, span, pad, h]);
+  const { arr1, arr2, pts2, line1, area1, line2, area2 } = geom;
 
   const uid = useId().replace(/:/g, '');
   const gid = `spark-${uid}`;
@@ -335,11 +346,40 @@ export function SparklineCard({
       : arr2[Math.max(0, Math.min(arr2.length - 1, Math.round(hoverRatio * (arr2.length - 1))))] ?? null;
   const dual = hv2 != null;
 
+  /*
+   * 悬浮读数按帧合并：鼠标每秒能来上百个 mousemove，每个都 setState + 量一次
+   * getBoundingClientRect 会把合成线程拖住，表现为十字线 / 气泡跟踪发涩。
+   * 这里只记最新 clientX，下一帧统一量一次位置并提交。
+   */
+  const plotRef = useRef<HTMLDivElement>(null);
+  const hoverRafRef = useRef(0);
+  const pendingXRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (hoverRafRef.current) cancelAnimationFrame(hoverRafRef.current);
+  }, []);
   const onMove = (e: MouseEvent<HTMLDivElement>) => {
     if (!canHover) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    setHoverRatio(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)));
+    pendingXRef.current = e.clientX;
+    if (hoverRafRef.current) return;
+    hoverRafRef.current = requestAnimationFrame(() => {
+      hoverRafRef.current = 0;
+      const clientX = pendingXRef.current;
+      pendingXRef.current = null;
+      const el = plotRef.current;
+      if (clientX == null || !el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const next = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      setHoverRatio((prev) => (prev != null && Math.abs(prev - next) < 0.0005 ? prev : next));
+    });
+  };
+  const endHover = () => {
+    pendingXRef.current = null;
+    if (hoverRafRef.current) {
+      cancelAnimationFrame(hoverRafRef.current);
+      hoverRafRef.current = 0;
+    }
+    setHoverRatio(null);
   };
 
   const hoverY = hoverRatio == null || hv1 == null ? 0 : yOf(hv1);
@@ -363,9 +403,10 @@ export function SparklineCard({
         </div>
       ) : null}
       <div
+        ref={plotRef}
         className="relative flex flex-1 items-center"
         onMouseMove={onMove}
-        onMouseLeave={() => setHoverRatio(null)}
+        onMouseLeave={endHover}
       >
         <div className="relative w-full" style={{ height: h }}>
           <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="overflow-visible">

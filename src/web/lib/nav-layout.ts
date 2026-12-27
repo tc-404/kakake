@@ -13,7 +13,97 @@ export interface NavLayout {
   order: string[];
   /** 被隐藏的路径 */
   hidden: string[];
+  /** 总览页被隐藏的组件卡片 ID；保存后普通模式不再渲染，编辑模式里可恢复 */
+  dashboardHidden: string[];
+  /** 插件列表页被隐藏的组件 ID；规则与 dashboardHidden 相同 */
+  pluginsHidden: string[];
+  /** 开放平台页被隐藏的组件 ID；规则与 dashboardHidden 相同 */
+  openPlatformHidden: string[];
+  /** 运行日志页被隐藏的组件 ID；规则与 dashboardHidden 相同 */
+  logsHidden: string[];
+  /** 系统设置页被隐藏的组件 ID；规则与 dashboardHidden 相同 */
+  settingsHidden: string[];
 }
+
+/** 总览页可隐藏组件白名单；必须与后端 src/admin/nav-layout.service.ts 的 DASHBOARD_WIDGET_IDS 一致 */
+export const DASHBOARD_WIDGET_IDS: readonly string[] = [
+  'stat.listen',
+  'stat.connected',
+  'stat.plugins',
+  'stat.loaded',
+  'connections',
+  'monitor.cpu',
+  'monitor.mem',
+  'monitor.disk',
+  'info.os',
+  'info.cpu',
+  'info.sysUptime',
+  'info.runtime',
+];
+
+const DASHBOARD_WIDGET_SET = new Set<string>(DASHBOARD_WIDGET_IDS);
+
+/** 插件列表页可隐藏组件白名单；必须与后端 src/admin/nav-layout.service.ts 的 PLUGINS_WIDGET_IDS 一致 */
+export const PLUGINS_WIDGET_IDS: readonly string[] = [
+  'plugins.toolbar',
+  'plugins.stats',
+  'plugins.filter',
+];
+
+const PLUGINS_WIDGET_SET = new Set<string>(PLUGINS_WIDGET_IDS);
+
+/** 开放平台页可隐藏组件白名单；必须与后端 src/admin/nav-layout.service.ts 的 OPEN_PLATFORM_WIDGET_IDS 一致 */
+export const OPEN_PLATFORM_WIDGET_IDS: readonly string[] = [
+  'openPlatform.login',
+  'openPlatform.stats',
+  'openPlatform.listHeader',
+];
+
+const OPEN_PLATFORM_WIDGET_SET = new Set<string>(OPEN_PLATFORM_WIDGET_IDS);
+
+/** 运行日志页可隐藏组件白名单；必须与后端 src/admin/nav-layout.service.ts 的 LOGS_WIDGET_IDS 一致 */
+export const LOGS_WIDGET_IDS: readonly string[] = [
+  'logs.search',
+  'logs.category',
+  'logs.level',
+  'logs.file',
+  'logs.refresh',
+  'logs.copy',
+  'logs.download',
+  'logs.clear',
+  'logs.autoscroll',
+];
+
+const LOGS_WIDGET_SET = new Set<string>(LOGS_WIDGET_IDS);
+
+/** 系统设置页可隐藏组件白名单；必须与后端 src/admin/nav-layout.service.ts 的 SETTINGS_WIDGET_IDS 一致 */
+export const SETTINGS_WIDGET_IDS: readonly string[] = [
+  'settings.listenAddress',
+  'settings.runtimeParams',
+  'settings.publicApi',
+  'settings.proxyApi',
+  'settings.inboundGuard',
+  'settings.logToFile',
+  'settings.loginGuard',
+  'settings.title',
+  'settings.appearance',
+  'settings.colorScheme',
+  'settings.cursor',
+  'settings.watermark',
+  'settings.performanceMode',
+  'settings.backgroundPreset',
+  'settings.storeOrigin',
+  'settings.githubToken',
+  'settings.resourceWebsite',
+  'settings.language',
+  'settings.tour',
+  'settings.agreement',
+  'settings.multiThread',
+  'settings.testFeature',
+  'settings.maintenanceReport',
+];
+
+const SETTINGS_WIDGET_SET = new Set<string>(SETTINGS_WIDGET_IDS);
 
 /**
  * 侧边栏全部导航路径，顺序 = 出厂默认顺序。
@@ -57,6 +147,11 @@ export function isNavHidable(href: string): boolean {
 export const DEFAULT_NAV_LAYOUT: NavLayout = {
   order: [...NAV_HREFS],
   hidden: [...DEFAULT_HIDDEN],
+  dashboardHidden: [],
+  pluginsHidden: [],
+  openPlatformHidden: [],
+  logsHidden: [],
+  settingsHidden: [],
 };
 
 /* ─────────── 轻量外部 store ─────────── */
@@ -180,7 +275,32 @@ export function normalizeNavLayout(raw: Partial<NavLayout> | null | undefined): 
     hidden.add(href);
   }
   if (hidden.size >= order.length) hidden.clear();
-  return { order, hidden: [...hidden] };
+  const dashboardHidden: string[] = [];
+  for (const id of Array.isArray(src.dashboardHidden) ? src.dashboardHidden : []) {
+    if (typeof id !== 'string' || !DASHBOARD_WIDGET_SET.has(id) || dashboardHidden.includes(id)) continue;
+    dashboardHidden.push(id);
+  }
+  const pluginsHidden: string[] = [];
+  for (const id of Array.isArray(src.pluginsHidden) ? src.pluginsHidden : []) {
+    if (typeof id !== 'string' || !PLUGINS_WIDGET_SET.has(id) || pluginsHidden.includes(id)) continue;
+    pluginsHidden.push(id);
+  }
+  const openPlatformHidden: string[] = [];
+  for (const id of Array.isArray(src.openPlatformHidden) ? src.openPlatformHidden : []) {
+    if (typeof id !== 'string' || !OPEN_PLATFORM_WIDGET_SET.has(id) || openPlatformHidden.includes(id)) continue;
+    openPlatformHidden.push(id);
+  }
+  const logsHidden: string[] = [];
+  for (const id of Array.isArray(src.logsHidden) ? src.logsHidden : []) {
+    if (typeof id !== 'string' || !LOGS_WIDGET_SET.has(id) || logsHidden.includes(id)) continue;
+    logsHidden.push(id);
+  }
+  const settingsHidden: string[] = [];
+  for (const id of Array.isArray(src.settingsHidden) ? src.settingsHidden : []) {
+    if (typeof id !== 'string' || !SETTINGS_WIDGET_SET.has(id) || settingsHidden.includes(id)) continue;
+    settingsHidden.push(id);
+  }
+  return { order, hidden: [...hidden], dashboardHidden, pluginsHidden, openPlatformHidden, logsHidden, settingsHidden };
 }
 
 /**

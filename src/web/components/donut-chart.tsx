@@ -216,10 +216,10 @@ export function DonutChart({
       </svg>
 
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-        <div className="max-w-[86%] truncate text-[11px] font-medium uppercase tracking-wide text-slate-500">
+        <div className="max-w-[86%] truncate text-[11px] font-medium uppercase tracking-wide" style={{ color: '#64748b' }}>
           {active ? active.label : centerLabel}
         </div>
-        <div className="mt-0.5 flex items-baseline justify-center leading-none text-slate-800">
+        <div className="mt-0.5 flex items-baseline justify-center leading-none" style={{ color: '#1e293b' }}>
           <span
             className={cn('kk-disk-value whitespace-nowrap font-bold tabular-nums tracking-tight', valueSizeClass)}
             style={{ maxWidth: holeWidth }}
@@ -228,7 +228,7 @@ export function DonutChart({
             {centerText}
           </span>
         </div>
-        <div className="mt-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="mt-1 text-[10px] font-medium uppercase tracking-wider" style={{ color: '#94a3b8' }}>
           {active ? `${Math.round(active.f * 100)}%` : ''}
         </div>
       </div>

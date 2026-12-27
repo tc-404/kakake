@@ -44,6 +44,9 @@ const commonMessages = {
   'navEdit.hiddenNote': { zh: '已隐藏，退出编辑后不再显示', en: 'Hidden — it disappears after you finish' },
   'navEdit.saveFailed': { zh: '导航设置保存失败', en: 'Failed to save navigation settings' },
   'navEdit.drag': { zh: '拖动排序', en: 'Drag to reorder' },
+  'navEdit.resetSidebar': { zh: '重置侧边栏', en: 'Reset sidebar' },
+  'navEdit.resetPage': { zh: '重置本页面', en: 'Reset this page' },
+  'navEdit.resetPageUnavailable': { zh: '当前页面没有可重置的组件', en: 'Nothing to reset on this page' },
 
   // ───────── 通用按钮 ─────────
   'btn.confirm': { zh: '确定', en: 'Confirm' },

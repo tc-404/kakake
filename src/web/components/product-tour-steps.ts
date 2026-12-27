@@ -88,6 +88,17 @@ function navEntryHidden(tourId: string): boolean {
   return getNavLayoutSnapshot().hidden.includes(href);
 }
 
+/** 总览页某个组件被用户隐藏时，对应导览步骤直接跳过，避免找不到高亮目标 */
+const dashboardWidgetHidden = (id: string) => getNavLayoutSnapshot().dashboardHidden.includes(id);
+/** 插件列表页某个组件被用户隐藏时，对应导览步骤同样跳过 */
+const pluginsWidgetHidden = (id: string) => getNavLayoutSnapshot().pluginsHidden.includes(id);
+/** 开放平台页某个组件被用户隐藏时，对应导览步骤同样跳过 */
+const openPlatformWidgetHidden = (id: string) => getNavLayoutSnapshot().openPlatformHidden.includes(id);
+/** 运行日志页某个组件被用户隐藏时，对应导览步骤同样跳过 */
+const logsWidgetHidden = (id: string) => getNavLayoutSnapshot().logsHidden.includes(id);
+/** 系统设置页某个组件被用户隐藏时，对应导览步骤同样跳过 */
+const settingsWidgetHidden = (id: string) => getNavLayoutSnapshot().settingsHidden.includes(id);
+
 export const STEPS: TourStep[] = [
   {
     id: 'dashboard',
@@ -138,6 +149,12 @@ export const STEPS: TourStep[] = [
       'tour.dashboardStatsBody2',
     ],
     callout: { tone: 'tip', text: 'tour.dashboardStatsCallout' },
+    skipIf: () => (
+      dashboardWidgetHidden('stat.listen')
+      && dashboardWidgetHidden('stat.connected')
+      && dashboardWidgetHidden('stat.plugins')
+      && dashboardWidgetHidden('stat.loaded')
+    ),
   },
   {
     id: 'dash-stat-listen',
@@ -148,6 +165,7 @@ export const STEPS: TourStep[] = [
       'tour.dashStatListenBody1',
       'tour.dashStatListenBody2',
     ],
+    skipIf: () => dashboardWidgetHidden('stat.listen'),
   },
   {
     id: 'dash-stat-connected',
@@ -158,6 +176,7 @@ export const STEPS: TourStep[] = [
       'tour.dashStatConnectedBody1',
       'tour.dashStatConnectedBody2',
     ],
+    skipIf: () => dashboardWidgetHidden('stat.connected'),
   },
   {
     id: 'dash-stat-plugins',
@@ -168,6 +187,7 @@ export const STEPS: TourStep[] = [
       'tour.dashStatPluginsBody1',
       'tour.dashStatPluginsBody2',
     ],
+    skipIf: () => dashboardWidgetHidden('stat.plugins'),
   },
   {
     id: 'dash-stat-loaded',
@@ -178,6 +198,7 @@ export const STEPS: TourStep[] = [
       'tour.dashStatLoadedBody1',
       'tour.dashStatLoadedBody2',
     ],
+    skipIf: () => dashboardWidgetHidden('stat.loaded'),
   },
   {
     id: 'nav-connections',
@@ -377,6 +398,7 @@ export const STEPS: TourStep[] = [
       'tour.pluginsStatsBody2',
     ],
     callout: { tone: 'warn', text: 'tour.pluginsStatsCallout' },
+    skipIf: () => pluginsWidgetHidden('plugins.stats'),
   },
   {
     id: 'plugins-filter',
@@ -388,6 +410,7 @@ export const STEPS: TourStep[] = [
       'tour.pluginsFilterBody2',
       'tour.pluginsFilterBody3',
     ],
+    skipIf: () => pluginsWidgetHidden('plugins.filter'),
   },
   {
     id: 'plugins-toolbar',
@@ -399,6 +422,7 @@ export const STEPS: TourStep[] = [
       'tour.pluginsToolbarBody2',
       'tour.pluginsToolbarBody3',
     ],
+    skipIf: () => pluginsWidgetHidden('plugins.toolbar'),
   },
   {
     id: 'plugins-upload',
@@ -802,6 +826,7 @@ export const STEPS: TourStep[] = [
       'tour.opLoginBody4',
     ],
     callout: { tone: 'warn', text: 'tour.opLoginCallout' },
+    skipIf: () => openPlatformWidgetHidden('openPlatform.login'),
   },
   {
     id: 'op-stats',
@@ -812,6 +837,7 @@ export const STEPS: TourStep[] = [
       'tour.opStatsBody1',
       'tour.opStatsBody2',
     ],
+    skipIf: () => openPlatformWidgetHidden('openPlatform.stats'),
   },
   {
     id: 'op-add',
@@ -823,6 +849,8 @@ export const STEPS: TourStep[] = [
       'tour.opAddBody2',
       'tour.opAddBody3',
     ],
+    // 账号列表头部（含添加账号按钮）被用户隐藏时，没有可高亮的按钮
+    skipIf: () => openPlatformWidgetHidden('openPlatform.listHeader'),
   },
   {
     id: 'op-card',
@@ -1117,6 +1145,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-filters"]',
     title: 'tour.logsFiltersTitle',
+    skipIf: () => logsWidgetHidden('logs.search') && logsWidgetHidden('logs.category') && logsWidgetHidden('logs.level') && logsWidgetHidden('logs.file'),
     body: [
       'tour.logsFiltersBody1',
       'tour.logsFiltersBody2',
@@ -1128,6 +1157,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-search"]',
     title: 'tour.logsSearchTitle',
+    skipIf: () => logsWidgetHidden('logs.search'),
     body: [
       'tour.logsSearchBody1',
     ],
@@ -1137,6 +1167,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-cat"]',
     title: 'tour.logsCatTitle',
+    skipIf: () => logsWidgetHidden('logs.category'),
     body: [
       'tour.logsCatBody1',
       'tour.logsCatBody2',
@@ -1148,6 +1179,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-level"]',
     title: 'tour.logsLevelTitle',
+    skipIf: () => logsWidgetHidden('logs.level'),
     body: [
       'tour.logsLevelBody1',
       'tour.logsLevelBody2',
@@ -1159,6 +1191,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-file"]',
     title: 'tour.logsFileTitle',
+    skipIf: () => logsWidgetHidden('logs.file'),
     body: [
       'tour.logsFileBody1',
       'tour.logsFileBody2',
@@ -1187,6 +1220,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-toolbar"]',
     title: 'tour.logsToolbarTitle',
+    skipIf: () => logsWidgetHidden('logs.refresh') && logsWidgetHidden('logs.copy') && logsWidgetHidden('logs.download') && logsWidgetHidden('logs.clear') && logsWidgetHidden('logs.autoscroll'),
     body: [
       'tour.logsToolbarBody1',
       'tour.logsToolbarBody2',
@@ -1197,6 +1231,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-refresh"]',
     title: 'tour.logsRefreshTitle',
+    skipIf: () => logsWidgetHidden('logs.refresh'),
     body: [
       'tour.logsRefreshBody1',
       'tour.logsRefreshBody2',
@@ -1207,6 +1242,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-copy"]',
     title: 'tour.logsCopyTitle',
+    skipIf: () => logsWidgetHidden('logs.copy'),
     body: [
       'tour.logsCopyBody1',
       'tour.logsCopyBody2',
@@ -1217,6 +1253,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-download"]',
     title: 'tour.logsDownloadTitle',
+    skipIf: () => logsWidgetHidden('logs.download'),
     body: [
       'tour.logsDownloadBody1',
       'tour.logsDownloadBody2',
@@ -1228,6 +1265,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-clear"]',
     title: 'tour.logsClearTitle',
+    skipIf: () => logsWidgetHidden('logs.clear'),
     body: [
       'tour.logsClearBody1',
       'tour.logsClearBody2',
@@ -1239,6 +1277,7 @@ export const STEPS: TourStep[] = [
     route: '/logs',
     target: '[data-tour="logs-autoscroll"]',
     title: 'tour.logsAutoscrollTitle',
+    skipIf: () => logsWidgetHidden('logs.autoscroll'),
     body: [
       'tour.logsAutoscrollBody1',
       'tour.logsAutoscrollBody2',
@@ -1262,6 +1301,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-listen"]',
     title: 'tour.settingsListenTitle',
+    skipIf: () => settingsWidgetHidden('settings.listenAddress'),
     body: [
       'tour.settingsListenBody1',
       'tour.settingsListenBody2',
@@ -1272,6 +1312,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="row-host"]',
     title: 'tour.rowHostTitle',
+    skipIf: () => settingsWidgetHidden('settings.listenAddress'),
     body: [
       'tour.rowHostBody1',
       'tour.rowHostBody2',
@@ -1283,6 +1324,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="row-port"]',
     title: 'tour.rowPortTitle',
+    skipIf: () => settingsWidgetHidden('settings.listenAddress'),
     body: [
       'tour.rowPortBody1',
       'tour.rowPortBody2',
@@ -1294,6 +1336,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-runtime"]',
     title: 'tour.settingsRuntimeTitle',
+    skipIf: () => settingsWidgetHidden('settings.runtimeParams'),
     body: [
       'tour.settingsRuntimeBody1',
     ],
@@ -1303,6 +1346,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="row-loglevel"]',
     title: 'tour.rowLoglevelTitle',
+    skipIf: () => settingsWidgetHidden('settings.runtimeParams'),
     body: [
       'tour.rowLoglevelBody1',
       'tour.rowLoglevelBody2',
@@ -1313,6 +1357,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="row-timeout"]',
     title: 'tour.rowTimeoutTitle',
+    skipIf: () => settingsWidgetHidden('settings.runtimeParams'),
     body: [
       'tour.rowTimeoutBody1',
       'tour.rowTimeoutBody2',
@@ -1323,6 +1368,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-title"]',
     title: 'tour.settingsTitleTitle',
+    skipIf: () => settingsWidgetHidden('settings.title'),
     body: [
       'tour.settingsTitleBody1',
       'tour.settingsTitleBody2',
@@ -1333,6 +1379,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="row-title"]',
     title: 'tour.rowTitleTitle',
+    skipIf: () => settingsWidgetHidden('settings.title'),
     body: [
       'tour.rowTitleBody1',
       'tour.rowTitleBody2',
@@ -1355,6 +1402,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-appearance"]',
     title: 'tour.settingsAppearanceTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.settingsAppearanceBody1',
       'tour.settingsAppearanceBody2',
@@ -1365,6 +1413,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-bg"]',
     title: 'tour.apBgTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apBgBody1',
       'tour.apBgBody2',
@@ -1375,6 +1424,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-uiSpeed"]',
     title: 'tour.apUiSpeedTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apUiSpeedBody1',
     ],
@@ -1384,6 +1434,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-cardOpacity"]',
     title: 'tour.apCardOpacityTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apCardOpacityBody1',
     ],
@@ -1393,6 +1444,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-cardBlur"]',
     title: 'tour.apCardBlurTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apCardBlurBody1',
     ],
@@ -1402,6 +1454,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-card2Opacity"]',
     title: 'tour.apCard2OpacityTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apCard2OpacityBody1',
       'tour.apCard2OpacityBody2',
@@ -1412,6 +1465,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-card2Blur"]',
     title: 'tour.apCard2BlurTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apCard2BlurBody1',
     ],
@@ -1421,6 +1475,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-backgroundBlur"]',
     title: 'tour.apBackgroundBlurTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apBackgroundBlurBody1',
       'tour.apBackgroundBlurBody2',
@@ -1431,6 +1486,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-sidebarWidthPc"]',
     title: 'tour.apSidebarWidthPcTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apSidebarWidthPcBody1',
       'tour.apSidebarWidthPcBody2',
@@ -1441,6 +1497,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="ap-row-sidebarWidthMobile"]',
     title: 'tour.apSidebarWidthMobileTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
     body: [
       'tour.apSidebarWidthMobileBody1',
       'tour.apSidebarWidthMobileBody2',
@@ -1451,6 +1508,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-color"]',
     title: 'tour.settingsColorTitle',
+    skipIf: () => settingsWidgetHidden('settings.colorScheme'),
     body: [
       'tour.settingsColorBody1',
       'tour.settingsColorBody2',
@@ -1461,6 +1519,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="color-panel"]',
     title: 'tour.colorPanelTitle',
+    skipIf: () => settingsWidgetHidden('settings.colorScheme'),
     body: [
       'tour.colorPanelBody1',
       'tour.colorPanelBody2',
@@ -1472,6 +1531,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="color-panel"]',
     title: 'tour.colorGradientTitle',
+    skipIf: () => settingsWidgetHidden('settings.colorScheme'),
     body: [
       'tour.colorGradientBody1',
       'tour.colorGradientBody2',
@@ -1483,6 +1543,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-watermark"]',
     title: 'tour.settingsWatermarkTitle',
+    skipIf: () => settingsWidgetHidden('settings.watermark'),
     body: [
       'tour.settingsWatermarkBody1',
       'tour.settingsWatermarkBody2',
@@ -1494,6 +1555,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-performance"]',
     title: 'tour.settingsPerformanceTitle',
+    skipIf: () => settingsWidgetHidden('settings.performanceMode'),
     body: [
       'tour.settingsPerformanceBody1',
       'tour.settingsPerformanceBody2',
@@ -1505,6 +1567,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="perf-mode-toggle"]',
     title: 'tour.perfModeToggleTitle',
+    skipIf: () => settingsWidgetHidden('settings.performanceMode'),
     body: [
       'tour.perfModeToggleBody1',
       'tour.perfModeToggleBody2',
@@ -1517,6 +1580,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-bg-preset"]',
     title: 'tour.settingsBgPresetTitle',
+    skipIf: () => settingsWidgetHidden('settings.backgroundPreset'),
     body: [
       'tour.settingsBgPresetBody1',
       'tour.settingsBgPresetBody2',
@@ -1527,6 +1591,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-store-origin"]',
     title: 'tour.settingsStoreOriginTitle',
+    skipIf: () => settingsWidgetHidden('settings.storeOrigin'),
     body: [
       'tour.settingsStoreOriginBody1',
       'tour.settingsStoreOriginBody2',
@@ -1539,6 +1604,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-resource"]',
     title: 'tour.settingsResourceTitle',
+    skipIf: () => settingsWidgetHidden('settings.resourceWebsite'),
     body: [
       'tour.settingsResourceBody1',
     ],
@@ -1548,6 +1614,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-github"]',
     title: 'tour.settingsGithubTitle',
+    skipIf: () => settingsWidgetHidden('settings.githubToken'),
     body: [
       'tour.settingsGithubBody1',
     ],
@@ -1557,6 +1624,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-language"]',
     title: 'tour.settingsLanguageTitle',
+    skipIf: () => settingsWidgetHidden('settings.language'),
     body: [
       'tour.settingsLanguageBody1',
     ],
@@ -1566,6 +1634,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-login-guard"]',
     title: 'tour.settingsLoginGuardTitle',
+    skipIf: () => settingsWidgetHidden('settings.loginGuard'),
     body: [
       'tour.settingsLoginGuardBody1',
     ],
@@ -1635,6 +1704,7 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="settings-tour"]',
     title: 'tour.settingsTourTitle',
+    skipIf: () => settingsWidgetHidden('settings.tour'),
     body: [
       'tour.settingsTourBody1',
     ],

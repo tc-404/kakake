@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import {
   Activity, Info, MonitorSmartphone, Cpu,
-  Clock, Timer, type LucideIcon,
+  Clock, Timer, ChevronDown, type LucideIcon,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { SparklineCard } from '@/components/system-metric-cards';
 import { DiskCard } from '@/components/disk-card';
+import { DashboardWidget } from '@/components/dashboard-widget';
+import { useLayoutEdit } from '@/lib/layout-edit';
 import { cn } from '@/lib/utils';
 import { t, useT } from '@/lib/i18n';
 import { getPerfMode, perfPollMs, subscribeDeviceTier } from '@/lib/device-tier';
@@ -94,8 +96,13 @@ function MiniBar({
 
 type InfoTone = 'slate' | 'teal' | 'brand' | 'amber';
 
+const INFO_WIDGET_IDS = ['info.os', 'info.cpu', 'info.sysUptime', 'info.runtime'] as const;
+/** 系统信息折叠状态的本地记忆：展开后下次进入总览仍保持展开 */
+const SYS_INFO_OPEN_KEY = 'kk-dashboard-sys-info-open';
+
 type InfoItem = {
   key: string;
+  id: (typeof INFO_WIDGET_IDS)[number];
   label: string;
   value: string;
   sub?: string;
@@ -119,7 +126,7 @@ function InfoCard({ item }: { item: InfoItem }) {
   return (
     <div
       className={cn(
-        'kk-glass flex flex-col gap-2 rounded-[1.1rem] p-3.5',
+        'kk-glass flex h-full flex-col gap-2 rounded-[1.1rem] p-3.5',
         item.wide && 'sm:col-span-2',
       )}
     >
@@ -140,22 +147,55 @@ function InfoCard({ item }: { item: InfoItem }) {
 
 function SystemInfoCards({ metrics }: { metrics: Metrics | null }) {
   const t = useT();
+  const { editing, hiddenWidgets } = useLayoutEdit();
+  const [sysInfoOpen, setSysInfoOpen] = useState(() => {
+    try {
+      return localStorage.getItem(SYS_INFO_OPEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const anyActive = INFO_WIDGET_IDS.some((id) => !hiddenWidgets.has(id));
+  if (!editing && !anyActive) return null;
+
+  /** 受控 details：点击标题切换并记住选择；编辑模式下强制展开，便于管理隐藏组件 */
+  const toggleSysInfo = (e: MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (editing) return;
+    setSysInfoOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SYS_INFO_OPEN_KEY, next ? '1' : '0');
+      } catch { /* 隐私模式等写不进去，只影响本次会话 */ }
+      return next;
+    });
+  };
+
+  const placeholderLabels = [t('dashboard.infoOs'), 'CPU', t('dashboard.infoSysUptime'), t('dashboard.infoRuntime')];
+
   if (!metrics) {
     return (
-      <section className="space-y-3">
-        <SystemInfoHeader />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {[t('dashboard.infoOs'), 'CPU', t('dashboard.infoSysUptime'), t('dashboard.infoRuntime')].map((l) => (
-            <div key={l} className="kk-glass flex items-center gap-2.5 rounded-[1.1rem] p-3.5">
-              <span className="h-9 w-9 shrink-0 animate-pulse rounded-xl bg-white/40" />
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{l}</div>
-                <div className="text-sm text-muted-foreground">{t('dashboard.collecting')}</div>
+      <details className="group space-y-3" open={editing ? true : sysInfoOpen}>
+        <summary
+          onClick={toggleSysInfo}
+          className="cursor-pointer list-none rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/60 [&::-webkit-details-marker]:hidden"
+        >
+          <SystemInfoHeader />
+        </summary>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {INFO_WIDGET_IDS.map((id, i) => (
+            <DashboardWidget key={id} id={id}>
+              <div className="kk-glass flex h-full items-center gap-2.5 rounded-[1.1rem] p-3.5">
+                <span className="h-9 w-9 shrink-0 animate-pulse rounded-xl bg-white/40" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{placeholderLabels[i]}</div>
+                  <div className="text-sm text-muted-foreground">{t('dashboard.collecting')}</div>
+                </div>
               </div>
-            </div>
+            </DashboardWidget>
           ))}
         </div>
-      </section>
+      </details>
     );
   }
 
@@ -171,64 +211,85 @@ function SystemInfoCards({ metrics }: { metrics: Metrics | null }) {
 
   const items: InfoItem[] = [
     {
-      key: 'os', label: t('dashboard.infoOs'), icon: MonitorSmartphone, tone: 'slate',
+      key: 'os', id: 'info.os', label: t('dashboard.infoOs'), icon: MonitorSmartphone, tone: 'slate',
       value: metrics.host.platformLabel,
       sub: `${metrics.host.arch} · ${metrics.host.hostname || '—'}`,
     },
     {
-      key: 'cpu', label: 'CPU', icon: Cpu, tone: 'teal',
+      key: 'cpu', id: 'info.cpu', label: 'CPU', icon: Cpu, tone: 'teal',
       value: metrics.cpu.model || '—',
       sub: [coreText, metrics.cpu.speedMHz > 0 ? `${metrics.cpu.speedMHz} MHz` : '']
         .filter(Boolean).join(' · '),
     },
     {
-      key: 'sysUptime', label: t('dashboard.infoSysUptime'), icon: Timer, tone: 'brand',
+      key: 'sysUptime', id: 'info.sysUptime', label: t('dashboard.infoSysUptime'), icon: Timer, tone: 'brand',
       value: metrics.systemUptimeSec != null ? formatUptime(metrics.systemUptimeSec) : '—',
       sub: t('dashboard.infoSinceBoot'),
     },
     {
-      key: 'runtime', label: t('dashboard.infoRuntime'), icon: Clock, tone: 'brand',
+      key: 'runtime', id: 'info.runtime', label: t('dashboard.infoRuntime'), icon: Clock, tone: 'brand',
       value: formatUptime(metrics.uptimeSec),
       sub: `Node.js ${metrics.host.nodeVersion}`,
     },
   ];
 
   return (
-    <section className="space-y-3">
-      <SystemInfoHeader />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <details className="group space-y-3" open={editing ? true : sysInfoOpen}>
+      <summary
+        onClick={toggleSysInfo}
+        className="cursor-pointer list-none rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/60 [&::-webkit-details-marker]:hidden"
+      >
+        <SystemInfoHeader />
+      </summary>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         {items.map((item) => (
-          <InfoCard key={item.key} item={item} />
+          <DashboardWidget key={item.id} id={item.id}>
+            <InfoCard item={item} />
+          </DashboardWidget>
         ))}
       </div>
-    </section>
+    </details>
   );
 }
 
 function SystemInfoHeader() {
   const t = useT();
   return (
-    <div>
-      <h2 className="flex items-center gap-2 text-base font-semibold">
-        <Info className="h-4 w-4 text-primary" />
-        {}
-        <span>{t('dashboard.sysInfoTitle')}</span>
-      </h2>
-      <p className="text-xs text-muted-foreground">{t('dashboard.sysInfoDesc')}</p>
+    <div className="flex items-start justify-between gap-2">
+      <div>
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          <Info className="h-4 w-4 text-primary" />
+          <span>{t('dashboard.sysInfoTitle')}</span>
+        </h2>
+        <p className="text-xs text-muted-foreground">{t('dashboard.sysInfoDesc')}</p>
+      </div>
+      <ChevronDown className="mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180" />
     </div>
   );
 }
 
 export function SystemMonitorPanel({ className }: { className?: string }) {
   const t = useT();
+  const { editing, hiddenWidgets } = useLayoutEdit();
   const perfMode = useSyncExternalStore(subscribeDeviceTier, getPerfMode, () => 'auto' as const);
   const sampleMs = perfPollMs(LIVE_SAMPLE_MS);
   const delayMs = Math.round(sampleMs * 1.5);
   const keep = Math.round(LIVE_WINDOW_MS / sampleMs) + Math.ceil(delayMs / sampleMs) + 4;
   const rateLabel = sampleMs >= 1000 ? `${sampleMs / 1000}s` : `${sampleMs}ms`;
 
+  const isActive = (id: string) => !hiddenWidgets.has(id);
+  const cpuActive = isActive('monitor.cpu');
+  const memActive = isActive('monitor.mem');
+  const diskActive = isActive('monitor.disk');
+  const infoActiveAny = INFO_WIDGET_IDS.some(isActive);
+  /** 1 秒实时采样只服务 CPU / 内存曲线；两者都隐藏或冻结时停掉 */
+  const liveNeeded = cpuActive || memActive;
+  /** 2 秒完整采样服务磁盘、系统信息，以及 CPU 卡上的核心数提示 */
+  const fullNeeded = diskActive || infoActiveAny || cpuActive;
+
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [live, setLive] = useState<LiveMetrics | null>(null);
   const [cpuSys, setCpuSys] = useState<number[]>([]);
@@ -246,8 +307,24 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
   const metricsHold = useRef<Metrics | null>(null);
 
   useEffect(() => {
+    if (!liveNeeded) return;
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | undefined;
+
+    // 从隐藏/冻结恢复时丢掉暂停前的旧采样，避免 60 秒窗口里混入很久以前的数据
+    tsRef.current = [];
+    cpuSysRef.current = [];
+    cpuProcRef.current = [];
+    memSysRef.current = [];
+    memProcRef.current = [];
+    liveRef.current = null;
+    setTs([]);
+    setCpuSys([]);
+    setCpuProc([]);
+    setMemSys([]);
+    setMemProc([]);
+    setLive(null);
+    setError('');
 
     const flushLive = () => {
       if (liveRef.current) setLive(liveRef.current);
@@ -298,9 +375,10 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
       unsubScroll();
       document.removeEventListener('visibilitychange', syncVisibility);
     };
-  }, [perfMode, sampleMs, keep]);
+  }, [perfMode, sampleMs, keep, reloadKey, liveNeeded]);
 
   useEffect(() => {
+    if (!fullNeeded) return;
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -337,7 +415,7 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
       unsubScroll();
       document.removeEventListener('visibilitychange', syncVisibility);
     };
-  }, [perfMode]);
+  }, [perfMode, reloadKey, fullNeeded]);
 
   const cores = metrics?.cpu.cores ?? 0;
   const physicalCores = metrics?.cpu.physicalCores || cores;
@@ -350,80 +428,105 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
         : t('dashboard.cores', { n: physicalCores }))
     : '';
 
+  const showLiveSection = editing || liveNeeded;
+  const showDisk = editing || diskActive;
+  const showInfo = editing || infoActiveAny;
+  if (!showLiveSection && !showDisk && !showInfo) return null;
+
   return (
     <div className={cn('space-y-6', className)}>
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <Activity className="h-4 w-4 text-primary" />
-              {}
-              <span>{t('dashboard.sysMonitorTitle')}</span>
-            </h2>
+      {showLiveSection ? (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold">
+                <Activity className="h-4 w-4 text-primary" />
+                <span>{t('dashboard.sysMonitorTitle')}</span>
+              </h2>
+            </div>
+            {error && liveNeeded ? (
+              <span className="flex items-center gap-2 text-xs text-destructive">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  className="font-medium underline underline-offset-2 hover:no-underline"
+                  onClick={() => {
+                    setError('');
+                    setReloadKey((k) => k + 1);
+                  }}
+                >
+                  {t('btn.retry')}
+                </button>
+              </span>
+            ) : null}
           </div>
-          {error ? <span className="text-xs text-destructive">{error}</span> : null}
-        </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {}
-          <SparklineCard
-            label={t('dashboard.cpuUsage')}
-            history={cpuSys}
-            currentPercent={live?.cpu.systemPercent ?? 0}
-            color="rgb(var(--kk-comp-rgb))"
-            history2={cpuProc}
-            current2={live?.cpu.processPercent ?? 0}
-            color2="rgb(var(--kk-comp-alt-rgb))"
-            legend={{ primary: t('dashboard.legendSystem'), secondary: t('dashboard.legendProcess') }}
-            times={ts}
-            windowMs={LIVE_WINDOW_MS}
-            delayMs={delayMs}
-            windowLabel={t('dashboard.window60s')}
-            hint={live ? `${coreText || 'CPU'} · ${t('dashboard.refreshRate', { rate: rateLabel })}` : t('dashboard.collecting')}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <DashboardWidget id="monitor.cpu" contentClassName="h-full">
+              <SparklineCard
+                label={t('dashboard.cpuUsage')}
+                history={cpuSys}
+                currentPercent={live?.cpu.systemPercent ?? 0}
+                color="rgb(var(--kk-comp-rgb))"
+                history2={cpuProc}
+                current2={live?.cpu.processPercent ?? 0}
+                color2="rgb(var(--kk-comp-alt-rgb))"
+                legend={{ primary: t('dashboard.legendSystem'), secondary: t('dashboard.legendProcess') }}
+                times={ts}
+                windowMs={LIVE_WINDOW_MS}
+                delayMs={delayMs}
+                windowLabel={t('dashboard.window60s')}
+                hint={live ? `${coreText || 'CPU'} · ${t('dashboard.refreshRate', { rate: rateLabel })}` : t('dashboard.collecting')}
+              />
+            </DashboardWidget>
+            <DashboardWidget id="monitor.mem" contentClassName="h-full">
+              <SparklineCard
+                label={t('dashboard.memUsage')}
+                history={memSys}
+                currentPercent={live?.memory.systemPercent ?? 0}
+                color="rgb(var(--kk-logo-rgb))"
+                history2={memProc}
+                current2={live?.memory.nodePercent ?? 0}
+                color2="rgb(var(--kk-logo-alt-rgb))"
+                legend={{ primary: t('dashboard.legendTotalMem'), secondary: t('dashboard.legendProc') }}
+                times={ts}
+                windowMs={LIVE_WINDOW_MS}
+                delayMs={delayMs}
+                windowLabel={t('dashboard.window60s')}
+                hint={
+                  live ? (
+                    <>
+                      <span>
+                        {t('dashboard.memTotalPrefix')} {formatBytes(live.memory.systemUsedBytes)}/{formatBytes(live.memory.systemTotalBytes)}
+                      </span>
+                      <span className="mx-1">·</span>
+                      <span>
+                        {t('dashboard.memProcPrefix')} {formatBytes(live.memory.nodeRssBytes)}
+                        {live.memory.nodeProcessCount ? ` · ${t('dashboard.memProcCount', { n: live.memory.nodeProcessCount })}` : ''}
+                        {t('dashboard.memHeap', { n: formatBytes(live.memory.nodeHeapUsedBytes) })}
+                      </span>
+                    </>
+                  ) : (
+                    t('dashboard.collecting')
+                  )
+                }
+              />
+            </DashboardWidget>
+          </div>
+        </section>
+      ) : null}
+
+      {showDisk ? (
+        <DashboardWidget id="monitor.disk">
+          <DiskCard
+            disk={metrics?.disk ?? null}
+            disks={metrics?.disks}
+            appFootprint={metrics?.appFootprint}
           />
-          {}
-          <SparklineCard
-            label={t('dashboard.memUsage')}
-            history={memSys}
-            currentPercent={live?.memory.systemPercent ?? 0}
-            color="rgb(var(--kk-logo-rgb))"
-            history2={memProc}
-            current2={live?.memory.nodePercent ?? 0}
-            color2="rgb(var(--kk-logo-alt-rgb))"
-            legend={{ primary: t('dashboard.legendTotalMem'), secondary: t('dashboard.legendProc') }}
-            times={ts}
-            windowMs={LIVE_WINDOW_MS}
-            delayMs={delayMs}
-            windowLabel={t('dashboard.window60s')}
-            hint={
-              live ? (
-                <>
-                  {}
-                  <span>
-                    {t('dashboard.memTotalPrefix')} {formatBytes(live.memory.systemUsedBytes)}/{formatBytes(live.memory.systemTotalBytes)}
-                  </span>
-                  <span className="mx-1">·</span>
-                  <span>
-                    {t('dashboard.memProcPrefix')} {formatBytes(live.memory.nodeRssBytes)}
-                    {live.memory.nodeProcessCount ? ` · ${t('dashboard.memProcCount', { n: live.memory.nodeProcessCount })}` : ''}
-                    {t('dashboard.memHeap', { n: formatBytes(live.memory.nodeHeapUsedBytes) })}
-                  </span>
-                </>
-              ) : (
-                t('dashboard.collecting')
-              )
-            }
-          />
-        </div>
-      </section>
+        </DashboardWidget>
+      ) : null}
 
-      <DiskCard
-        disk={metrics?.disk ?? null}
-        disks={metrics?.disks}
-        appFootprint={metrics?.appFootprint}
-      />
-
-      <SystemInfoCards metrics={metrics} />
+      {showInfo ? <SystemInfoCards metrics={metrics} /> : null}
     </div>
   );
 }

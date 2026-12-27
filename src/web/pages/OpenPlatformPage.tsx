@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
+import { useLayoutEdit } from '@/lib/layout-edit';
+import { DashboardWidget } from '@/components/dashboard-widget';
 import { useBrandTitle } from '@/hooks/use-brand-title';
 import type {
   OpenPlatformAccount, OpenPlatformState, OpenPlatformInsight, OpenPlatformChannel,
@@ -165,6 +167,7 @@ function AccountCard({
 export default function OpenPlatformPage() {
   const t = useT();
   const brandTitle = useBrandTitle();
+  const { layoutReady } = useLayoutEdit();
   const [state, setState] = useState<OpenPlatformState | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -479,7 +482,16 @@ export default function OpenPlatformPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       {/* 登录区 */}
-      <div data-tour="op-login" className="kk-glass kk-stagger-item kk-stagger-1 flex flex-col gap-4 rounded-2xl border border-white/40 p-4 sm:flex-row sm:items-center">
+      {!layoutReady ? (
+        <>
+          <div className="kk-glass h-[5.5rem] w-full shrink-0 animate-pulse rounded-2xl border border-white/40" />
+          <div className="kk-glass h-[6.75rem] w-full shrink-0 animate-pulse rounded-2xl border border-white/40" />
+          <div className="h-8 w-full shrink-0 animate-pulse rounded-xl bg-white/20" />
+        </>
+      ) : (
+        <>
+      <DashboardWidget id="openPlatform.login" className="kk-stagger-item kk-stagger-1 shrink-0">
+      <div data-tour="op-login" className="kk-glass flex flex-col gap-4 rounded-2xl border border-white/40 p-4 sm:flex-row sm:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-4">
           {/* 登录卡永远显示状态，不再被二维码替换：二维码改由悬浮窗承载，
               点「扫码接入」后在原按钮位置之外额外弹出一个悬浮窗显示它。 */}
@@ -542,9 +554,11 @@ export default function OpenPlatformPage() {
           )}
         </div>
       </div>
+      </DashboardWidget>
 
       {/* 统计概览：始终横向铺满，三等分居中 */}
-      <div data-tour="op-stats" className="kk-glass kk-stagger-item kk-stagger-2 grid w-full grid-cols-3 divide-x divide-white/40 rounded-2xl border border-white/40 px-2 py-4">
+      <DashboardWidget id="openPlatform.stats" className="kk-stagger-item kk-stagger-2 shrink-0">
+      <div data-tour="op-stats" className="kk-glass grid w-full grid-cols-3 divide-x divide-white/40 rounded-2xl border border-white/40 px-2 py-4">
         <div className="flex flex-col items-center justify-center gap-1 px-1 text-center">
           <span className="flex items-center gap-1 text-[11px] text-slate-500"><Bot className="h-3.5 w-3.5" />{t('open-platform.statBots')}</span>
           <span className="text-2xl font-semibold tabular-nums text-slate-800">{accounts.length}</span>
@@ -558,8 +572,10 @@ export default function OpenPlatformPage() {
           <span className="text-2xl font-semibold tabular-nums text-teal-700">{totalDauToday}</span>
         </div>
       </div>
+      </DashboardWidget>
 
-      {/* 账号列表 */}
+      {/* 账号列表头部：账号数汇总 + 添加账号按钮 */}
+      <DashboardWidget id="openPlatform.listHeader" className="shrink-0">
       <div className="flex shrink-0 items-center justify-between gap-2">
         <p className="text-xs text-slate-500">
           {t('open-platform.accountsSummary', { count: accounts.length })}{accounts.some((a) => a.pending) ? t('open-platform.includingPending') : ''}
@@ -568,6 +584,9 @@ export default function OpenPlatformPage() {
           <Plus className="h-4 w-4" /> {t('open-platform.addAccountBtn')}
         </Button>
       </div>
+      </DashboardWidget>
+        </>
+      )}
 
       {loading ? (
         <div className="kk-glass flex flex-1 items-center justify-center rounded-2xl border border-white/40 py-16 text-sm text-slate-500">

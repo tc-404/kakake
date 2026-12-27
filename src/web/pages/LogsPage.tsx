@@ -9,6 +9,8 @@ import { CATEGORY_LABEL_KEY, CATEGORY_ORDER } from '@/lib/types';
 import { useEventSource } from '@/lib/sse';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useT } from '@/lib/i18n';
+import { useLayoutEdit } from '@/lib/layout-edit';
+import { DashboardWidget } from '@/components/dashboard-widget';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -571,6 +573,22 @@ function previewText(entry: LogEntry): string {
 export default function LogsPage() {
   const t = useT();
   const fullEffects = useFullEffects();
+  const { layoutReady, editing, hiddenWidgets } = useLayoutEdit();
+  /** 普通模式隐藏的组件不渲染；编辑模式全部显示以便冻结/恢复 */
+  const showWidget = (id: string) => editing || !hiddenWidgets.has(id);
+  const showSearch = showWidget('logs.search');
+  const showCategory = showWidget('logs.category');
+  const showLevel = showWidget('logs.level');
+  const showFile = showWidget('logs.file');
+  const showRefresh = showWidget('logs.refresh');
+  const showCopy = showWidget('logs.copy');
+  const showDownload = showWidget('logs.download');
+  const showClear = showWidget('logs.clear');
+  const showAutoscroll = showWidget('logs.autoscroll');
+  const showAnyTop = showSearch || showCategory || showLevel || showFile;
+  const showAnyFilter = showCategory || showLevel || showFile;
+  const showAnyAction = showRefresh || showCopy || showDownload || showClear;
+  const showAnyToolbar = showAnyAction || showAutoscroll;
   const [logs, setLogs] = useState<UiLog[]>([]);
   const [level, setLevel] = useState<string>('all');
   const [category, setCategory] = useState<string>('all');
@@ -792,8 +810,13 @@ export default function LogsPage() {
           原先挤在一行时每按钮只有 76px，英文 Category / Live logs 必然截断。
           桌面（≥640px）恢复单行：搜索框弹性吃剩余、三个下拉固定紧凑宽度。
           触发器文案仍分两套（见 TriggerLabel）：竖屏两字，桌面完整说法。 */}
+      {!layoutReady ? (
+        <div className="h-10 w-full shrink-0 animate-pulse rounded-xl bg-white/25" />
+      ) : showAnyTop ? (
       <div data-tour="logs-filters" className="kk-stagger-item kk-stagger-2 flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
-        <div data-tour="logs-search" className="relative w-full min-w-[5.5rem] flex-1 sm:w-auto">
+        {showSearch ? (
+        <DashboardWidget id="logs.search" className="w-full min-w-[5.5rem] flex-1 sm:w-auto">
+        <div data-tour="logs-search" className="relative w-full">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 z-[1] h-4 w-4 -translate-y-1/2 text-slate-400 sm:left-3" />
           <Input
             className="kk-field h-9 pl-8 pr-2 text-xs placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-teal-500/50 sm:h-10 sm:pl-9 sm:pr-3.5 sm:text-sm"
@@ -802,10 +825,15 @@ export default function LogsPage() {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
+        </DashboardWidget>
+        ) : null}
+        {showAnyFilter ? (
         <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:gap-2">
           {fullEffects ? (
             <>
               {/* 完整特效档：三个选择器统一用 glisse Menu（玻璃材质 + iOS 生长动画 + 弹簧） */}
+              {showCategory ? (
+              <DashboardWidget id="logs.category" className="flex min-w-0 flex-1 sm:flex-none">
               <AppCombobox
                 aria-label={t('logs.catShort')}
                 data-tour="logs-cat"
@@ -817,6 +845,10 @@ export default function LogsPage() {
                   ...CATEGORY_ORDER.map((k) => ({ value: k, label: categoryLabel(k, t) })),
                 ]}
               />
+              </DashboardWidget>
+              ) : null}
+              {showLevel ? (
+              <DashboardWidget id="logs.level" className="flex min-w-0 flex-1 sm:flex-none">
               <AppCombobox
                 aria-label={t('logs.levelShort')}
                 data-tour="logs-level"
@@ -828,6 +860,10 @@ export default function LogsPage() {
                   ...(['debug', 'info', 'warn', 'error'] as const).map((v) => ({ value: v, label: t(LEVEL_SELECT_KEY[v]) })),
                 ]}
               />
+              </DashboardWidget>
+              ) : null}
+              {showFile ? (
+              <DashboardWidget id="logs.file" className="flex min-w-0 flex-1 sm:flex-none">
               {/* 文件选择器：列表平铺（分组写进 label），Combobox 自带搜索 / 滚动 */}
               <AppCombobox
                 aria-label={t('logs.live')}
@@ -842,13 +878,17 @@ export default function LogsPage() {
                     ? [{ value: '__no_log_files__', label: t('logs.noLogFiles'), disabled: true }]
                     : groupedLogFiles.flatMap(([group, files]) => files.map((f) => ({
                         value: f.name,
-                        label: group ? `${group} / ${f.name.slice(group.length + 1)}` : f.name,
+                        label: group ? group + ' / ' + f.name.slice(group.length + 1) : f.name,
                       })))),
                 ]}
               />
+              </DashboardWidget>
+              ) : null}
             </>
           ) : (
             <>
+              {showCategory ? (
+              <DashboardWidget id="logs.category" className="flex min-w-0 flex-1 sm:flex-none">
               <Select value={category} onValueChange={setCategory}>
                 <SelectTrigger data-tour="logs-cat" className={COMPACT_TRIGGER}>
                   <SelectValue placeholder={t('logs.catShort')}>
@@ -866,6 +906,10 @@ export default function LogsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              </DashboardWidget>
+              ) : null}
+              {showLevel ? (
+              <DashboardWidget id="logs.level" className="flex min-w-0 flex-1 sm:flex-none">
               <Select value={level} onValueChange={setLevel}>
                 <SelectTrigger data-tour="logs-level" className={cn(COMPACT_TRIGGER, 'sm:w-[7.5rem]')}>
                   <SelectValue placeholder={t('logs.levelShort')}>
@@ -883,6 +927,10 @@ export default function LogsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              </DashboardWidget>
+              ) : null}
+              {showFile ? (
+              <DashboardWidget id="logs.file" className="flex min-w-0 flex-1 sm:flex-none">
               <DropdownMenu
                 onOpenChange={(open) => {
                   if (!open) return;
@@ -922,7 +970,7 @@ export default function LogsPage() {
                       const expanded = expandedGroup === group;
                       return [
                         <DropdownMenuItem
-                          key={`__group__${group}`}
+                          key={'__group__' + group}
                           onSelect={(event) => {
                             event.preventDefault();
                             setExpandedGroup(expanded ? null : group);
@@ -951,10 +999,14 @@ export default function LogsPage() {
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
+              </DashboardWidget>
+              ) : null}
             </>
           )}
         </div>
+        ) : null}
       </div>
+      ) : null}
 
       {/* 绝对铺满 + 隐藏滚动条，保证可滑 */}
       {/* 手机端抵消外壳 main 的 px-4，把左右留白还给日志行；桌面端保持原边距 */}
@@ -1019,8 +1071,14 @@ export default function LogsPage() {
        * 而且 10% 的白底几乎等于没有，阴影看着也像不存在。
        * 去掉这三项，交给 .kk-glass 自己的玻璃变量（透明度 / 模糊 / 阴影）。
        */}
-      <div data-tour="logs-toolbar" className="kk-glass kk-stagger-item kk-stagger-4 flex shrink-0 items-center gap-1 rounded-xl px-2 py-1.5">
+      {!layoutReady ? (
+        <div className="h-12 w-full shrink-0 animate-pulse rounded-xl bg-white/25" />
+      ) : showAnyToolbar ? (
+      <div data-tour="logs-toolbar" className="kk-glass kk-stagger-item kk-stagger-4 flex items-center gap-1 rounded-xl px-2 py-1.5">
+        {showAnyAction ? (
         <div className="flex items-center gap-0.5">
+          {showRefresh ? (
+          <DashboardWidget id="logs.refresh" className="shrink-0">
           <Button
             size="icon"
             variant="ghost"
@@ -1032,6 +1090,10 @@ export default function LogsPage() {
           >
             <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
           </Button>
+          </DashboardWidget>
+          ) : null}
+          {showCopy ? (
+          <DashboardWidget id="logs.copy" className="shrink-0">
           <Button
             size="icon"
             variant="ghost"
@@ -1042,6 +1104,10 @@ export default function LogsPage() {
           >
             <Copy className="h-4 w-4" />
           </Button>
+          </DashboardWidget>
+          ) : null}
+          {showDownload ? (
+          <DashboardWidget id="logs.download" className="shrink-0">
           <Button
             size="icon"
             variant="ghost"
@@ -1053,6 +1119,10 @@ export default function LogsPage() {
           >
             <Download className="h-4 w-4" />
           </Button>
+          </DashboardWidget>
+          ) : null}
+          {showClear ? (
+          <DashboardWidget id="logs.clear" className="shrink-0">
           <Button
             size="icon"
             variant="ghost"
@@ -1065,9 +1135,14 @@ export default function LogsPage() {
           >
             <Trash2 className="h-4 w-4" />
           </Button>
+          </DashboardWidget>
+          ) : null}
         </div>
+        ) : null}
 
-        <div data-tour="logs-autoscroll" className="ml-auto flex items-center gap-2 pr-1.5">
+        {showAutoscroll ? (
+        <DashboardWidget id="logs.autoscroll" className={cn(showAnyAction ? 'ml-auto' : 'mr-auto', 'shrink-0')}>
+        <div data-tour="logs-autoscroll" className="flex items-center gap-2 pr-1.5">
           <Label htmlFor="autoscroll" className="text-sm font-normal text-slate-600">
             {t('logs.autoScroll')}
           </Label>
@@ -1082,7 +1157,10 @@ export default function LogsPage() {
             }}
           />
         </div>
+        </DashboardWidget>
+        ) : null}
       </div>
+      ) : null}
 
       <LogDetailPanel
         entry={selected}

@@ -83,29 +83,30 @@ function buildBars(list: DiskInfo[]): { label: string; disk: DiskInfo }[] {
 }
 
 /**
- * 按磁盘占用率分级的状态色（恢复 0.7.0 语义）：
- *   <50% 用组件色(绿)、50–80% 用警示色(黄)、≥80% 用危险色(红)。
- * 颜色条要传达的是「这块盘满到什么程度」，而不是它在环上被分到哪一色，
+ * 磁盘区域固定色板（不接任何主题 / 配色变量）：
+ * 磁盘卡片从环形图、进度条到文字都必须使用固定默认颜色，不受「配色方案」里的
+ * 全局字体色 / 组件及按钮色 / 品牌 Logo 色影响，也不吃字体渐变。
+ */
+const DISK_TEXT_STRONG = '#1e293b';
+const DISK_TEXT = '#475569';
+const DISK_TEXT_MUTED = '#64748b';
+
+/** 固定状态色：低占用绿、中占用黄、高占用红（均为默认值，不读取 --kk-comp / --warning / --destructive） */
+const DISK_STATUS_GREEN = { from: 'rgba(35, 188, 15, 0.8)', tip: 'rgb(51, 228, 98)' };
+const DISK_STATUS_AMBER = { from: 'rgba(235, 152, 10, 0.8)', tip: 'rgba(235, 152, 10, 0.72)' };
+const DISK_STATUS_RED = { from: 'rgba(223, 42, 42, 0.8)', tip: 'rgba(223, 42, 42, 0.72)' };
+
+/**
+ * 按磁盘占用率分级的固定状态色：
+ *   <50% 绿、50–80% 黄、≥80% 红。
+ * 颜色条传达的是「这块盘满到什么程度」，而不是它在环上被分到哪一色，
  * 所以条与色点都取该盘自身占用率对应的状态色。
  */
 function diskStatusColor(percent: number): { from: string; tip: string } {
   const p = clampPct(percent);
-  if (p >= 80) {
-    return {
-      from: 'hsl(var(--destructive) / 0.8)',
-      tip: 'hsl(var(--destructive) / 0.72)',
-    };
-  }
-  if (p >= 50) {
-    return {
-      from: 'hsl(var(--warning) / 0.8)',
-      tip: 'hsl(var(--warning) / 0.72)',
-    };
-  }
-  return {
-    from: 'rgb(var(--kk-comp-rgb) / 0.8)',
-    tip: 'rgb(var(--kk-comp-alt-rgb))',
-  };
+  if (p >= 80) return DISK_STATUS_RED;
+  if (p >= 50) return DISK_STATUS_AMBER;
+  return DISK_STATUS_GREEN;
 }
 
 /**
@@ -119,13 +120,13 @@ function DiskBar({ label, disk, dotColor }: { label: string; disk: DiskInfo; dot
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 truncate text-xs font-semibold text-slate-600" title={disk.path}>
+        <span className="inline-flex items-center gap-1.5 truncate text-xs font-semibold" style={{ color: DISK_TEXT }} title={disk.path}>
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dotColor }} />
           {label}
         </span>
         <span className="flex items-baseline gap-1 whitespace-nowrap">
-          <span className="text-sm font-bold tabular-nums text-foreground">{formatBytes(disk.usedBytes)}</span>
-          <span className="text-[11px] font-medium text-muted-foreground">/ {formatBytes(disk.totalBytes)}</span>
+          <span className="text-sm font-bold tabular-nums" style={{ color: DISK_TEXT_STRONG }}>{formatBytes(disk.usedBytes)}</span>
+          <span className="text-[11px] font-medium" style={{ color: DISK_TEXT_MUTED }}>/ {formatBytes(disk.totalBytes)}</span>
         </span>
       </div>
       <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-white/45 shadow-inner">
@@ -141,11 +142,11 @@ function DiskBar({ label, disk, dotColor }: { label: string; disk: DiskInfo; dot
 function Stat({ label, value, dotColor }: { label: string; value: string; dotColor?: string }) {
   return (
     <div className="min-w-0 flex-1 text-center">
-      <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+      <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium uppercase tracking-wide" style={{ color: DISK_TEXT_MUTED }}>
         {dotColor ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dotColor }} /> : null}
         {label}
       </div>
-      <div className="mt-0.5 truncate text-[15px] font-semibold tabular-nums text-foreground" title={value}>{value}</div>
+      <div className="mt-0.5 truncate text-[15px] font-semibold tabular-nums" style={{ color: DISK_TEXT_STRONG }} title={value}>{value}</div>
     </div>
   );
 }
@@ -158,8 +159,8 @@ function DiskHeader({ path }: { path?: string }) {
         <HardDrive className="h-[1.15rem] w-[1.15rem]" />
       </span>
       <div className="min-w-0 flex-1">
-        <h2 className="text-base font-semibold leading-tight">{t('dashboard.disk')}</h2>
-        <p className="truncate text-[11px] text-muted-foreground" title={path || undefined}>
+        <h2 className="text-base font-semibold leading-tight" style={{ color: DISK_TEXT_STRONG }}>{t('dashboard.disk')}</h2>
+        <p className="truncate text-[11px]" style={{ color: DISK_TEXT_MUTED }} title={path || undefined}>
           {path ? t('dashboard.mountedAt', { path }) : t('dashboard.projectVolume')}
         </p>
       </div>
@@ -239,17 +240,17 @@ export function DiskCard({
   const display = centerPct >= 10 ? Math.round(centerPct) : Math.round(centerPct * 10) / 10;
 
   return (
-    <section className={cn('space-y-3', className)}>
+    <section className={cn('kk-disk-fixed space-y-3', className)}>
       <DiskHeader path={root?.path} />
       <div className="kk-glass relative rounded-[1.35rem] p-5">
         {ready ? (
           <>
-            {/* 竖屏：容量数值固定在卡片右上角（展示项目所在卷） */}
+            {/* 窄屏：容量数值放在卡片右上角，独立占一行，避免绝对定位被下方环形图盖住 */}
             {!isWide ? (
-              <span className="absolute right-5 top-4 flex items-baseline gap-1 whitespace-nowrap text-slate-800">
+              <div className="mb-1 flex w-full flex-wrap items-baseline justify-end gap-x-1 whitespace-nowrap" style={{ color: DISK_TEXT_STRONG }}>
                 <span className="text-base font-bold tabular-nums leading-none tracking-tight">{formatBytes(root!.usedBytes)}</span>
-                <span className="text-xs font-medium text-muted-foreground">/ {formatBytes(root!.totalBytes)}</span>
-              </span>
+                <span className="text-xs font-medium" style={{ color: DISK_TEXT_MUTED }}>/ {formatBytes(root!.totalBytes)}</span>
+              </div>
             ) : null}
 
             <div className="flex flex-col items-center gap-5 sm:flex-row sm:gap-6">
