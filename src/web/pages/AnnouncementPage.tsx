@@ -315,7 +315,7 @@ export default function AnnouncementPage() {
             onClick={() => navigate('/settings')}
             className={cn(
               'inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl px-6 text-sm font-semibold sm:px-8',
-              'border border-white/30 bg-gradient-to-r from-teal-500 to-teal-600 text-white',
+              'border border-white/30 kk-gradient-primary text-white',
               'shadow-lg transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.96]',
             )}
           >
@@ -343,8 +343,7 @@ export default function AnnouncementPage() {
             'inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl px-6 text-sm font-semibold transition-all duration-300 sm:px-8',
             canAgree
               ? cn(
-                  'kk-agree-unlock border border-white/30 text-white',
-                  'bg-gradient-to-r from-teal-500 to-teal-600',
+                  'kk-agree-unlock border border-white/30 kk-gradient-primary text-white',
                   'shadow-lg kk-glow hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.96]',
                 )
               : 'pointer-events-none cursor-not-allowed border border-white/20 bg-white/15 text-slate-500 opacity-50',

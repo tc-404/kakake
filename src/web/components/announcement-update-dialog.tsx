@@ -125,7 +125,7 @@ export function AnnouncementUpdateDialog() {
             type="button"
             disabled={busy || loading}
             onClick={() => void onConfirm()}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-500 to-teal-600 px-6 text-sm font-semibold text-white shadow-lg kk-glow transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.96] disabled:opacity-50"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl kk-gradient-primary px-6 text-sm font-semibold text-white shadow-lg kk-glow transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.96] disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             {t('components.iUnderstand')}

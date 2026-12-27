@@ -35,7 +35,8 @@ import { saveMultipartFile } from './multipart-file.js';
  * 二维码指向 `https://q.qq.com/qqbot/openclaw/connect.html`，用户用手机 QQ 扫码后
  * 带回 `{ appId, appSecret }`，后端据此自动建连接——不用申请开发者账号、不用手填凭证。
  * 官方包 license 为 UNLICENSED 且硬依赖 qrcode-terminal，故协议在 connection/qq-bind.ts
- * 自实现，并未引入该 SDK；source 显示名需按官方 README 邮件申请，未申请时显示默认名。
+ * 自行实现，并未引入或分发该 SDK；官方要求展示平台名称须先邮件申请，本项目未申请，
+ * 故 source 留空，扫码页按官方默认显示「第三方机器人」。
  *
  * 账号数据两路来源：
  * 1. data/connections.json 里的 qq_official 连接（已接入的机器人），叠加运行时的

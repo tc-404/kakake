@@ -23,10 +23,11 @@ const POLL_PATH = '/lite/poll_bind_result';
 const QR_PAGE = `${PORTAL}/qqbot/openclaw/connect.html`;
 /**
  * 接入方标识，对应 SDK 的 options.source（默认 ''）。
- * 官方 README：留空显示「第三方机器人」；要在扫码页展示平台名需邮件 qq_bot_api@tencent.com 申请。
- * 未经申请时显示默认名，不影响绑定。
+ * 官方 README：留空时扫码页显示「第三方机器人」；要在扫码页展示平台名称，
+ * 须先邮件 qq_bot_api@tencent.com 申请。本项目尚未申请，故留空，
+ * 不向官方接口传递未经许可的平台标识。
  */
-const SOURCE = 'kakake';
+const SOURCE = '';
 
 /**
  * 浏览器 UA 与 Referer/Cookie 均为 kakake 自加，不在官方 SDK 协议内。
