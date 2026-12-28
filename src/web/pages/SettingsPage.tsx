@@ -58,6 +58,7 @@ import { errText, resText, svcText } from '@/lib/server-error';
 import { loadSettings, readSettingsCache, rememberSettings } from '@/lib/settings-prefetch';
 import { useLayoutEdit } from '@/lib/layout-edit';
 import { DashboardWidget } from '@/components/dashboard-widget';
+import { CustomMirrorsCard } from '@/components/custom-mirrors-card';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select-menu';
@@ -202,6 +203,7 @@ function FormRow({
 /** 带说明的开关卡：标题 + 一句解释 + 开关 */
 function SwitchSettingCard({
   widgetId,
+  tourId,
   id,
   title,
   description,
@@ -209,6 +211,7 @@ function SwitchSettingCard({
   onChange,
 }: {
   widgetId: string;
+  tourId?: string;
   id: string;
   title: string;
   description: string;
@@ -217,7 +220,7 @@ function SwitchSettingCard({
 }) {
   return (
     <DashboardWidget id={widgetId} className="kk-stagger-item kk-stagger-slow-4 h-full">
-    <section className="kk-glass flex h-full items-center justify-between gap-4 rounded-[1.25rem] p-5 sm:p-6">
+    <section data-tour={tourId} className="kk-glass flex h-full items-center justify-between gap-4 rounded-[1.25rem] p-5 sm:p-6">
       <div className="min-w-0">
         <h2 className="text-lg font-semibold tracking-tight text-slate-800">{title}</h2>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">{description}</p>
@@ -633,7 +636,8 @@ function RuntimeSection() {
       {isKakakeAndroid() ? null : (
         <>
           <SwitchSettingCard
-        widgetId="settings.publicApi"
+            widgetId="settings.publicApi"
+            tourId="settings-public-api"
             id="publicApi"
             title={t('settings.publicApi')}
             description={t('settings.publicApiDesc')}
@@ -642,7 +646,8 @@ function RuntimeSection() {
           />
 
           <SwitchSettingCard
-        widgetId="settings.proxyApi"
+            widgetId="settings.proxyApi"
+            tourId="settings-proxy-api"
             id="proxyApi"
             title={t('settings.proxyApi')}
             description={t('settings.proxyApiDesc')}
@@ -651,7 +656,8 @@ function RuntimeSection() {
           />
 
           <SwitchSettingCard
-        widgetId="settings.inboundGuard"
+            widgetId="settings.inboundGuard"
+            tourId="settings-inbound-guard"
             id="inboundGuard"
             title={t('settings.inboundGuard')}
             description={t('settings.inboundGuardDesc')}
@@ -663,6 +669,7 @@ function RuntimeSection() {
 
       <SwitchSettingCard
         widgetId="settings.logToFile"
+        tourId="settings-log-file"
         id="logToFile"
         title={t('settings.logToFile')}
         description={t('settings.logToFileDesc')}
@@ -1626,8 +1633,9 @@ function GithubTokenCard() {
 }
 
 /**
- * 多线程下载卡：只有名字 + 开关，无任何说明文字；开启后才出现生效范围与阈值配置，
- * 阈值输入框又只在「大文件」模式下出现——整卡高度随内容收缩，不预留占位。
+ * 多线程下载卡：只有名字 + 开关，无任何说明文字；开启后才出现生效范围，
+ * 以及同行两列的阈值与并发线程数输入框（阈值仅在「大文件」模式下出现）——
+ * 整卡高度随内容收缩，不预留占位。
  * 独占一整行挂在「环境与帮助」分区末尾，避免和对半网格互相拉伸。
  * 仅对 GitHub/URL 直链源生效，咔咔珂源后端固定单流。
  */
@@ -1637,8 +1645,10 @@ function MultiThreadCard() {
     multiThread: boolean;
     mode: 'always' | 'minSize';
     minSizeMB: number;
+    threads: number;
   } | null>(null);
   const [minSizeText, setMinSizeText] = useState('4');
+  const [threadsText, setThreadsText] = useState('4');
 
   useEffect(() => {
     api.pluginStore
@@ -1649,14 +1659,21 @@ function MultiThreadCard() {
             multiThread: !!r.multiThread,
             mode: r.mode === 'always' ? 'always' : 'minSize',
             minSizeMB: r.minSizeMB,
+            threads: r.threads,
           });
           setMinSizeText(String(r.minSizeMB));
+          setThreadsText(String(r.threads));
         }
       })
       .catch(() => { /* 加载失败保持关闭态 */ });
   }, []);
 
-  const save = (patch: { multiThread?: boolean; mode?: 'always' | 'minSize'; minSizeMB?: number }) => {
+  const save = (patch: {
+    multiThread?: boolean;
+    mode?: 'always' | 'minSize';
+    minSizeMB?: number;
+    threads?: number;
+  }) => {
     if (!cfg) return;
     const prev = cfg;
     setCfg({ ...cfg, ...patch });
@@ -1668,7 +1685,9 @@ function MultiThreadCard() {
             multiThread: r.multiThread,
             mode: r.mode === 'always' ? 'always' : 'minSize',
             minSizeMB: r.minSizeMB,
+            threads: r.threads,
           });
+          setThreadsText(String(r.threads));
         } else {
           setCfg(prev);
           toast.error(resText(r) || t('settings.multiThreadSaveFailed'));
@@ -1682,7 +1701,7 @@ function MultiThreadCard() {
 
   return (
     <DashboardWidget id="settings.multiThread" className="kk-stagger-item kk-stagger-slow-6 lg:col-span-2">
-    <section className="kk-glass flex flex-col rounded-[1.25rem] p-5 sm:p-6">
+    <section data-tour="settings-multi-thread" className="kk-glass flex flex-col rounded-[1.25rem] p-5 sm:p-6">
       <div className="flex items-center justify-between gap-4">
         <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-800">
           {t('settings.multiThread')}
@@ -1728,32 +1747,62 @@ function MultiThreadCard() {
               })}
             </div>
           </FormRow>
-          {cfg.mode === 'minSize' ? (
-            <FormRow label={t('settings.multiThreadThreshold')} htmlFor="mt-min-size">
-              <div className="flex items-center gap-2">
-                <Input
-                  id="mt-min-size"
-                  type="number"
-                  min={1}
-                  max={1024}
-                  value={minSizeText}
-                  onChange={(e) => setMinSizeText(e.target.value)}
-                  onBlur={() => {
-                    const n = Math.round(Number(minSizeText.trim()));
-                    if (!Number.isFinite(n)) {
-                      setMinSizeText(String(cfg.minSizeMB));
-                      return;
-                    }
-                    const clamped = Math.min(1024, Math.max(1, n));
-                    setMinSizeText(String(clamped));
-                    if (clamped !== cfg.minSizeMB) save({ minSizeMB: clamped });
-                  }}
-                  className="kk-field h-9 w-28 text-sm"
-                />
-                <span className="text-sm text-slate-500">MB</span>
+          {/* 阈值与并发线程数固定同行两列：grid 两列 + min-w-0，窄屏也只压缩不换行 */}
+          <div className="grid grid-cols-2 gap-3">
+            {cfg.mode === 'minSize' ? (
+              <div className="min-w-0">
+                <Label htmlFor="mt-min-size" className="mb-1.5 block text-sm font-medium text-slate-600">
+                  {t('settings.multiThreadThreshold')}
+                </Label>
+                <div className="flex min-w-0 items-center gap-2">
+                  <Input
+                    id="mt-min-size"
+                    type="number"
+                    min={1}
+                    max={1024}
+                    value={minSizeText}
+                    onChange={(e) => setMinSizeText(e.target.value)}
+                    onBlur={() => {
+                      const n = Math.round(Number(minSizeText.trim()));
+                      if (!Number.isFinite(n)) {
+                        setMinSizeText(String(cfg.minSizeMB));
+                        return;
+                      }
+                      const clamped = Math.min(1024, Math.max(1, n));
+                      setMinSizeText(String(clamped));
+                      if (clamped !== cfg.minSizeMB) save({ minSizeMB: clamped });
+                    }}
+                    className="kk-field h-9 min-w-0 flex-1 text-sm"
+                  />
+                  <span className="shrink-0 text-sm text-slate-500">MB</span>
+                </div>
               </div>
-            </FormRow>
-          ) : null}
+            ) : null}
+            <div className={cn('min-w-0', cfg.mode !== 'minSize' && 'col-span-2')}>
+              <Label htmlFor="mt-threads" className="mb-1.5 block text-sm font-medium text-slate-600">
+                {t('settings.multiThreadThreads')}
+              </Label>
+              <Input
+                id="mt-threads"
+                type="number"
+                min={2}
+                max={16}
+                value={threadsText}
+                onChange={(e) => setThreadsText(e.target.value)}
+                onBlur={() => {
+                  const n = Math.round(Number(threadsText.trim()));
+                  if (!Number.isFinite(n)) {
+                    setThreadsText(String(cfg.threads));
+                    return;
+                  }
+                  const clamped = Math.min(16, Math.max(2, n));
+                  setThreadsText(String(clamped));
+                  if (clamped !== cfg.threads) save({ threads: clamped });
+                }}
+                className="kk-field h-9 w-full text-sm"
+              />
+            </div>
+          </div>
         </div>
       ) : null}
     </section>
@@ -1798,7 +1847,7 @@ function TestFeatureCard() {
 
   return (
     <DashboardWidget id="settings.testFeature" className="kk-stagger-item kk-stagger-slow-6 lg:col-span-2">
-    <section className="kk-glass flex flex-col rounded-[1.25rem] p-5 sm:p-6">
+    <section data-tour="settings-test-feature" className="kk-glass flex flex-col rounded-[1.25rem] p-5 sm:p-6">
       <div className="flex items-center justify-between gap-4">
         <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-slate-800">
           {t('settings.testFeature')}
@@ -1924,6 +1973,7 @@ function SystemSection() {
     !showWidget('settings.tour')
     && !showWidget('settings.agreement')
     && !showWidget('settings.multiThread')
+    && !showWidget('settings.customMirrors')
     && !showWidget('settings.testFeature')
   ) return null;
   return (
@@ -1949,6 +1999,8 @@ function SystemSection() {
       <AgreementCard />
 
       <MultiThreadCard />
+
+      <CustomMirrorsCard />
 
       <TestFeatureCard />
     </SettingsSection>

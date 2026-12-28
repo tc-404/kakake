@@ -402,4 +402,5 @@ registerMessages({
   'connections.tg.yes': { zh: '是', en: 'Yes' },
   'connections.tg.no': { zh: '否', en: 'No' },
   'connections.tg.dash': { zh: '—', en: '—' },
+  'connections.portRangeError': { zh: '端口须在 1–65535 之间', en: 'Port must be between 1 and 65535' },
 });

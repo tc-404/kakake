@@ -99,6 +99,24 @@ const logsWidgetHidden = (id: string) => getNavLayoutSnapshot().logsHidden.inclu
 /** 系统设置页某个组件被用户隐藏时，对应导览步骤同样跳过 */
 const settingsWidgetHidden = (id: string) => getNavLayoutSnapshot().settingsHidden.includes(id);
 
+/**
+ * 目标锚点当前是否真的渲染且在视口内。
+ * 用于手机端把顶栏操作收进「更多」菜单 / 窄屏隐藏品牌字等场景：
+ * 锚点不存在时跳过该步，避免导览抓不到目标而把上一步高亮留在屏幕上。
+ */
+function hasVisibleAnchor(anchor: string): boolean {
+  if (typeof document === 'undefined') return false;
+  return Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${anchor}"]`)).some((el) => {
+    if (el.closest('[inert]')) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    // 页面内容可能在视口下方（导览会滚动过去），只需排除完全在屏幕左侧上方、被移走的隐藏侧栏
+    if (r.right <= 0 || r.bottom <= 0) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0;
+  });
+}
+
 export const STEPS: TourStep[] = [
   {
     id: 'dashboard',
@@ -116,7 +134,9 @@ export const STEPS: TourStep[] = [
     id: 'nav-toggle',
     route: '/',
     target: '[data-tour="nav-toggle"]',
-    sidebar: 'open',
+    // 顶栏按钮本身在任何侧栏状态下都在；手机端侧栏展开时是覆盖顶栏的抽屉，
+    // 若保持展开会把高亮目标压在下面，所以这一步必须收起侧栏再框按钮。
+    sidebar: 'close',
     title: 'tour.navToggleTitle',
     body: [
       'tour.navToggleBody1',
@@ -524,6 +544,8 @@ export const STEPS: TourStep[] = [
     route: '/plugin-store',
     target: '[data-tour="store-origin"]',
     title: 'tour.storeOriginTitle',
+    // 手机端顶栏操作收进「更多」菜单，没有这个直接入口；跳过而不是错亮到别的元素
+    skipIf: () => !hasVisibleAnchor('store-origin'),
     body: [
       'tour.storeOriginBody1',
       'tour.storeOriginBody2',
@@ -539,6 +561,7 @@ export const STEPS: TourStep[] = [
     route: '/plugin-store',
     target: '[data-tour="store-category"]',
     title: 'tour.storeCategoryTitle',
+    skipIf: () => !hasVisibleAnchor('store-category'),
     body: [
       'tour.storeCategoryBody1',
       'tour.storeCategoryBody2',
@@ -565,13 +588,14 @@ export const STEPS: TourStep[] = [
       closeStoreDetail();
       openStoreCategoryMenu();
     },
-    skipIf: () => !document.querySelector('[data-tour="store-category"]'),
+    skipIf: () => !hasVisibleAnchor('store-category'),
   },
   {
     id: 'store-category-picked',
     route: '/plugin-store',
     target: '[data-tour="store-category"]',
     title: 'tour.storeCategoryPickedTitle',
+    skipIf: () => !hasVisibleAnchor('store-category'),
     body: [
       'tour.storeCategoryPickedBody1',
       'tour.storeCategoryPickedBody2',
@@ -696,6 +720,7 @@ export const STEPS: TourStep[] = [
     route: '/plugin-store',
     target: '[data-tour="store-sort"]',
     title: 'tour.storeSortTitle',
+    skipIf: () => !hasVisibleAnchor('store-sort'),
     body: [
       'tour.storeSortBody1',
       'tour.storeSortBody2',
@@ -712,6 +737,7 @@ export const STEPS: TourStep[] = [
     route: '/plugin-store',
     target: '[data-tour="store-refresh"]',
     title: 'tour.storeRefreshTitle',
+    skipIf: () => !hasVisibleAnchor('store-refresh'),
     body: [
       'tour.storeRefreshBody1',
       'tour.storeRefreshBody2',
@@ -798,6 +824,26 @@ export const STEPS: TourStep[] = [
     body: [
       'tour.toolImageEditBody1',
       'tour.toolImageEditBody2',
+    ],
+  },
+  {
+    id: 'tool-json-xml',
+    route: '/tools',
+    target: '[data-tour="tool-json-xml"]',
+    title: 'tour.toolJsonXmlTitle',
+    body: [
+      'tour.toolJsonXmlBody1',
+      'tour.toolJsonXmlBody2',
+    ],
+  },
+  {
+    id: 'tool-qq-docs',
+    route: '/tools',
+    target: '[data-tour="tool-qq-docs"]',
+    title: 'tour.toolQqDocsTitle',
+    body: [
+      'tour.toolQqDocsBody1',
+      'tour.toolQqDocsBody2',
     ],
   },
   {
@@ -1364,6 +1410,49 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
+    id: 'settings-public-api',
+    route: '/settings',
+    target: '[data-tour="settings-public-api"]',
+    title: 'tour.settingsPublicApiTitle',
+    body: [
+      'tour.settingsPublicApiBody1',
+    ],
+    callout: { tone: 'warn', text: 'tour.settingsPublicApiCallout' },
+    // 仅桌面显示；移动端 Android 隐藏，用户隐藏卡片或锚点不存在时跳过
+    skipIf: () => settingsWidgetHidden('settings.publicApi') || !hasVisibleAnchor('settings-public-api'),
+  },
+  {
+    id: 'settings-proxy-api',
+    route: '/settings',
+    target: '[data-tour="settings-proxy-api"]',
+    title: 'tour.settingsProxyApiTitle',
+    body: [
+      'tour.settingsProxyApiBody1',
+    ],
+    callout: { tone: 'warn', text: 'tour.settingsProxyApiCallout' },
+    skipIf: () => settingsWidgetHidden('settings.proxyApi') || !hasVisibleAnchor('settings-proxy-api'),
+  },
+  {
+    id: 'settings-inbound-guard',
+    route: '/settings',
+    target: '[data-tour="settings-inbound-guard"]',
+    title: 'tour.settingsInboundGuardTitle',
+    body: [
+      'tour.settingsInboundGuardBody1',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.inboundGuard') || !hasVisibleAnchor('settings-inbound-guard'),
+  },
+  {
+    id: 'settings-log-file',
+    route: '/settings',
+    target: '[data-tour="settings-log-file"]',
+    title: 'tour.settingsLogFileTitle',
+    body: [
+      'tour.settingsLogFileBody1',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.logToFile') || !hasVisibleAnchor('settings-log-file'),
+  },
+  {
     id: 'settings-title',
     route: '/settings',
     target: '[data-tour="settings-title"]',
@@ -1390,6 +1479,8 @@ export const STEPS: TourStep[] = [
     route: '/settings',
     target: '[data-tour="brand-title"]',
     title: 'tour.brandTitleTitle',
+    // 手机端顶栏不显示品牌字、侧栏默认收起时整步无可见目标，跳过避免残留高亮
+    skipIf: () => !hasVisibleAnchor('brand-title'),
     body: [
       'tour.brandTitleBody1',
       'tour.brandTitleBody2',
@@ -1537,6 +1628,19 @@ export const STEPS: TourStep[] = [
       'tour.colorGradientBody2',
     ],
     enter: openColorDialog,
+  },
+  {
+    id: 'settings-cursor',
+    route: '/settings',
+    target: '[data-tour="settings-cursor"]',
+    title: 'tour.settingsCursorTitle',
+    body: [
+      'tour.settingsCursorBody1',
+      'tour.settingsCursorBody2',
+    ],
+    enter: closeColorDialog,
+    // 仅在「测试功能」打开时渲染，且可能被用户隐藏
+    skipIf: () => settingsWidgetHidden('settings.cursor') || !hasVisibleAnchor('settings-cursor'),
   },
   {
     id: 'settings-watermark',
@@ -1709,6 +1813,57 @@ export const STEPS: TourStep[] = [
       'tour.settingsTourBody1',
     ],
     enter: closeUpdateCenter,
+  },
+  {
+    id: 'settings-agreement',
+    route: '/settings',
+    target: '[data-tour="settings-agreement"]',
+    title: 'tour.settingsAgreementTitle',
+    body: [
+      'tour.settingsAgreementBody1',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.agreement') || !hasVisibleAnchor('settings-agreement'),
+  },
+  {
+    id: 'settings-multi-thread',
+    route: '/settings',
+    target: '[data-tour="settings-multi-thread"]',
+    title: 'tour.settingsMultiThreadTitle',
+    body: [
+      'tour.settingsMultiThreadBody1',
+      'tour.settingsMultiThreadBody2',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.multiThread') || !hasVisibleAnchor('settings-multi-thread'),
+  },
+  {
+    id: 'settings-custom-mirrors',
+    route: '/settings',
+    target: '[data-tour="settings-custom-mirrors"]',
+    title: 'tour.settingsCustomMirrorsTitle',
+    body: [
+      'tour.settingsCustomMirrorsBody1',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.customMirrors') || !hasVisibleAnchor('settings-custom-mirrors'),
+  },
+  {
+    id: 'settings-test-feature',
+    route: '/settings',
+    target: '[data-tour="settings-test-feature"]',
+    title: 'tour.settingsTestFeatureTitle',
+    body: [
+      'tour.settingsTestFeatureBody1',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.testFeature') || !hasVisibleAnchor('settings-test-feature'),
+  },
+  {
+    id: 'settings-maintenance',
+    route: '/settings',
+    target: '[data-tour="settings-maintenance-report"]',
+    title: 'tour.settingsMaintenanceTitle',
+    body: [
+      'tour.settingsMaintenanceBody1',
+    ],
+    skipIf: () => settingsWidgetHidden('settings.maintenanceReport') || !hasVisibleAnchor('settings-maintenance-report'),
   },
   {
     id: 'done',

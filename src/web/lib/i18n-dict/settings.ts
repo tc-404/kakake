@@ -82,6 +82,7 @@ registerMessages({
   'settings.multiThreadAll': { zh: '全部插件', en: 'All plugins' },
   'settings.multiThreadMinSize': { zh: '大文件', en: 'Large files' },
   'settings.multiThreadThreshold': { zh: '阈值', en: 'Threshold' },
+  'settings.multiThreadThreads': { zh: '并发线程数', en: 'Concurrent threads' },
   'settings.multiThreadSaveFailed': { zh: '多线程下载设置保存失败', en: 'Failed to save multi-thread download settings' },
 
   'settings.sharpEnv': { zh: '图片引擎环境', en: 'Image Engine Environment' },
@@ -307,4 +308,27 @@ registerMessages({
 
   'settings.testFeature': { zh: '测试功能', en: 'Test Feature' },
   'settings.testFeatureSaveFailed': { zh: '保存失败', en: 'Save failed' },
+
+  'settings.customMirrors': { zh: '自定义镜像源', en: 'Custom Mirrors' },
+  'settings.customMirrorsDesc': {
+    zh: '只需填一个加速链接，名称自动生成；只管理你新增的镜像源，内置镜像不受影响。新增后同步出现在更新中心，两处的选择共用同一份设置。',
+    en: 'Enter one acceleration URL — the name is generated automatically. Manage only the mirrors you add; built-in mirrors stay untouched. New entries appear in the Update Center and both places share the same selection.',
+  },
+  'settings.customMirrorsList': { zh: '镜像源列表', en: 'Mirror list' },
+  'settings.customMirrorsBuiltin': { zh: '内置', en: 'Built-in' },
+  'settings.customMirrorsCustom': { zh: '自定义', en: 'Custom' },
+  'settings.customMirrorsCurrent': { zh: '当前', en: 'Current' },
+  'settings.customMirrorsPrefix': { zh: '加速链接', en: 'Acceleration URL' },
+  'settings.customMirrorsAdd': { zh: '添加', en: 'Add' },
+  'settings.customMirrorsDelete': { zh: '删除', en: 'Delete' },
+  'settings.customMirrorsEmpty': { zh: '还没有自定义镜像源，在下方添加即可', en: 'No custom mirrors yet — add one below' },
+  'settings.customMirrorsPlaceholderPrefix': {
+    zh: 'https://gh-proxy.com/',
+    en: 'https://gh-proxy.com/',
+  },
+  'settings.customMirrorsLimit': { zh: '最多 20 个', en: 'Max 20' },
+  'settings.customMirrorsInvalid': { zh: '请输入有效的 http(s) 加速前缀', en: 'Enter a valid http(s) mirror prefix' },
+  'settings.customMirrorsAdded': { zh: '已添加自定义镜像源', en: 'Custom mirror added' },
+  'settings.customMirrorsRemoved': { zh: '已删除自定义镜像源', en: 'Custom mirror removed' },
+  'settings.customMirrorsRemoveFailed': { zh: '删除自定义镜像源失败', en: 'Failed to remove custom mirror' },
 });

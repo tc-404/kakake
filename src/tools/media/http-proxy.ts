@@ -96,8 +96,22 @@ export function proxyConfigured(): boolean {
   return getProxyUrl() !== null;
 }
 
-function connectTunnel(proxy: URL, host: string, port: number, timeoutMs: number): Promise<net.Socket> {
+function abortError(): Error {
+  return Object.assign(new Error('代理请求已取消'), { name: 'AbortError' });
+}
+
+function connectTunnel(
+  proxy: URL,
+  host: string,
+  port: number,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
     const req = http.request({
       host: proxy.hostname,
       port: Number(proxy.port) || 80,
@@ -115,15 +129,28 @@ function connectTunnel(proxy: URL, host: string, port: number, timeoutMs: number
       },
       timeout: timeoutMs,
     });
+    const onAbort = () => req.destroy(abortError());
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const cleanup = () => signal?.removeEventListener('abort', onAbort);
     req.once('connect', (res, socket) => {
-      if (res.statusCode === 200) resolve(socket as net.Socket);
-      else {
+      cleanup();
+      if (res.statusCode === 200) {
+        if (signal?.aborted) {
+          socket.destroy();
+          reject(abortError());
+          return;
+        }
+        resolve(socket as net.Socket);
+      } else {
         socket.destroy();
         reject(new Error(`代理 CONNECT 失败（HTTP ${res.statusCode}）`));
       }
     });
     req.once('timeout', () => req.destroy(new Error('代理连接超时')));
-    req.once('error', reject);
+    req.once('error', (e) => {
+      cleanup();
+      reject(signal?.aborted ? abortError() : e);
+    });
     req.end();
   });
 }
@@ -133,6 +160,8 @@ export type ProxyFetchInit = {
   headers?: Record<string, string>;
   timeoutMs?: number;
   maxRedirects?: number;
+  /** 取消 / 空闲超时：掐断 CONNECT 隧道、TLS 握手与响应体读取 */
+  signal?: AbortSignal;
   /**
    * 逐跳校验跳转目标。不给就保持原样跟随——但用于「代理下载任意用户给的
    * 链接」时**必须**给，否则白名单只挡得住第一跳。
@@ -153,43 +182,62 @@ export async function proxyFetch(url: string, init: ProxyFetchInit = {}): Promis
   const maxRedirects = init.maxRedirects ?? 4;
 
   for (let hop = 0; ; hop++) {
+    if (init.signal?.aborted) throw abortError();
     const target = new URL(current);
     if (target.protocol !== 'https:') throw new Error('代理请求仅支持 https 目标');
     const port = Number(target.port) || 443;
     const timeoutMs = init.timeoutMs ?? 15000;
 
-    const socket = await connectTunnel(proxy, target.hostname, port, timeoutMs);
+    const socket = await connectTunnel(proxy, target.hostname, port, timeoutMs, init.signal);
+    let tlsSocket: tls.TLSSocket | undefined;
     try {
-      const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
-        const tlsSocket = tls.connect({
+      tlsSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
+        if (init.signal?.aborted) { reject(abortError()); return; }
+        const t = tls.connect({
           socket,
           servername: target.hostname,
         });
-        tlsSocket.once('secureConnect', () => {
-          const timer = setTimeout(() => reject(new Error('代理请求超时')), timeoutMs);
-          // 注意：agent:false 会让 Node 忽略 per-request createConnection（直连被墙域名），
-          // 必须用自定义 Agent 实例并覆盖其 createConnection 才能复用已建立的隧道。
-          const agent = new https.Agent({ keepAlive: false, maxSockets: 1 });
-          agent.createConnection = () => tlsSocket;
-          const req = https.request(
-            target,
-            {
-              method: init.method ?? 'GET',
-              headers: init.headers ?? {},
-              agent,
-            },
-            (msg) => {
-              clearTimeout(timer);
-              resolve(msg);
-            },
-          );
-          req.once('error', (e) => {
-            clearTimeout(timer);
-            reject(e);
-          });
-          req.end();
+        const onAbort = () => t.destroy(abortError());
+        init.signal?.addEventListener('abort', onAbort, { once: true });
+        const cleanup = () => init.signal?.removeEventListener('abort', onAbort);
+        t.once('secureConnect', () => { cleanup(); resolve(t); });
+        t.once('error', (e) => { cleanup(); reject(init.signal?.aborted ? abortError() : e); });
+      });
+
+      const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        if (init.signal?.aborted) { reject(abortError()); return; }
+        const timer = setTimeout(() => reject(new Error('代理请求超时')), timeoutMs);
+        // 注意：agent:false 会让 Node 忽略 per-request createConnection（直连被墙域名），
+        // 必须用自定义 Agent 实例并覆盖其 createConnection 才能复用已建立的隧道。
+        const agent = new https.Agent({ keepAlive: false, maxSockets: 1 });
+        agent.createConnection = () => tlsSocket!;
+        const onAbort = () => {
+          clearTimeout(timer);
+          req.destroy(abortError());
+          tlsSocket?.destroy();
+        };
+        const cleanup = () => {
+          clearTimeout(timer);
+          init.signal?.removeEventListener('abort', onAbort);
+        };
+        const req = https.request(
+          target,
+          {
+            method: init.method ?? 'GET',
+            headers: init.headers ?? {},
+            agent,
+          },
+          (msg) => {
+            cleanup();
+            resolve(msg);
+          },
+        );
+        init.signal?.addEventListener('abort', onAbort, { once: true });
+        req.once('error', (e) => {
+          cleanup();
+          reject(init.signal?.aborted ? abortError() : e);
         });
-        tlsSocket.once('error', reject);
+        req.end();
       });
 
       const status = res.statusCode ?? 0;
@@ -205,6 +253,20 @@ export async function proxyFetch(url: string, init: ProxyFetchInit = {}): Promis
         continue;
       }
 
+      // 响应体阶段同样响应取消：掐断 IncomingMessage 与底层隧道，读包立即报错而非挂死
+      if (init.signal) {
+        const onAbort = () => {
+          res.destroy(abortError());
+          tlsSocket?.destroy();
+          socket.destroy();
+        };
+        if (init.signal.aborted) onAbort();
+        else {
+          init.signal.addEventListener('abort', onAbort, { once: true });
+          res.once('close', () => init.signal?.removeEventListener('abort', onAbort));
+        }
+      }
+
       const headers = new Headers();
       for (const [k, v] of Object.entries(res.headers)) {
         if (v == null) continue;
@@ -216,9 +278,59 @@ export async function proxyFetch(url: string, init: ProxyFetchInit = {}): Promis
       return new Response(status === 204 ? null : body, { status, headers });
     } catch (e) {
       socket.destroy();
-      throw e;
+      tlsSocket?.destroy();
+      throw init.signal?.aborted ? abortError() : e;
     }
   }
+}
+
+/** 允许走本机代理的 GitHub 官方域名（镜像/自定义源域名不在此列） */
+const GITHUB_OFFICIAL_HOSTS = new Set([
+  'raw.githubusercontent.com',
+  'api.github.com',
+  'github.com',
+  'codeload.github.com',
+  'objects.githubusercontent.com',
+]);
+
+export function isGithubOfficialUrl(url: string): boolean {
+  try {
+    return GITHUB_OFFICIAL_HOSTS.has(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 对 GitHub 官方地址优先走本机代理；代理不通时回退裸 fetch。
+ * 调用方提供 signal 时，取消/空闲超时完全由该 signal 控制（不再叠加总时长超时），
+ * 且 signal 已中止时绝不回退裸 fetch 重发请求。
+ */
+export async function fetchTextWithProxy(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  init: { method?: string; signal?: AbortSignal } = {},
+): Promise<Response> {
+  if (proxyConfigured() && isGithubOfficialUrl(url)) {
+    try {
+      return await proxyFetch(url, {
+        method: init.method,
+        headers,
+        timeoutMs,
+        signal: init.signal,
+      });
+    } catch (e) {
+      if (init.signal?.aborted) throw e;
+      // 代理不通（软件关闭 / 端口变动 / TUN 直连可用）时回退裸 fetch
+    }
+  }
+  return fetch(url, {
+    method: init.method ?? 'GET',
+    headers,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    redirect: 'follow',
+  });
 }
 
 /** 经代理请求文本，非 2xx 抛错 */

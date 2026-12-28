@@ -43,6 +43,7 @@ import type {
 import type { NavLayout } from './nav-layout';
 import { DEFAULT_API_TIMEOUT_MS } from './types';
 import { androidDownloadMedia, androidSaveBlob } from './android-download';
+import { getSelectedMirror } from './update-mirror';
 
 const TOKEN_KEY = 'token';
 
@@ -57,14 +58,9 @@ export function setStoredToken(token: string): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-/** 更新中心里用户选定的镜像 id（localStorage，与资源界面共用同一个源） */
+/** 更新中心里用户选定的镜像 id（与设置页卡片、资源界面共用同一份状态） */
 function selectedMirrorId(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return localStorage.getItem('kakake_update_mirror') || '';
-  } catch {
-    return '';
-  }
+  return getSelectedMirror();
 }
 
 export class ApiError extends Error {
@@ -235,6 +231,14 @@ export type UpdateVersionInfo = {
   publishedAt: string;
   /** 发布通道 */
   channel: UpdateChannel;
+};
+
+/** 用户自定义镜像源（实例级持久化，只含新增项） */
+export type CustomMirrorItem = {
+  id: string;
+  label: string;
+  prefix: string;
+  createdAt: string;
 };
 
 export type UpdateStateResp = {
@@ -578,6 +582,30 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mirrorIds: mirrorIds ?? null }),
     }),
+
+  /** 自定义镜像源：只管理新增项，内置镜像源不受影响 */
+  customMirrors: {
+    list: () =>
+      request<{ ok: boolean; mirrors: CustomMirrorItem[] }>('/api/custom-mirrors'),
+    add: (prefix: string, label?: string) =>
+      request<{ ok: boolean; mirror?: CustomMirrorItem; mirrors: CustomMirrorItem[]; message?: string }>(
+        '/api/custom-mirrors',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(label === undefined ? { prefix } : { prefix, label }),
+        },
+      ),
+    remove: (id: string) =>
+      request<{ ok: boolean; mirrors: CustomMirrorItem[]; message?: string }>(
+        '/api/custom-mirrors/delete',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        },
+      ),
+  },
 
   /** 在线更新 · 安装此版本：开始下载并暂存选定 tag（不替换现有文件）；acknowledgeRisk=用户确认无签名源码包风险 */
   updateInstall: (tag: string, mirrorId?: string | null, acknowledgeRisk?: boolean) =>
@@ -1560,24 +1588,27 @@ export const api = {
         found: boolean;
         result?: { ok: boolean; code?: string; message: string; pluginId?: string; kind?: string };
       }>(`/api/plugin-store/install/result?taskId=${encodeURIComponent(taskId)}`),
-    /** 下载配置（设置页「多线程下载」，仅 GitHub/URL 源生效） */
+    /** 下载配置（设置页「多线程下载」，仅 GitHub/URL 源生效，含所选镜像前缀） */
     downloadConfig: () =>
       request<{
         ok: boolean;
         multiThread: boolean;
         mode: 'always' | 'minSize';
         minSizeMB: number;
+        threads: number;
       }>('/api/plugin-store/download-config'),
     setDownloadConfig: (patch: {
       multiThread?: boolean;
       mode?: 'always' | 'minSize';
       minSizeMB?: number;
+      threads?: number;
     }) =>
       request<{
         ok: boolean;
         multiThread: boolean;
         mode: 'always' | 'minSize';
         minSizeMB: number;
+        threads: number;
       }>('/api/plugin-store/download-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

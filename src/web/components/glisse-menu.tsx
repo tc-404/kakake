@@ -1,5 +1,5 @@
 import { Menu as GlisseMenuPrimitive } from 'glisse';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -210,6 +210,42 @@ export function AppMenu({
     ...(triggerSize ? { ...sizeVars(triggerSize), ...sizeVars(triggerSize.sm, '-sm') } : {}),
   } as never;
 
+  /*
+   * 低配档（性能模式）：Radix 触发器变成裸 <button>，浏览器默认字号是 16px、
+   * 且没有 triggerSize 的尺寸约束——更新中心「选择其他版本」在低配档会比
+   * 「查看发布说明」大一圈、字体样式也不一致。这里把 triggerSize 按完整档
+   * glisse.css 的同一套变量语义落成内联样式，保证两档观感一致。
+   */
+  const lowTriggerStyle: CSSProperties | undefined = triggerSize
+    ? {
+        width: triggerSize.width,
+        height: triggerSize.height,
+        paddingLeft: triggerSize.paddingX ?? 0,
+        paddingRight: triggerSize.paddingX ?? 0,
+        borderRadius: triggerSize.radius,
+        fontSize: triggerSize.fontSize ?? '0.875rem',
+        gap: triggerSize.gap ?? '8px',
+        color: 'hsl(var(--foreground))',
+      }
+    : undefined;
+
+  /*
+   * 低配档菜单走 Radix Portal 挂到 body：默认 z-50 + overflow-hidden。
+   * 更新中心悬浮窗是 z-[60]/z-[61]，下拉列表会被压在悬浮窗和遮罩下面，
+   * 而且 max-h-[320px] 只裁切不滚动。这里显式抬到 65（高于更新中心，
+   * 低于安装弹窗 / 导览的 70+），并放开纵向滚动 + 默认高度上限。
+   */
+  const lowContentStyle: CSSProperties = {
+    zIndex: 65,
+    maxHeight: maxH ?? 'min(70vh, calc(100vh - 96px))',
+    maxWidth: 'calc(100vw - 24px)',
+    overflowY: 'auto',
+    overflowX: 'hidden',
+    overscrollBehavior: 'contain',
+    touchAction: 'pan-y',
+    WebkitOverflowScrolling: 'touch',
+  };
+
   if (fullEffects) {
     // glisse Menu 没有 onOpenChange：日志页的文件列表改为挂载时预加载（见 LogsPage），
     // 这里不需要打开时回调。items 每次渲染重算，分组折叠改 state 即刷新菜单内容。
@@ -254,12 +290,23 @@ export function AppMenu({
           aria-label={ariaLabel}
           data-tour={triggerTour}
           data-tour-cat={triggerTourCat}
-          className={triggerClassName}
+          data-bare={bare ? '' : undefined}
+          data-trigger-sized={triggerSize ? '' : undefined}
+          className={cn(
+            'inline-flex cursor-pointer select-none items-center justify-center whitespace-nowrap border-0 bg-transparent align-middle',
+            triggerClassName,
+          )}
+          style={lowTriggerStyle}
         >
           {trigger}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} data-tour={contentTour} className={scrollClass}>
+      <DropdownMenuContent
+        align={align}
+        data-tour={contentTour}
+        className={scrollClass}
+        style={lowContentStyle}
+      >
         {items.map((entry, i) =>
           entry === 'separator' ? (
             <DropdownMenuSeparator key={`sep-${i}`} />

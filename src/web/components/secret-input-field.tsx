@@ -29,8 +29,18 @@ export function SecretInputField({ value, placeholder, hasSaved, secretLength, r
   const [visible, setVisible] = useState(false);
   const [plain, setPlain] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [focused, setFocused] = useState(false);
   const mask = useMemo(() => '•'.repeat(maskLengthOf(secretLength ?? 0)), [secretLength]);
-  const shown = value || (visible && plain !== null ? plain : hasSaved ? mask : '');
+  /*
+   * 输入框的 value 只放用户真正输入的草稿（value），已保存密钥的掩码 / 明文只做占位符。
+   * 以前把掩码当成 value 显示：用户退格删空 → value 变空 → 立刻又回落到掩码，
+   * 只能全选替换；而且未全选时输入会把掩码一起带进 onChange 当真密钥。
+   * 现在清空后草稿就是空的；聚焦时不再盖掩码占位（显示提示文案或空白），失焦仍为空才恢复占位提示。
+   */
+  const savedHint = visible && plain !== null ? plain : hasSaved ? mask : '';
+  const shownPlaceholder = value
+    ? placeholder
+    : (focused && !visible ? placeholder : savedHint || placeholder);
 
   const loadSecret = async (): Promise<string | null> => {
     if (plain !== null) return plain;
@@ -74,10 +84,12 @@ export function SecretInputField({ value, placeholder, hasSaved, secretLength, r
       <Input
         className="min-w-0 flex-1"
         type={visible ? 'text' : 'password'}
-        value={shown}
-        placeholder={placeholder}
+        value={value}
+        placeholder={shownPlaceholder}
         disabled={disabled}
         autoComplete="new-password"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={(e) => {
           setVisible(true);
           onChange(e.target.value);

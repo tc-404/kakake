@@ -4,6 +4,7 @@ import { rootLogger } from '../core/logger.js';
 import { githubAuthHeaders } from '../core/github-token.js';
 import { PATHS } from '../paths.js';
 import { getFrameworkVersion } from './agreement.service.js';
+import { CustomMirrorsService, customMirrorUrl, type CustomMirror } from './custom-mirrors.service.js';
 
 /**
  * 更新检查（GitHub Release tag）：多镜像并行探测，10 分钟 TTL 自动检查。
@@ -30,6 +31,8 @@ const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=100
 const ATOM_URL = `https://github.com/${REPO}/releases.atom`;
 /** 最新发行版页面 */
 const RELEASES_LATEST_URL = `https://github.com/${REPO}/releases`;
+/** 下载型镜像的通用可达性探测地址：HEAD 不拉整包，只验证 github.com 发布通道 */
+const DOWNLOAD_PROBE_URL = `https://github.com/${REPO}/releases/latest`;
 
 /**
  * 自动检查的最小间隔：同一个登录会话内，距上次检查不足这个时长就直接复用结果。
@@ -51,6 +54,9 @@ export type MirrorDef = {
   label: string;
   kind: MirrorKind;
   url: string;
+  /** 下载型镜像的可达性探测地址（如 github.com 发布页），与版本列表 API 解耦 */
+  probeUrl?: string;
+  probeMethod?: 'HEAD';
 };
 
 /**
@@ -72,19 +78,54 @@ export const MIRRORS: MirrorDef[] = [
 /** 单个镜像探测超时 */
 const PING_TIMEOUT_MS = 8_000;
 
+/** 从内置镜像的 url 截出加速前缀；官方直连（github / gh_atom）返回空串 */
+function builtinMirrorPrefix(m: MirrorDef): string {
+  const marker = 'https://api.github.com';
+  const idx = m.url.indexOf(marker);
+  return idx > 0 ? m.url.slice(0, idx) : '';
+}
+
+/** 用户自定义镜像源：只保存新增项，内置 MIRRORS 常量不受影响 */
+export const customMirrorsService = new CustomMirrorsService(
+  PATHS.customMirrors,
+  MIRRORS.map(builtinMirrorPrefix).filter(Boolean),
+);
+
+/**
+ * 把一条自定义镜像转换成 MirrorDef：
+ * - url 仍指向 GitHub releases API（版本列表由内置 API 源提供，不强求自定义镜像代理 API）；
+ * - probeUrl 指向 github.com 发布页，用 HEAD 探测下载通道是否真的可用。
+ */
+export function buildCustomMirrorDef(c: CustomMirror): MirrorDef {
+  return {
+    id: c.id,
+    label: c.label,
+    kind: 'gh-api',
+    url: customMirrorUrl(c.prefix, RELEASES_API),
+    probeUrl: customMirrorUrl(c.prefix, DOWNLOAD_PROBE_URL),
+    probeMethod: 'HEAD',
+  };
+}
+
+/** 更新中心 / 探测 / 下载共用的完整镜像列表：内置在前，自定义在后 */
+export function allMirrors(): MirrorDef[] {
+  return [
+    ...MIRRORS,
+    ...customMirrorsService.list().map(buildCustomMirrorDef),
+  ];
+}
+
 /**
  * 给定镜像 id，返回把官方 `https://api.github.com/...` / `https://github.com/...`
  * 变成该镜像加速地址的前缀（形如 `https://gh-proxy.com/`）。
- * 官方直连镜像（github / gh_atom）返回空串。安装服务据此对下载地址做加速。
+ * 官方直连镜像（github / gh_atom）返回空串。安装服务与插件市场据此对下载地址做加速。
  */
 export function mirrorPrefixFor(mirrorId?: string | null): string {
+  if (!mirrorId) return '';
   const m = MIRRORS.find((x) => x.id === mirrorId);
-  if (!m) return '';
-  const marker = 'https://api.github.com';
-  const idx = m.url.indexOf(marker);
-  // idx>0 说明镜像 url 是「前缀 + 官方 url」形式，截出前缀
-  if (idx > 0) return m.url.slice(0, idx);
-  return '';
+  if (m) return builtinMirrorPrefix(m);
+  const c = customMirrorsService.list().find((x) => x.id === mirrorId);
+  return c?.prefix ?? '';
 }
 
 /** 读取某会话当前自动选定的镜像 id（资源界面与在线更新共用同一镜像） */
@@ -523,12 +564,39 @@ function parseVersions(kind: MirrorKind, body: string): VersionInfo[] {
   return sortVersions(out);
 }
 
-/** 探测单个镜像：测延迟 + 取版本列表 */
-async function probeMirror(def: MirrorDef): Promise<ProbeResult> {
+/** 探测单个镜像：测延迟 + 取版本列表（下载型自定义镜像只测下载通道可达性） */
+export async function probeMirror(
+  def: MirrorDef,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProbeResult> {
   const at = new Date().toISOString();
   const started = Date.now();
+  if (def.probeUrl) {
+    try {
+      const resp = await fetchImpl(def.probeUrl, {
+        method: def.probeMethod || 'HEAD',
+        headers: { 'User-Agent': 'Kakake-Update/1.0' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(PING_TIMEOUT_MS),
+      });
+      const latencyMs = Date.now() - started;
+      if (!resp.ok) {
+        return { id: def.id, latencyMs, reachable: false, version: '', versions: [], error: `HTTP ${resp.status}`, lastCheckedAt: at };
+      }
+      return {
+        id: def.id, latencyMs, reachable: true, version: '', versions: [],
+        error: '源可达 · 版本列表由内置 API 源提供', lastCheckedAt: at,
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return {
+        id: def.id, latencyMs: null, reachable: false, version: '', versions: [],
+        error: /timed out|abort/i.test(msg) ? '超时' : msg, lastCheckedAt: at,
+      };
+    }
+  }
   try {
-    const resp = await fetch(def.url, {
+    const resp = await fetchImpl(def.url, {
       headers: {
         'User-Agent': 'Kakake-Update/1.0',
         Accept:
@@ -581,7 +649,7 @@ async function pingMirrors(mirrorIds?: string[]): Promise<ProbeResult[]> {
   // 全部源都保留：网络可达性由各人网络环境决定，不能替用户砍掉选择。
   // 某源能否产出 Android 包体是另一回事（见 probeMirror 的 error 文案），不在此过滤。
   const defs =
-    mirrorIds && mirrorIds.length ? MIRRORS.filter((m) => mirrorIds.includes(m.id)) : MIRRORS;
+    mirrorIds && mirrorIds.length ? allMirrors().filter((m) => mirrorIds.includes(m.id)) : allMirrors();
   const results = await Promise.allSettled(defs.map((d) => probeMirror(d)));
   const out: ProbeResult[] = [];
   results.forEach((r, i) => {
@@ -654,20 +722,22 @@ function applyProbes(
       lastCheckedAt: p.lastCheckedAt,
     };
   }
-  const reachable = probes.filter((p) => p.reachable && p.versions.length > 0);
+  // 可达性（含下载型自定义镜像，versions 为空但下载通道可用）与版本列表解耦
+  const reachable = probes.filter((p) => p.reachable);
   reachable.sort((a, b) => (a.latencyMs ?? Number.MAX_SAFE_INTEGER) - (b.latencyMs ?? Number.MAX_SAFE_INTEGER));
   const fastest = reachable[0];
-  // 版本列表与下载镜像解耦：GitHub 的 releases.atom 默认只返回最近 10 条，
-  // 直连时它往往延迟最低，若照旧用「最快的源」当版本列表，下拉就只剩 10 个版本。
-  // 这里选版本数最多的源喂给版本下拉，下载仍走延迟最低的镜像（tag 各源一致）。
-  const fullest = reachable.reduce<ProbeResult | null>(
-    (best, p) => (!best || p.versions.length > best.versions.length ? p : best),
-    null,
-  );
+  // 自动检查（全量测速）才切「当前镜像」；单测一个镜像不改变资源下载用的镜像
+  if (updateActive && fastest) state.activeMirrorId = fastest.id;
+  // 版本列表只从产出版本的 API 源取：GitHub Atom 默认只返回 10 条，
+  // 下载型自定义镜像不代理 API，两者都不能凭「延迟最低」当版本列表来源。
+  const fullest = reachable
+    .filter((p) => p.versions.length > 0)
+    .reduce<ProbeResult | null>(
+      (best, p) => (!best || p.versions.length > best.versions.length ? p : best),
+      null,
+    );
   if (fullest) {
     state.versions = fullest.versions;
-    // 自动检查（全量测速）才切「当前镜像」；单测一个镜像不改变资源下载用的镜像
-    if (updateActive && fastest) state.activeMirrorId = fastest.id;
     trackVersions(state, fullest.versions);
   } else {
     refreshDerived(state);
@@ -730,8 +800,8 @@ export function getSessionUpdateView(key: string) {
   // 与其让用户选了踩坑（看到空列表以为不能更新），不如在 Android 上直接不展示该源。
   // 桌面端保留全部源：不同网络环境可达的源不同，由用户自行切换。
   const visibleMirrors = process.platform === 'android'
-    ? MIRRORS.filter((m) => m.kind !== 'gh-atom')
-    : MIRRORS;
+    ? allMirrors().filter((m) => m.kind !== 'gh-atom')
+    : allMirrors();
   const mirrors = visibleMirrors.map((m) => {
     const p = state.probes[m.id];
     return {

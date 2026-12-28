@@ -404,11 +404,12 @@ export class PluginStoreController {
   }
 
   @Post('download-config')
-  setDownloadConfig(@Body() body: { multiThread?: boolean; mode?: string; minSizeMB?: number }) {
+  setDownloadConfig(@Body() body: { multiThread?: boolean; mode?: string; minSizeMB?: number; threads?: number }) {
     const next = pluginStoreService.setDownloadConfig({
       multiThread: typeof body?.multiThread === 'boolean' ? body.multiThread : undefined,
       mode: body?.mode === 'always' || body?.mode === 'minSize' ? body.mode : undefined,
       minSizeMB: typeof body?.minSizeMB === 'number' ? body.minSizeMB : undefined,
+      threads: typeof body?.threads === 'number' ? body.threads : undefined,
     });
     return { ok: true, ...next };
   }

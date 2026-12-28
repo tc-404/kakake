@@ -6,42 +6,9 @@ import { githubAuthHeaders, getGithubToken } from '../core/github-token.js';
 import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
 import { verifyUpdateSignature } from '../update/verify-keys.js';
 import { apiTimeoutMs } from '../core/api-timeout.js';
-import { proxyConfigured, proxyFetch } from '../tools/media/http-proxy.js';
+import { fetchTextWithProxy, isGithubOfficialUrl } from '../tools/media/http-proxy.js';
 
-const GITHUB_OFFICIAL_HOSTS = new Set([
-  'raw.githubusercontent.com',
-  'api.github.com',
-  'github.com',
-  'codeload.github.com',
-  'objects.githubusercontent.com',
-]);
-
-export function isGithubOfficialUrl(url: string): boolean {
-  try {
-    return GITHUB_OFFICIAL_HOSTS.has(new URL(url).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
-
-function shouldUseProxyForFetch(url: string): boolean {
-  return proxyConfigured() && isGithubOfficialUrl(url);
-}
-
-async function fetchTextWithProxy(
-  url: string,
-  headers: Record<string, string>,
-  timeoutMs: number,
-): Promise<Response> {
-  if (shouldUseProxyForFetch(url)) {
-    try {
-      return await proxyFetch(url, { headers, timeoutMs });
-    } catch {
-      // 代理不通（软件关闭 / 端口变动 / TUN 直连可用）时回退裸 fetch
-    }
-  }
-  return fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
-}
+export { isGithubOfficialUrl };
 
 /** 资源商店来源（咔咔珂自有源已下线，旧值在 getOrigin 强制迁移到 github） */
 export type StoreOrigin = 'github' | 'custom';
@@ -155,22 +122,48 @@ const STORE_SIGNATURE_TIMEOUT_MS = 10_000;
 export type StoreInstallStage = 'extract' | 'move' | 'unload' | 'validate' | 'register';
 
 /** 插件下载配置（设置页「多线程下载」）；multiThread 仅对 GitHub/URL 直链源生效 */
+export const DEFAULT_DOWNLOAD_THREADS = 4;
+export const MIN_DOWNLOAD_THREADS = 2;
+export const MAX_DOWNLOAD_THREADS = 16;
+
 export type StoreDownloadConfig = {
   multiThread: boolean;
   mode: 'always' | 'minSize';
   minSizeMB: number;
+  /** 多线程分段并发数（2–16），对 GitHub 源且套用所选镜像后的下载链接生效 */
+  threads: number;
 };
 
-const DEFAULT_DOWNLOAD_CONFIG: StoreDownloadConfig = { multiThread: false, mode: 'minSize', minSizeMB: 4 };
+const DEFAULT_DOWNLOAD_CONFIG: StoreDownloadConfig = {
+  multiThread: false,
+  mode: 'minSize',
+  minSizeMB: 4,
+  threads: DEFAULT_DOWNLOAD_THREADS,
+};
 
-function sanitizeDownloadConfig(raw: unknown): StoreDownloadConfig {
+export function sanitizeDownloadConfig(raw: unknown): StoreDownloadConfig {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<StoreDownloadConfig>;
   const mb = Number.isFinite(r.minSizeMB) ? Math.round(Number(r.minSizeMB)) : DEFAULT_DOWNLOAD_CONFIG.minSizeMB;
+  const th = Number.isFinite(r.threads) ? Math.round(Number(r.threads)) : DEFAULT_DOWNLOAD_THREADS;
   return {
     multiThread: r.multiThread === true,
     mode: r.mode === 'always' ? 'always' : 'minSize',
     minSizeMB: Math.min(1024, Math.max(1, mb)),
+    threads: Math.min(MAX_DOWNLOAD_THREADS, Math.max(MIN_DOWNLOAD_THREADS, th)),
   };
+}
+
+/** 把 total 字节切成最多 parts 个连续区间，线程数不超过字节数，不产生空段 */
+export function rangeSegments(total: number, parts: number): Array<{ start: number; end: number }> {
+  const count = Math.max(1, Math.min(Math.floor(parts), Math.max(1, total)));
+  const seg = Math.ceil(total / count);
+  const out: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const start = i * seg;
+    const end = Math.min(total, start + seg) - 1;
+    if (start <= end) out.push({ start, end });
+  }
+  return out;
 }
 
 /** sha256 校验失败：可被控制器识别并回传专属错误码 */
@@ -481,8 +474,11 @@ function capMap<T>(m: Map<string, T>, limit: number): void {
 class PluginStoreService {
   /** 多源内存缓存（可为过期陈旧数据，用于秒开 + 兜底） */
   private listCache: Record<StoreOrigin, ListCache | null> = { github: null, custom: null };
-  /** 同源刷新去重：并发请求共享同一个在途 Promise */
+  /** 各来源最后一次成功抓取时使用的镜像前缀；切换镜像时立刻刷新，不吃旧缓存 */
+  private listCacheMirror: Record<StoreOrigin, string> = { github: '', custom: '' };
+  /** 同源刷新去重：并发请求共享同一个在途 Promise（镜像不同则不复用） */
   private inflight: Record<StoreOrigin, Promise<ListCache> | null> = { github: null, custom: null };
+  private inflightMirror: Record<StoreOrigin, string> = { github: '', custom: '' };
   /** 是否已尝试从磁盘载入过缓存 */
   private diskLoaded = false;
   private repoMetaCache = new Map<string, { at: number; stars?: number; updatedAt?: string }>();  /** GitHub 仓库下载次数缓存（仅配置 Token 时才会写入） */
@@ -728,6 +724,7 @@ class PluginStoreService {
       multiThread: typeof patch.multiThread === 'boolean' ? patch.multiThread : cur.multiThread,
       mode: patch.mode === 'always' || patch.mode === 'minSize' ? patch.mode : cur.mode,
       minSizeMB: Number.isFinite(patch.minSizeMB) ? Number(patch.minSizeMB) : cur.minSizeMB,
+      threads: Number.isFinite(patch.threads) ? Number(patch.threads) : cur.threads,
     });
     this.downloadCfg = next;
     this.writeStateFile({ download: next });
@@ -776,9 +773,10 @@ class PluginStoreService {
     } catch { /* ignore */ }
   }
 
-  /** 真正抓取并写入缓存（同源去重，避免并发重复请求外网） */
+  /** 真正抓取并写入缓存（同源同镜像去重，避免并发重复请求外网） */
   private async refresh(src: StoreOrigin, mirrorPrefix?: string): Promise<ListCache> {
-    if (this.inflight[src]) return this.inflight[src]!;
+    const mirror = mirrorPrefix || '';
+    if (this.inflight[src] && this.inflightMirror[src] === mirror) return this.inflight[src]!;
     const task = (async () => {
       let built: ListCache;
       if (src === 'custom') {
@@ -789,14 +787,16 @@ class PluginStoreService {
         built = await this.buildGithubList(mirrorPrefix);
       }
       this.listCache[src] = built;
+      this.listCacheMirror[src] = mirror;
       this.saveDiskCache();
       return built;
     })();
     this.inflight[src] = task;
+    this.inflightMirror[src] = mirror;
     try {
       return await task;
     } finally {
-      this.inflight[src] = null;
+      if (this.inflight[src] === task) this.inflight[src] = null;
     }
   }
 
@@ -809,24 +809,29 @@ class PluginStoreService {
     stale?: boolean;
   }> {
     const src = origin || this.getOrigin();
+    const mirror = mirrorPrefix || '';
     this.loadDiskCache();
     const cached = this.listCache[src];
-    const fresh = cached && Date.now() - cached.at < LIST_CACHE_TTL_MS;
+    const sameMirror = this.listCacheMirror[src] === mirror;
+    const fresh = cached && sameMirror && Date.now() - cached.at < LIST_CACHE_TTL_MS;
 
     // 新鲜缓存：直接返回
     if (cached && fresh && !force) {
       return { origin: src, ...this.pick(cached) };
     }
 
-    // 有陈旧缓存：立刻返回旧数据，后台静默刷新（点刷新按钮时也先尝试拿新的，失败回退旧的）
-    if (cached) {
-      if (force) {
-        try {
-          return { origin: src, ...this.pick(await this.refresh(src, mirrorPrefix)) };
-        } catch {
-          return { origin: src, ...this.pick(cached), stale: true };
-        }
+    // 有陈旧缓存或切换了镜像：前台拿新的，失败回退旧的（避免切镜像后仍用旧镜像数据）
+    if (cached && (!sameMirror || force)) {
+      try {
+        return { origin: src, ...this.pick(await this.refresh(src, mirrorPrefix)) };
+      } catch {
+        this.listCacheMirror[src] = mirror;
+        return { origin: src, ...this.pick(cached), stale: true };
       }
+    }
+
+    // 有陈旧缓存且镜像未变：立刻返回旧数据，后台静默刷新
+    if (cached) {
       void this.refresh(src, mirrorPrefix).catch(() => { /* 后台刷新失败保留旧缓存 */ });
       return { origin: src, ...this.pick(cached) };
     }
@@ -1161,7 +1166,7 @@ class PluginStoreService {
           && (cfg.mode === 'always' || probe.total >= cfg.minSizeMB * 1024 * 1024);
         if (probe && eligible) {
           try {
-            buf = await this.downloadRangeParallel(downloadUrl, probe.total, dl.signal, taskId, idleMs);
+            buf = await this.downloadRangeParallel(downloadUrl, probe.total, dl.signal, taskId, idleMs, cfg.threads);
           } catch {
             // 取消必须向上抛（不许回退重下）；其余分段失败 → 整体回退单流
             if (taskId && this.installProgress.get(taskId)?.cancelled) throw new StoreInstallCancelledError();
@@ -1176,11 +1181,12 @@ class PluginStoreService {
           let res: Response;
           try {
             touch();
-            res = await fetch(downloadUrl, {
-              headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(downloadUrl) },
-              signal: dl.signal,
-              redirect: 'follow',
-            });
+            res = await fetchTextWithProxy(
+              downloadUrl,
+              { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(downloadUrl) },
+              idleMs,
+              { signal: dl.signal },
+            );
             touch();
           } catch (e) {
             if (ac.signal.aborted || (taskId && this.installProgress.get(taskId)?.cancelled)) {
@@ -1261,11 +1267,12 @@ class PluginStoreService {
     // 避免「下载 100% 后被错误页当成签名失败」；签名结构齐全但验不过则必须拒绝安装。
     try {
       const sigUrl = `${downloadUrl}.sig`;
-      const sigRes = await fetch(sigUrl, {
-        headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(sigUrl) },
-        signal: AbortSignal.timeout(STORE_SIGNATURE_TIMEOUT_MS),
-        redirect: 'follow',
-      });
+      const sigRes = await fetchTextWithProxy(
+        sigUrl,
+        { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(sigUrl) },
+        STORE_SIGNATURE_TIMEOUT_MS,
+        { signal: AbortSignal.timeout(STORE_SIGNATURE_TIMEOUT_MS) },
+      );
       if (sigRes.ok) {
         const sigText = (await sigRes.text()).trim();
         let sigObj: { keyId?: unknown; signature?: unknown } | null = null;
@@ -1292,12 +1299,12 @@ class PluginStoreService {
   /** HEAD 探测远端大小与 Range 支持；任何失败都按「不支持」处理 */
   private async probeRemoteSize(url: string): Promise<{ total: number; acceptRanges: boolean } | null> {
     try {
-      const res = await fetch(url, {
-        method: 'HEAD',
-        headers: { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(url) },
-        signal: AbortSignal.timeout(STORE_PROBE_TIMEOUT_MS),
-        redirect: 'follow',
-      });
+      const res = await fetchTextWithProxy(
+        url,
+        { 'User-Agent': 'Kakake-PluginStore/0.1', ...githubAuthHeaders(url) },
+        STORE_PROBE_TIMEOUT_MS,
+        { method: 'HEAD', signal: AbortSignal.timeout(STORE_PROBE_TIMEOUT_MS) },
+      );
       if (!res.ok) return null;
       const len = Number(res.headers.get('content-length'));
       return {
@@ -1320,10 +1327,10 @@ class PluginStoreService {
     cancelSignal?: AbortSignal,
     taskId?: string,
     idleMs: number = downloadIdleTimeoutMs(),
+    parts: number = DEFAULT_DOWNLOAD_THREADS,
   ): Promise<Buffer> {
-    const parts = 4;
+    const segs = rangeSegments(total, parts);
     const buf = Buffer.allocUnsafe(total);
-    const seg = Math.ceil(total / parts);
     const ac = new AbortController();
     const onOuterAbort = () => ac.abort();
     if (cancelSignal) {
@@ -1344,12 +1351,7 @@ class PluginStoreService {
     };
     try {
       await Promise.all(
-        Array.from({ length: parts }, (_, i) => {
-          const start = i * seg;
-          const end = Math.min(total, start + seg) - 1;
-          if (start > end) return Promise.resolve();
-          return this.downloadRangeInto(url, start, end, buf, ac, tick);
-        }),
+        segs.map(({ start, end }) => this.downloadRangeInto(url, start, end, buf, ac, tick, idleMs)),
       );
     } finally {
       clearInterval(idleCheck);
@@ -1366,16 +1368,18 @@ class PluginStoreService {
     buf: Buffer,
     ac: AbortController,
     tick: (n: number) => void,
+    idleMs: number,
   ): Promise<void> {
-    const res = await fetch(url, {
-      headers: {
+    const res = await fetchTextWithProxy(
+      url,
+      {
         'User-Agent': 'Kakake-PluginStore/0.1',
         ...githubAuthHeaders(url),
         Range: `bytes=${start}-${end}`,
       },
-      signal: ac.signal,
-      redirect: 'follow',
-    });
+      idleMs,
+      { signal: ac.signal },
+    );
     if (res.status !== 206 || !res.body) {
       void res.body?.cancel().catch(() => {});
       ac.abort();

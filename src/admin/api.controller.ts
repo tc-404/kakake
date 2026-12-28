@@ -21,7 +21,7 @@ import { isInitialAuthKey } from './auth-key.js';
 import { getAgreementState, markAgreementAccepted, getFrameworkVersion } from './agreement.service.js';
 import { getAnnouncementUpdateState, acknowledgeAnnouncementUpdate } from './announcement-update.service.js';
 import { ANNOUNCEMENT_FETCH_WINDOW_MS, raceAnnouncementSources, fetchAnnouncementFromMirror, type AnnouncementHit } from './announcement-source.js';
-import { triggerAutoCheck, pingSession, getSessionUpdateView, getActiveMirrorId, mirrorPrefixFor } from './update-check.service.js';
+import { triggerAutoCheck, pingSession, getSessionUpdateView, getActiveMirrorId, mirrorPrefixFor, customMirrorsService } from './update-check.service.js';
 import { startInstall, getInstallView, cancelInstall } from './update-install.service.js';
 import { getSharpEnvView, startSharpInstall } from './sharp-install.service.js';
 import { requestRestart } from './restart.service.js';
@@ -423,6 +423,54 @@ export class ApiController {
     const ids = Array.isArray(body?.mirrorIds) ? body.mirrorIds.filter((x) => typeof x === 'string') : null;
     await pingSession(key, ids);
     res.json(getSessionUpdateView(key));
+  }
+
+  /** 自定义镜像源列表：只返回用户新增项，内置镜像源不可增删 */
+  @Get('custom-mirrors')
+  customMirrorsList(@Req() req: Request, @Res() res: Response) {
+    if (!checkApiAuth(req)) {
+      res.status(401).json({ code: -1, message: 'Unauthorized' });
+      return;
+    }
+    res.json({ ok: true, mirrors: customMirrorsService.list() });
+  }
+
+  /** 新增自定义镜像源：只需 http(s) 加速链接，名称可选（省略时按域名自动生成） */
+  @Post('custom-mirrors')
+  customMirrorsAdd(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: { prefix?: string; label?: string } = {},
+  ) {
+    if (!checkApiAuth(req)) {
+      res.status(401).json({ code: -1, message: 'Unauthorized' });
+      return;
+    }
+    try {
+      const label = body?.label === undefined ? undefined : String(body.label);
+      const mirror = customMirrorsService.add(String(body?.prefix ?? ''), label);
+      res.json({ ok: true, mirror, mirrors: customMirrorsService.list() });
+    } catch (e) {
+      res.status(400).json({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** 删除自定义镜像源：按 id 删除，内置镜像源不受影响 */
+  @Post('custom-mirrors/delete')
+  customMirrorsDelete(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: { id?: string } = {},
+  ) {
+    if (!checkApiAuth(req)) {
+      res.status(401).json({ code: -1, message: 'Unauthorized' });
+      return;
+    }
+    if (!customMirrorsService.remove(String(body?.id ?? ''))) {
+      res.status(404).json({ ok: false, message: '未找到该自定义镜像源' });
+      return;
+    }
+    res.json({ ok: true, mirrors: customMirrorsService.list() });
   }
 
   /**

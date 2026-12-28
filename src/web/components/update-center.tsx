@@ -32,6 +32,12 @@ import { getDeviceTier } from '@/lib/device-tier';
 import { svcText } from '@/lib/server-error';
 import { OPEN_GLOBAL_UPDATE_EVENT } from '@/components/header-actions';
 import {
+  setSelectedMirror,
+  resolveSelectedMirror,
+  subscribeMirrorsChanged,
+  subscribeSelectedMirror,
+} from '@/lib/update-mirror';
+import {
   useInstallState,
   openInstallRisk,
   cancelInstall,
@@ -52,20 +58,10 @@ let autoStarted = false;
 let pingMode: 'all' | 'one' | null = null;
 let pingIds: string[] = [];
 
-const SELECTED_KEY = 'kakake_update_mirror';
-let selectedMirror = readSelected();
 /** 版本下拉的选择（内存态，默认最新） */
 let selectedVersionTag = '';
 
 const listeners = new Set<() => void>();
-
-function readSelected(): string {
-  try {
-    return (typeof localStorage !== 'undefined' && localStorage.getItem(SELECTED_KEY)) || '';
-  } catch {
-    return '';
-  }
-}
 
 function emit() {
   for (const l of listeners) l();
@@ -81,16 +77,6 @@ export function resetUpdateCenterState(): void {
   pingMode = null;
   pingIds = [];
   selectedVersionTag = '';
-  emit();
-}
-
-function setSelectedMirror(id: string): void {
-  selectedMirror = id;
-  try {
-    localStorage.setItem(SELECTED_KEY, id);
-  } catch {
-    /* 隐私模式忽略 */
-  }
   emit();
 }
 
@@ -116,6 +102,11 @@ async function refresh(skipAuto = false): Promise<void> {
     refreshInflight = false;
   }
 }
+
+/** 设置页新增/删除自定义镜像后，立刻刷新悬浮窗的镜像列表 */
+subscribeMirrorsChanged(() => {
+  void refresh(true);
+});
 
 /**
  * 自动检查是后台异步的，第一次请求通常只拿到 status=checking。
@@ -609,6 +600,9 @@ function UpdatePopover({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  /** 设置页镜像卡点选时同步刷新本悬浮窗的选中态 */
+  useEffect(() => subscribeSelectedMirror(() => emit()), []);
+
   const mirrors = state?.mirrors || [];
   const versions = state?.versions || [];
 
@@ -622,10 +616,7 @@ function UpdatePopover({
   const latestPrereleaseTag = state?.latestPrereleaseTag || '';
   const status = state?.status || 'idle';
 
-  const effectiveSelected =
-    (selectedMirror && mirrors.some((m) => m.id === selectedMirror) ? selectedMirror : '') ||
-    (state?.activeMirrorId && mirrors.some((m) => m.id === state.activeMirrorId) ? state.activeMirrorId : '') ||
-    (mirrors[0]?.id ?? '');
+  const effectiveSelected = resolveSelectedMirror(mirrors, state?.activeMirrorId);
 
   const selMirror = mirrors.find((m) => m.id === effectiveSelected) || null;
 

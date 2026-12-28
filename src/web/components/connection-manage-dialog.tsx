@@ -116,7 +116,7 @@ export function ConnectionManageDialog({
   const t = useT();
   const [name, setName] = useState('');
   const [host, setHost] = useState('127.0.0.1');
-  const [port, setPort] = useState(6700);
+  const [port, setPort] = useState('6700');
   const [apiUrl, setApiUrl] = useState('');
   /** 接口代理：OneBot 协议端实现。auto = 连上后探测 get_version_info */
   const [onebotImpl, setOnebotImpl] = useState<'auto' | 'napcat' | 'snowluma' | 'notrainmeow'>('auto');
@@ -162,7 +162,7 @@ export function ConnectionManageDialog({
     if (!open || !conn) return;
     setName(conn.name);
     setHost(conn.host || '127.0.0.1');
-    setPort(conn.port || 6700);
+    setPort(String(conn.port || 6700));
     setApiUrl(conn.apiUrl || '');
     setOnebotImpl(conn.onebotImpl || 'auto');
     setAccessToken('');
@@ -260,6 +260,11 @@ export function ConnectionManageDialog({
         toast.error(t('connections.fillNapcatApi'));
         return;
       }
+      const portNum = Number(port.trim());
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        toast.error(t('connections.portRangeError'));
+        return;
+      }
       const body: {
         name: string;
         host: string;
@@ -270,7 +275,7 @@ export function ConnectionManageDialog({
       } = {
         name: name.trim(),
         host: host.trim(),
-        port,
+        port: portNum,
       };
       if (showApiUrl) body.apiUrl = apiUrl.trim();
       if (tokenTouched) body.accessToken = accessToken;
@@ -673,7 +678,7 @@ export function ConnectionManageDialog({
                   min={1}
                   max={65535}
                   value={port}
-                  onChange={(e) => setPort(Number(e.target.value) || 6700)}
+                  onChange={(e) => setPort(e.target.value)}
                 />
               </div>
               {showApiUrl && (

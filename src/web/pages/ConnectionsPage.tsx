@@ -267,7 +267,7 @@ export default function ConnectionsPage() {
 
   const [name, setName] = useState('');
   const [host, setHost] = useState('127.0.0.1');
-  const [port, setPort] = useState(6700);
+  const [port, setPort] = useState('6700');
   const [apiUrl, setApiUrl] = useState('http://127.0.0.1:3000');
   const [accessToken, setAccessToken] = useState('');
   const [appId, setAppId] = useState('');
@@ -626,7 +626,7 @@ export default function ConnectionsPage() {
     setTypeModalOpen(false);
     setName('');
     setHost('127.0.0.1');
-    setPort(defaultPortForMode(m));
+    setPort(String(defaultPortForMode(m)));
     setApiUrl('http://127.0.0.1:3000');
     setAccessToken('');
     setAppId('');
@@ -727,12 +727,17 @@ export default function ConnectionsPage() {
         if (hasUnsafeHeaderChars(accessToken)) {
           toast.warning(t('connections.tokenUnsafeHint'));
         }
+        const portNum = Number(port.trim());
+        if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+          toast.error(t('connections.portRangeError'));
+          return;
+        }
         await api.connections.add({
           name: name.trim(),
           type: 'onebot',
           mode: addMode,
           host,
-          port,
+          port: portNum,
           accessToken,
           apiUrl: needsApiUrl(addMode) ? apiUrl.trim() : undefined,
         });
@@ -1108,7 +1113,7 @@ export default function ConnectionsPage() {
                     min={1}
                     max={65535}
                     value={port}
-                    onChange={(e) => setPort(Number(e.target.value) || defaultPortForMode(addMode))}
+                    onChange={(e) => setPort(e.target.value)}
                   />
                 </div>
               </div>

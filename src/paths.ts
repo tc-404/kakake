@@ -134,6 +134,8 @@ export const PATHS = {
   appearanceDir: path.join(DATA_DIR, 'appearance'),
   /** 远程公告更新状态（版本对比 / 待弹提示，非门禁） */
   announcementUpdate: path.join(DATA_DIR, 'announcement-update.json'),
+  /** 自定义镜像源（实例级持久化，只存用户新增的项，内置镜像不受影响） */
+  customMirrors: path.join(DATA_DIR, 'custom-mirrors.json'),
   /** 在线更新：下载好的新版本包暂存目录（应用后清空；不可放业务数据） */
   updateStaging: path.join(DATA_DIR, 'update-staging'),
   /** 在线更新：待应用清单（apply-update.mjs 在两次进程之间读取） */

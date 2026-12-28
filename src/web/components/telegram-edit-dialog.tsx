@@ -25,7 +25,8 @@ import {
 /**
  * Telegram Bot 连接配置（UI 状态）。
  *
- * 比后端 ConnectionConfig 更适合表单：数字用 number、allowed_updates 用逗号分隔字符串，
+ * 比后端 ConnectionConfig 更适合表单：数字字段保留字符串草稿（清空时不被回填原值，
+ * 提交前由 validateTelegramConfig 统一校验）、allowed_updates 用逗号分隔字符串，
  * 保存时由 telegramConfigToBody 转成后端要的形状。密钥类字段留空 = 不修改。
  * 这个形状被「添加表单」和「编辑对话框」共用，避免两处字段各写一份。
  */
@@ -37,16 +38,16 @@ export interface TelegramConfigValues {
   telegramWebhookUrl: string;
   telegramWebhookSecret: string;
   telegramProxyUrl: string;
-  telegramPollingTimeout: number;
-  telegramPollingLimit: number;
+  telegramPollingTimeout: string;
+  telegramPollingLimit: string;
   telegramAllowedUpdates: string;
   telegramDropPendingUpdates: boolean;
-  telegramWebhookMaxConnections: number;
+  telegramWebhookMaxConnections: string;
   telegramWebhookIpAddress: string;
   telegramWebhookCertificatePath: string;
   telegramParseMode: 'HTML' | 'MarkdownV2' | 'Markdown';
   telegramWebhookReplyInResponse: boolean;
-  telegramOffset: number;
+  telegramOffset: string;
 }
 
 export const DEFAULT_TELEGRAM_CONFIG: TelegramConfigValues = {
@@ -57,17 +58,27 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramConfigValues = {
   telegramWebhookUrl: '',
   telegramWebhookSecret: '',
   telegramProxyUrl: '',
-  telegramPollingTimeout: 30,
-  telegramPollingLimit: 100,
+  telegramPollingTimeout: '30',
+  telegramPollingLimit: '100',
   telegramAllowedUpdates: '',
   telegramDropPendingUpdates: false,
-  telegramWebhookMaxConnections: 40,
+  telegramWebhookMaxConnections: '40',
   telegramWebhookIpAddress: '',
   telegramWebhookCertificatePath: '',
   telegramParseMode: 'HTML',
   telegramWebhookReplyInResponse: false,
-  telegramOffset: 0,
+  telegramOffset: '0',
 };
+
+/** 数字草稿 → 数值：空串 / 非数字返回 NaN，由校验统一报范围错误 */
+function parseNumberDraft(text: string): number {
+  return text.trim() === '' ? Number.NaN : Number(text);
+}
+
+function numberOr(text: string, fallback: number): number {
+  const n = parseNumberDraft(text);
+  return Number.isFinite(n) ? n : fallback;
+}
 
 /** 从连接状态初始化编辑表单：状态接口回传的字段才灌，其余用默认值；密钥绝不回显。 */
 export function telegramConfigFromConn(conn: ConnectionStatus | null): TelegramConfigValues {
@@ -98,16 +109,16 @@ export function telegramConfigToBody(
     telegramApiBase: v.telegramApiBase.trim() || DEFAULT_TELEGRAM_CONFIG.telegramApiBase,
     telegramTestEnv: v.telegramTestEnv,
     telegramWebhookUrl: v.telegramWebhookUrl.trim(),
-    telegramPollingTimeout: v.telegramPollingTimeout,
-    telegramPollingLimit: v.telegramPollingLimit,
+    telegramPollingTimeout: numberOr(v.telegramPollingTimeout, 30),
+    telegramPollingLimit: numberOr(v.telegramPollingLimit, 100),
     telegramAllowedUpdates: allowed,
     telegramDropPendingUpdates: v.telegramDropPendingUpdates,
-    telegramWebhookMaxConnections: v.telegramWebhookMaxConnections,
+    telegramWebhookMaxConnections: numberOr(v.telegramWebhookMaxConnections, 40),
     telegramWebhookIpAddress: v.telegramWebhookIpAddress.trim(),
     telegramWebhookCertificatePath: v.telegramWebhookCertificatePath.trim(),
     telegramParseMode: v.telegramParseMode,
     telegramWebhookReplyInResponse: v.telegramWebhookReplyInResponse,
-    telegramOffset: v.telegramOffset,
+    telegramOffset: numberOr(v.telegramOffset, 0),
     telegramProxyUrl: v.telegramProxyUrl.trim(),
   };
   // 密钥类字段留空表示不修改（新增时 token 必填，由 requireToken 校验保证非空）
@@ -129,10 +140,11 @@ export function validateTelegramConfig(v: TelegramConfigValues, requireToken: bo
     return 'connections.tg.invalidWebhookUrl';
   }
   if (
-    !Number.isFinite(v.telegramPollingTimeout) || v.telegramPollingTimeout < 0
-    || !Number.isFinite(v.telegramPollingLimit) || v.telegramPollingLimit < 1 || v.telegramPollingLimit > 100
-    || !Number.isFinite(v.telegramWebhookMaxConnections)
-    || v.telegramWebhookMaxConnections < 1 || v.telegramWebhookMaxConnections > 100000
+    !Number.isFinite(parseNumberDraft(v.telegramPollingTimeout)) || parseNumberDraft(v.telegramPollingTimeout) < 0
+    || !Number.isFinite(parseNumberDraft(v.telegramPollingLimit)) || parseNumberDraft(v.telegramPollingLimit) < 1 || parseNumberDraft(v.telegramPollingLimit) > 100
+    || !Number.isFinite(parseNumberDraft(v.telegramWebhookMaxConnections))
+    || parseNumberDraft(v.telegramWebhookMaxConnections) < 1 || parseNumberDraft(v.telegramWebhookMaxConnections) > 100000
+    || !Number.isFinite(parseNumberDraft(v.telegramOffset)) || parseNumberDraft(v.telegramOffset) < 0
   ) {
     return 'connections.tg.invalidNumber';
   }
@@ -331,7 +343,7 @@ export function TelegramFields({
                 max={100000}
                 value={values.telegramWebhookMaxConnections}
                 disabled={disabled}
-                onChange={(e) => patch({ telegramWebhookMaxConnections: Number(e.target.value) || 0 })}
+                onChange={(e) => patch({ telegramWebhookMaxConnections: e.target.value })}
               />
             </Field>
             <Field label={t('connections.tg.ipAddress')}>
@@ -372,7 +384,7 @@ export function TelegramFields({
               min={0}
               value={values.telegramPollingTimeout}
               disabled={disabled}
-              onChange={(e) => patch({ telegramPollingTimeout: Number(e.target.value) || 0 })}
+              onChange={(e) => patch({ telegramPollingTimeout: e.target.value })}
             />
           </Field>
           <Field label={t('connections.tg.pollingLimit')} hint={t('connections.tg.pollingLimitHint')}>
@@ -382,7 +394,7 @@ export function TelegramFields({
               max={100}
               value={values.telegramPollingLimit}
               disabled={disabled}
-              onChange={(e) => patch({ telegramPollingLimit: Number(e.target.value) || 0 })}
+              onChange={(e) => patch({ telegramPollingLimit: e.target.value })}
             />
           </Field>
           <Field label={t('connections.tg.offset')}>
@@ -391,7 +403,7 @@ export function TelegramFields({
               min={0}
               value={values.telegramOffset}
               disabled={disabled}
-              onChange={(e) => patch({ telegramOffset: Number(e.target.value) || 0 })}
+              onChange={(e) => patch({ telegramOffset: e.target.value })}
             />
           </Field>
         </div>

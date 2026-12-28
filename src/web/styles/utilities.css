@@ -1214,9 +1214,14 @@ html[data-kk-bg-preset='waves'] {
     --glass-border-soft: rgb(var(--kk-low-edge) / 0.26) !important;
   }
 
-  html.kk-lowtier *,
-  html.kk-lowtier *::before,
-  html.kk-lowtier *::after {
+  /*
+   * antd 子树（拾色器等弹层）不参与「全局禁用动画」：rc-motion 靠 animationend 移除
+   * 进场类，animation:none 会让弹层永远停在 opacity:0 / scale(0)，并残留透明层挡住
+   * 后续点击与导览卡片。下面单独把 antd 动画时长压到 1ms，视觉上仍是瞬时切换。
+   */
+  html.kk-lowtier *:not([class*='ant-']),
+  html.kk-lowtier *:not([class*='ant-'])::before,
+  html.kk-lowtier *:not([class*='ant-'])::after {
     transition: none !important;
     animation: none !important;
     will-change: auto !important;
@@ -1225,6 +1230,20 @@ html[data-kk-bg-preset='waves'] {
     backdrop-filter: none !important;
     filter: none !important;
     text-shadow: none !important;
+  }
+  /*
+   * 注意不能只写 transition-duration：transition-property 初始值是 all，
+   * 一旦给了非 0 时长，弹层 JS 同步测量定位时（rc-trigger 会把 top/left 重置为 0
+   * 再量 popupRect）会读到正在过渡的 -1000vw/-1000vh，算出的弹层位置完全错误。
+   * 所以这里动画沿用 1ms 触发 animationend，过渡直接 none。
+   */
+  html.kk-lowtier [class*='ant-'],
+  html.kk-lowtier [class*='ant-'] *,
+  html.kk-lowtier [class*='ant-'] *::before,
+  html.kk-lowtier [class*='ant-'] *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    transition: none !important;
   }
 
   @keyframes kk-low-spin {

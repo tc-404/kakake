@@ -28,14 +28,14 @@ export function ForwardReconnectDialog({
   onSaved?: () => void;
 }) {
   const t = useT();
-  const [intervalMs, setIntervalMs] = useState(5000);
-  const [maxAttempts, setMaxAttempts] = useState(0);
+  const [intervalText, setIntervalText] = useState('5000');
+  const [maxText, setMaxText] = useState('0');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open || !conn) return;
-    setIntervalMs(conn.reconnectIntervalMs ?? 5000);
-    setMaxAttempts(conn.reconnectMaxAttempts ?? 15);
+    setIntervalText(String(conn.reconnectIntervalMs ?? 5000));
+    setMaxText(String(conn.reconnectMaxAttempts ?? 15));
     // 只在打开或切换连接时灌表单；SSE 刷新不能覆盖正在编辑的值
     // eslint-disable-next-line react-hooks/exhaustive-deps -- conn 快照仅用于初始化
   }, [open, conn?.id]);
@@ -44,9 +44,11 @@ export function ForwardReconnectDialog({
     if (!conn) return;
     setSaving(true);
     try {
+      const interval = Number(intervalText.trim());
+      const attempts = Number(maxText.trim());
       await api.connections.updateForwardReconnect(conn.id, {
-        reconnectIntervalMs: Math.max(500, intervalMs),
-        reconnectMaxAttempts: Math.max(0, maxAttempts),
+        reconnectIntervalMs: Math.max(500, Number.isFinite(interval) ? interval : 5000),
+        reconnectMaxAttempts: Math.max(0, Number.isFinite(attempts) ? attempts : 0),
         resetReconnect: conn.enable,
       });
       toast.success(t('components.reconnectSaved'));
@@ -97,8 +99,8 @@ export function ForwardReconnectDialog({
               type="number"
               min={500}
               max={600000}
-              value={intervalMs}
-              onChange={(e) => setIntervalMs(Number(e.target.value) || 5000)}
+              value={intervalText}
+              onChange={(e) => setIntervalText(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">{t('components.reconnectMin')}</p>
           </div>
@@ -109,8 +111,8 @@ export function ForwardReconnectDialog({
               type="number"
               min={0}
               max={9999}
-              value={maxAttempts}
-              onChange={(e) => setMaxAttempts(Number(e.target.value) || 0)}
+              value={maxText}
+              onChange={(e) => setMaxText(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">{t('components.reconnectInfinite')}</p>
           </div>

@@ -99,6 +99,7 @@ export const SETTINGS_WIDGET_IDS: readonly string[] = [
   'settings.tour',
   'settings.agreement',
   'settings.multiThread',
+  'settings.customMirrors',
   'settings.testFeature',
   'settings.maintenanceReport',
 ];

@@ -38,8 +38,10 @@ import { isEditableElement, setTourActive } from '@/lib/tour-state';
  * 内容有较大更新时往上推一版，好让看过旧版的人也能看到新的。
  * v5：补设置页后半段七步（水印 / 背景预设 / 资源官网 / GitHub Token / 语言 / 登录防护 / 图片引擎）、
  *     高亮框在步骤激活期间持续贴合目标（弹窗动画 / 列表加载后不再错位）。
+ * v6：同步 0.7.x 内容（新增工具 JSON/XML 与 QQ 开放平台文档更新、设置页新卡片、
+ *     移动端缺锚点步骤跳过），并修复低配档高亮残留 / 被遮挡与 Ant Design 弹层卡死。
  */
-const TOUR_KEY = 'kk-product-tour-v5';
+const TOUR_KEY = 'kk-product-tour-v6';
 /** 手动触发（设置页「重新查看」）用的自定义事件名 */
 export const PRODUCT_TOUR_EVENT = 'kk:start-product-tour';
 
@@ -73,11 +75,17 @@ type Rect = { top: number; left: number; width: number; height: number };
 /* —— 侧边栏：默认收起，导览要按目标所在区域自动开合 —— */
 const sidebarToggle = () => document.querySelector<HTMLElement>('[data-tour="nav-toggle"]');
 const sidebarIsOpen = () => sidebarToggle()?.getAttribute('aria-expanded') === 'true';
-/** 最近一次开合的时间戳：宽度过渡约 300ms，期间元素还在动，等高亮框定位稳定了再取 */
+/**
+ * 最近一次开合的时间戳：宽度过渡约 300ms，期间元素还在动，等高亮框定位稳定了再取。
+ * 同时充当防连点冷却：导览步骤的 tick 每 16ms 重跑，若在 React 把 aria-expanded
+ * 刷成新值之前又点一次，会把刚关上的侧栏立刻切回去（第二步 nav-toggle 就被侧栏盖住）。
+ */
+const SIDEBAR_SETTLE_MS = 360;
 let sidebarTouchedAt = 0;
 /** 展开侧边栏（导航项、版本号徽标都在侧栏里，收起时它们只是被裁掉、并非不存在） */
 function openSidebar(): void {
   if (sidebarIsOpen()) return;
+  if (Date.now() - sidebarTouchedAt < SIDEBAR_SETTLE_MS) return;
   sidebarToggle()?.click();
   sidebarTouchedAt = Date.now();
 }
@@ -90,6 +98,7 @@ const isDesktopNow = () =>
 function closeSidebar(): void {
   if (typeof document === 'undefined') return;
   if (!sidebarIsOpen()) return;
+  if (Date.now() - sidebarTouchedAt < SIDEBAR_SETTLE_MS) return;
   sidebarToggle()?.click();
   sidebarTouchedAt = Date.now();
 }
@@ -143,10 +152,12 @@ function findVisibleTarget(selector: string): HTMLElement | null {
   // 也不要把整步说明退化成居中浮层。有严格命中的时候优先用它。
   let loose: HTMLElement | null = null;
   for (const el of nodes) {
+    // 侧栏收起后元素在 DOM 里仍保留宽高（只是 inert + 被移出屏幕），不能作为兜底目标
+    if (el.closest('[inert]')) continue;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) continue;
     const cs = getComputedStyle(el);
-    if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
     if (!loose) loose = el;
     // 侧栏收起时里面的元素依然有宽高（只是被裁掉 / 被移出屏幕），必须靠命中测试排除，
     // 否则「侧栏里一个、顶栏里一个」的同名锚点会选到看不见的那个。
@@ -394,6 +405,18 @@ export function ProductTour() {
     let raf = 0;
     // 切换步骤：先把卡片淡出，等高亮框移动到位再淡入
     setCardVisible(false);
+    /*
+     * 旧步骤的高亮框最多再保留 260ms：如果新目标迟迟找不到（移动端把入口收进了菜单、
+     * 数据没加载出来、或路由懒加载较慢），继续把上一步的框留在屏幕上会让用户以为
+     * 高亮「偏移 / 错位」到了错误的位置。超过宽限期直接清掉，等目标出现再重新框。
+     */
+    const staleRectTimer = window.setTimeout(() => {
+      if (!cancelled && !targetElRef.current) {
+        setRect(null);
+        lastGoodRectRef.current = null;
+      }
+    }, 260);
+    timers.push(staleRectTimer);
 
     const revealAfter = (ms: number) => {
       timers.push(window.setTimeout(() => {
@@ -433,7 +456,7 @@ export function ProductTour() {
       if (step.sidebar === 'open') openSidebar();
       else closeSidebar();
       // 侧栏刚开合过：等宽度过渡收尾再定位，否则高亮框会贴在过渡中途的位置上
-      if (Date.now() - sidebarTouchedAt < 340) {
+      if (Date.now() - sidebarTouchedAt < SIDEBAR_SETTLE_MS) {
         timers.push(window.setTimeout(tick, 16));
         return;
       }
