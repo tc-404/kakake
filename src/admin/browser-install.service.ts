@@ -6,6 +6,7 @@ import { PATHS } from '../paths.js';
 import { rootLogger } from '../core/logger.js';
 import { acquireSharpInstallLock, releaseSharpInstallLock } from '../tools/sharp-install-lock.js';
 import { syncPuppeteerBridge, removePuppeteerBridge } from '../tools/puppeteer-bridge.js';
+import { extractBrowserArchive } from './browser-archive.js';
 import {
   BROWSER_DEFS,
   BROWSER_IDS,
@@ -518,33 +519,6 @@ function downloadFile(url: string, dest: string, signal: AbortSignal, fallbackTo
   });
 }
 
-/** 调用系统命令解压（zip / tar.gz），用 spawn 而非 unzip 库，避免引入依赖 */
-function extract(archive: string, targetDir: string, type: 'zip' | 'tar.gz'): Promise<void> {
-  return new Promise((resolve, reject) => {
-    fs.mkdirSync(targetDir, { recursive: true });
-    let file: string;
-    let args: string[];
-    if (process.platform === 'win32') {
-      file = 'powershell';
-      args = type === 'zip'
-        ? ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${targetDir}' -Force`]
-        : ['-NoProfile', '-Command', `tar -xzf '${archive}' -C '${targetDir}'`];
-    } else if (type === 'zip') {
-      file = 'unzip';
-      args = ['-o', archive, '-d', targetDir];
-    } else {
-      file = 'tar';
-      args = ['-xzf', archive, '-C', targetDir];
-    }
-    const child = spawn(file, args, { stdio: 'ignore', windowsHide: true });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`解压失败（退出码 ${code}）`));
-    });
-  });
-}
-
 /** 安装系统依赖（Linux 必装；其余平台跳过）。失败只记日志不阻断 */
 function installDeps(): Promise<void> {
   return new Promise((resolve) => {
@@ -634,7 +608,7 @@ async function runInstall(id: BrowserId, dir: string, controller: AbortControlle
 
     // 下载完成后 percent 保持 100；后续阶段由前端切成 pulse 不定态 + 阶段文字，不展示假的中间百分比。
     setJob({ phase: 'extracting', percent: 100, message: '正在解压…' });
-    await extract(archive, dir, BROWSER_DEFS[id].download.archive);
+    await extractBrowserArchive(archive, dir, BROWSER_DEFS[id].download.archive, { signal: controller.signal });
     if (aborted(controller)) throw new Error('cancelled');
 
     setJob({ phase: 'deps', percent: 100, message: '正在检查运行依赖…' });
