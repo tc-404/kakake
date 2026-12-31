@@ -18,7 +18,6 @@ import { AiApiController } from './ai-api.controller.js';
 import { OpenPlatformController } from './open-platform.controller.js';
 import { ProxyApiController } from './proxy-api.controller.js';
 import { ProxyRegistryController } from './proxy-registry.controller.js';
-import { SponsorsController } from './sponsors.controller.js';
 import { BrowserApiController } from './browser-api.controller.js';
 
 @Module({
@@ -43,7 +42,6 @@ import { BrowserApiController } from './browser-api.controller.js';
     OpenPlatformController,
     ProxyRegistryController,
     ProxyApiController,
-    SponsorsController,
     BrowserApiController,
   ],
 })

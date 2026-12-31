@@ -224,17 +224,6 @@ export const DEFAULT_KAKAKE_CONFIG: KakakeConfig = {
   inboundGuard: true,
 };
 
-export type SponsorTier = 'rainbow' | 'gold' | 'silver' | 'bronze';
-
-export interface SponsorItem {
-  name: string;
-  qq: string;
-  amount: string;
-  thanks: string;
-  priority: number;
-  tier: SponsorTier;
-}
-
 /**
  * 日志分类 → i18n key。
  *

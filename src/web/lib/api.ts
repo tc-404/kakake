@@ -24,7 +24,6 @@ import type {
   PanelScope,
   QqDocsWatchState,
   QqDocsWatchJob,
-  SponsorItem,
 } from './types';
 import type {
   AppearanceSettings,
@@ -1642,14 +1641,6 @@ export const api = {
       });
       await downloadBlob(res, `kakake-runtime-${Date.now()}.log`);
     },
-  },
-
-  sponsors: {
-    list: (signal?: AbortSignal) =>
-      request<{ ok: boolean; sponsors: SponsorItem[]; updatedAt: number }>(
-        '/api/sponsors',
-        { signal },
-      ),
   },
 
   tools: {
