@@ -51,6 +51,24 @@ export function obfOutFilePath(token: string): string {
   return path.join(OUT_DIR, `${token}.bin`);
 }
 
+/** 预览噪点图（JPEG），与结果同 token；只有像素类路线混淆时才有 */
+export function obfPreviewFilePath(token: string): string {
+  return path.join(OUT_DIR, `${token}.preview`);
+}
+
+export function writeObfPreview(token: string, bytes: Uint8Array): void {
+  mkdirp(OUT_DIR);
+  fs.writeFileSync(obfPreviewFilePath(token), bytes);
+}
+
+export function readObfPreview(token: string): Buffer | null {
+  try {
+    return fs.readFileSync(obfPreviewFilePath(token));
+  } catch {
+    return null;
+  }
+}
+
 export function writeObfOut(token: string, meta: ObfTmpMeta, bytes: Uint8Array): void {
   mkdirp(OUT_DIR);
   // 只保留最新结果，避免反复处理把磁盘堆满

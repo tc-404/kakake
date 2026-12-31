@@ -39,6 +39,7 @@ import {
   obfOutFilePath,
   writeObfOut,
   readObfOutMeta,
+  readObfPreview,
   clearObfTmpDir,
   isSafeToken,
   isSafeJobId,
@@ -165,10 +166,10 @@ export class ToolsApiController {
     }
   }
 
-  /** 启动服务端处理（像素路线） */
+  /** 启动服务端处理（全部路线都在 Node 进程内完成：node:crypto + 纯 JS 像素/图片逻辑） */
   @Post('tools/obf-run')
   async toolsObfRun(
-    @Body() body: { jobId?: string } & ObfServerSpec = {} as never,
+    @Body() body: Partial<ObfServerSpec> & { jobId?: string } = {},
     @Res() res: Response,
   ) {
     const jobId = String(body.jobId || '');
@@ -189,14 +190,41 @@ export class ToolsApiController {
       res.status(404).json({ ok: false, message: '找不到待处理的文件，请重新上传' });
       return;
     }
+    const op = body.op === 'deobf' ? 'deobf' : 'obf';
+    const route = Number(body.route);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (op === 'obf') {
+      if (!password) {
+        res.status(400).json({ ok: false, message: '密码不能为空' });
+        return;
+      }
+      if (password.length > 1024) {
+        res.status(400).json({ ok: false, message: '密码过长' });
+        return;
+      }
+      if (!Number.isInteger(route) || route < 1 || route > 7) {
+        res.status(400).json({ ok: false, message: '无效的混淆路线' });
+        return;
+      }
+    } else if (!password) {
+      res.status(400).json({ ok: false, message: '密码不能为空' });
+      return;
+    }
+    const scheme = Math.min(3, Math.max(1, Math.floor(Number(body.scheme) || 1)));
+    const blockSize = [8, 16, 32, 64].includes(Number(body.blockSize)) ? Number(body.blockSize) : 16;
+    const iterationsRaw = Math.floor(Number(body.iterations) || 250000);
+    const iterations = Math.min(2_000_000, Math.max(10_000, iterationsRaw));
     const spec: ObfServerSpec = {
-      op: body.op === 'deobf' ? 'deobf' : 'obf',
-      route: (body.route ?? 2) as 2 | 3 | 4 | 5 | 6,
-      scheme: Number(body.scheme) || 1,
-      blockSize: Number(body.blockSize) || 16,
+      op,
+      route: (op === 'obf' ? route : 1) as ObfServerSpec['route'],
+      scheme,
+      blockSize,
       preserveAlpha: Boolean(body.preserveAlpha),
-      seed: Number(body.seed) >>> 0,
-      name: String(body.name || 'image'),
+      cipher: body.cipher === 'AES-CBC' ? 'AES-CBC' : body.cipher === 'AES-CTR' ? 'AES-CTR' : 'AES-GCM',
+      kdf: body.kdf === 'hkdf' ? 'hkdf' : 'pbkdf2',
+      iterations,
+      password,
+      name: String(body.name || 'image').slice(0, 255),
     };
     let id: string;
     try {
@@ -228,10 +256,30 @@ export class ToolsApiController {
       error: job.error,
       token: job.token,
       name: job.outName,
+      mime: job.outMime,
       size: job.outSize,
       width: job.width,
       height: job.height,
+      previewToken: job.previewToken,
     });
+  }
+
+  /** 混淆后的噪点预览图（JPEG，384px；只有像素类路线且源图可解码时才有） */
+  @Get('tools/obf-preview/:token')
+  async toolsObfPreview(@Param('token') token: string, @Res() res: Response) {
+    if (!isSafeToken(token)) {
+      res.status(400).json({ ok: false, message: '无效的 token' });
+      return;
+    }
+    const buf = readObfPreview(token);
+    if (!buf) {
+      res.status(404).json({ ok: false, message: '预览不存在' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buf);
   }
 
   /** 取消进行中的任务 */
@@ -306,7 +354,14 @@ export class ToolsApiController {
     const safeName = String(meta.name || 'result.bin').replace(/[\r\n"]/g, '_');
     res.setHeader('Content-Type', meta.mime || 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+    // filename*= 按 RFC 5987 编码（桌面浏览器优先读它，中文正确）；
+    // filename= 给只认旧语法的下载器兜底（如安卓 DownloadManager 的
+    // URLUtil.guessFileName 只解析 filename=），同样用百分号编码保证纯 ASCII 头。
+    const encodedName = encodeURIComponent(safeName);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodedName}"; filename*=UTF-8''${encodedName}`,
+    );
     res.setHeader('Content-Length', String(meta.size));
     const stream = fs.createReadStream(file);
     stream.on('error', () => {

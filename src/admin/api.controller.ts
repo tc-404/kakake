@@ -322,7 +322,7 @@ export class ApiController {
    * 手动安装 / 修复图片引擎依赖（执行 npm install，单飞）。
    * 立即返回当前状态，前端轮询 GET /api/system/sharp 看进度。
    * 为什么是手动：服务器上跑 npm install 属于会动 node_modules 的重操作，
-   * 而 sharp 已是按需加载（缺它只影响图片混淆，框架照常启动），交给用户决定何时执行。
+   * 而 sharp 已是按需加载（缺它只影响依赖图片引擎的插件/能力，框架照常启动），交给用户决定何时执行。
    */
   @Post('system/sharp/install')
   async systemSharpInstall(

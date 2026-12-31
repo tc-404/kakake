@@ -54,7 +54,11 @@ export function saveMultipartFile(
     try {
       parser = busboy({
         headers: req.headers,
+        // 关键：默认 defParamCharset 是 latin1，浏览器发来的中文文件名
+        //（filename="截图.png" 原始 UTF-8 字节）会被逐字节误读成乱码，
+        // 该乱码经 obf-store 存进下载元数据后，用户拿到的文件名就是乱码。
         limits: { fileSize: maxFileSize, files: 1, fields: 20, fieldSize: 64 * 1024 },
+        defParamCharset: 'utf8',
       });
     } catch (err) {
       finish(err instanceof Error ? err : new Error(String(err)));

@@ -19,6 +19,8 @@ export type SharpInstance = {
   ): Promise<{ data: Buffer; info: { width: number; height: number } }>;
   toBuffer(): Promise<Buffer>;
   png(options?: { compressionLevel?: number }): SharpInstance;
+  /** 仅原生 sharp 提供；纯 JS 兜底引擎（pngjs+jpeg-js）没有，调用方需特性检测 */
+  webp?(options?: { lossless?: boolean; effort?: number }): SharpInstance;
 };
 
 export type SharpFactory = ((
@@ -245,7 +247,7 @@ export function sharpUnavailableMessage(res: Extract<SharpLoadResult, { ok: fals
       + '请在「设置 → 图片引擎环境」重新安装。';
 }
 
-/** 供图片混淆引擎调用：拿到可用的 sharp，否则抛出可直接展示的错误 */
+/** 拿到可用的 sharp（插件 / 图片引擎探测用），否则抛出可直接展示的错误 */
 export async function requireSharp(): Promise<SharpFactory> {
   const res = await probeSharp();
   if (res.ok) return res.sharp;

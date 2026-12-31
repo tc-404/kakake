@@ -274,7 +274,7 @@ async function prepareAssets() {
   // Android 图片引擎：sharp 原生二进制依赖 glibc（libc.so.6 / ld-linux-aarch64.so.1），
   // Android 是 bionic libc，物理上无法 dlopen，预置进去也是死包（还白占 ~8MB）。
   // 改用零原生依赖的纯 JS 库：pngjs（PNG 编解码）+ jpeg-js（JPEG 解码），
-  // 由 js-image-engine.ts 适配成 sharp 同形状接口，图片混淆工具零改动。
+  // 由 js-image-engine.ts 适配成 sharp 同形状接口，插件零改动（图片混淆已不依赖 sharp）。
   const rtDeps = path.join(ASSETS_DIR, 'runtime-deps');
   // js-image-engine.ts 用 createRequire(<runtime-deps>/package.json) 解析纯 JS 包，
   // 基准文件必须存在（内容无所谓，createRequire 只用它的目录定位 node_modules）。

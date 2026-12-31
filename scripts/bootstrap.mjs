@@ -402,7 +402,7 @@ async function ensureDeps() {
   if (missing.required.length === 0) {
     if (missing.optional.length > 0) {
       log(`可选依赖未安装: ${missing.optional.join(', ')}`
-        + ' —— 图片混淆的服务端处理会不可用，可在控制台「设置 → 图片引擎环境」一键安装（不影响启动）');
+        + ' —— 依赖 sharp 的插件将不可用，可在控制台「设置 → 图片引擎环境」一键安装（不影响启动；图片混淆已不依赖 sharp）');
     } else {
       note('后端依赖已就绪');
     }

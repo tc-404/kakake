@@ -5,7 +5,6 @@ import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { authHeaders } from '@/lib/api';
 import { errText } from '@/lib/server-error';
-import { androidSaveBytes } from '@/lib/android-download';
 import {
   detectMediaKind,
   downloadBytes,
@@ -13,37 +12,23 @@ import {
   bytesToObjectUrl,
   type MediaDetect,
 } from '@/pages/tools/base64-media';
-import {
-  seedFromPassword,
-  aesDecrypt,
-  aesEncrypt,
-  decodeContainer,
-  isContainer,
-  byteStreamDeobfuscate,
-  byteStreamObfuscate,
-  peekImageSize,
-  pixelFamilyDeobfuscate,
-  pixelFamilyObfuscate,
-  ObfCancelled,
-  type AesCipher,
-  type AesKdf,
-  type ByteScheme,
-  type ObfOptions,
-  type ObfProgress,
-  type PixelMode,
-} from '@/pages/tools/image-obf';
 
 type Mode = 'obf' | 'deobf';
 type Route = 'aes' | 'pixel' | 'xor' | 'channel' | 'bitplane' | 'chaos' | 'bytes';
+type AesCipher = 'AES-GCM' | 'AES-CBC' | 'AES-CTR';
+type AesKdf = 'pbkdf2' | 'hkdf';
+type PixelMode = 'perPixel' | 'block' | 'row';
+type ByteScheme = 'xor' | 'shuffle' | 'bitperm';
+type Progress = { done: number; total: number };
 
 /** 服务端临时缓存 / 处理相关接口 */
 const TMP_UPLOAD = '/api/tools/obf-upload';
-const TMP_STORE = '/api/tools/obf-store';
 const TMP_RUN = '/api/tools/obf-run';
 const TMP_STATUS = '/api/tools/obf-run';
 const TMP_CANCEL = '/api/tools/obf-run-cancel';
 const TMP_CLEAR = '/api/tools/obf-clear';
 const tmpDownloadUrl = (token: string) => `/api/tools/obf-download/${token}`;
+const tmpPreviewUrl = (token: string) => `/api/tools/obf-preview/${token}`;
 /** 预估耗时超过这个阈值才显示进度条（毫秒） */
 const PROGRESS_SHOW_MS = 30_000;
 
@@ -158,17 +143,33 @@ type OutputState = {
   bytes: Uint8Array;
   mime: string;
   name: string;
-  /** 还原后的图片预览 URL，或像素置乱的噪点预览 URL */
+  /** 结果体积（服务端处理时浏览器不持有字节，只记体积） */
+  sizeBytes?: number;
+  /** 预览 URL：混淆时为噪点预览图，还原时为还原图预览 */
   previewUrl: string | null;
   previewLabel?: string;
-  /** 服务端处理时浏览器不持有字节，只记体积用于显示 */
-  sizeBytes?: number;
+};
+
+type ServerResult = {
+  token: string;
+  name: string;
+  mime: string;
+  size: number;
+  width: number;
+  height: number;
+  previewToken?: string;
 };
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** 本地判断是不是 KKOBF 容器（避免在前端引入只跑在 Node 的核心模块） */
+function hasObfMagic(bytes: Uint8Array): boolean {
+  if (bytes.length < 6) return false;
+  return bytes[0] === 0x4b && bytes[1] === 0x4b && bytes[2] === 0x4f && bytes[3] === 0x42 && bytes[4] === 0x46;
 }
 
 /** 铺满宽度的胶囊分段选择器：上方小标题 + 下方整行胶囊 */
@@ -245,9 +246,9 @@ export default function ImageObfuscationTool() {
   const [processing, setProcessing] = useState(false);
   const [dragging, setDragging] = useState(false);
   /** 处理进度；只有预估剩余时间超过 30 秒才把进度条显示出来（showProgress） */
-  const [progress, setProgress] = useState<ObfProgress | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [showProgress, setShowProgress] = useState(false);
-  /** 服务端暂存 token：有就走服务端下载，没有就退回浏览器 Blob */
+  /** 服务端结果 token（下载/预览都凭它） */
   const [tmpToken, setTmpToken] = useState<string | null>(null);
 
   const cancelRef = useRef(false);
@@ -260,7 +261,7 @@ export default function ImageObfuscationTool() {
   const inputImgRef = useRef<HTMLImageElement>(null);
   const [previewH, setPreviewH] = useState<number | null>(null);
   const t = useT();
-  /** 原图 / 结果的原始分辨率，用于标题旁显示（容器类资源没有分辨率，只显示体积） */
+  /** 原图 / 结果的原始分辨率，用于标题旁显示 */
   const [inputMeta, setInputMeta] = useState<{ w: number; h: number } | null>(null);
   const [outputMeta, setOutputMeta] = useState<{ w: number; h: number } | null>(null);
 
@@ -294,37 +295,15 @@ export default function ImageObfuscationTool() {
     : '';
 
   /** 进度回调：顺带按已用时间外推剩余耗时，超过 30 秒才亮出进度条 */
-  const progressOpts: ObfOptions = {
-    onProgress: (p: ObfProgress) => {
-      setProgress(p);
-      const elapsed = Date.now() - startedAtRef.current;
-      const ratio = p.total > 0 ? p.done / p.total : 0;
-      if (elapsed > 800 && ratio > 0.02) {
-        const etaRemain = elapsed / ratio - elapsed;
-        if (etaRemain > PROGRESS_SHOW_MS) setShowProgress(true);
-      }
-    },
-    shouldCancel: () => cancelRef.current,
-  };
-
-  /** 把结果传到服务端临时目录，拿 token 供下载；失败返回 null（前端会退回 Blob 下载） */
-  const uploadTmp = useCallback(async (bytes: Uint8Array, name: string): Promise<string | null> => {
-    try {
-      const fd = new FormData();
-      fd.append('file', new Blob([bytes as BlobPart], { type: 'application/octet-stream' }), name);
-      const res = await fetch(TMP_STORE, {
-        method: 'POST',
-        credentials: 'include',
-        headers: authHeaders(),
-        body: fd,
-      });
-      if (!res.ok) return null;
-      const j = (await res.json()) as { ok?: boolean; token?: string };
-      return j.ok && j.token ? j.token : null;
-    } catch {
-      return null;
+  function reportProgress(p: Progress) {
+    setProgress(p);
+    const elapsed = Date.now() - startedAtRef.current;
+    const ratio = p.total > 0 ? p.done / p.total : 0;
+    if (elapsed > 800 && ratio > 0.02) {
+      const etaRemain = elapsed / ratio - elapsed;
+      if (etaRemain > PROGRESS_SHOW_MS) setShowProgress(true);
     }
-  }, []);
+  }
 
   /** 清空服务端临时目录（刷新/关页面用 sendBeacon，点清空用 fetch） */
   const clearTmp = useCallback((beacon = false) => {
@@ -350,39 +329,17 @@ export default function ImageObfuscationTool() {
     return () => window.removeEventListener('pagehide', onHide);
   }, [clearTmp]);
 
-  // 刷新 / 关页面 / 切走：清掉服务端临时目录（pagehide 在刷新与关闭时都触发）
-  useEffect(() => {
-    const onHide = () => clearTmp(true);
-    window.addEventListener('pagehide', onHide);
-    return () => window.removeEventListener('pagehide', onHide);
-  }, [clearTmp]);
-
   /**
-   * 超过这个尺寸/体积就改走服务端处理。
-   * 浏览器里像素路线受画布上限（单边 16384px）和标签页内存限制，超过只能降级缩小；
-   * 服务端用 sharp 编解码没有这些限制，可以按原始分辨率处理。
-   * （密码不上传：只上传从密码派生的种子。）
+   * 把待处理文件上传到本机服务端并跑一次任务：
+   * 上传 → 启动 → 轮询进度（可取消）→ 返回结果 token。
+   * 图片的全部混淆 / 还原计算都在 Node.js 服务端完成，浏览器只负责上传与下载。
    */
-  const SERVER_LIMIT = { side: 8000, area: 40_000_000, bytes: 24 * 1024 * 1024 };
-
-  function shouldUseServer(w: number, h: number, byteLen: number): boolean {
-    return (
-      w > SERVER_LIMIT.side ||
-      h > SERVER_LIMIT.side ||
-      w * h > SERVER_LIMIT.area ||
-      byteLen > SERVER_LIMIT.bytes
-    );
-  }
-
-  /** 服务端跑一次处理：上传 → 启动 → 轮询进度 → 返回结果信息 */
   async function runOnServer(
     kind: 'obf' | 'deobf',
     bytes: Uint8Array,
     fileName: string,
-    spec: { route?: number; scheme?: number; blockSize?: number; preserveAlpha?: boolean },
-    seed: number,
-  ): Promise<{ token: string; name: string; size: number; width: number; height: number }> {
-    // 1) 上传待处理文件
+    spec: Record<string, unknown>,
+  ): Promise<ServerResult> {
     const fd = new FormData();
     fd.append('file', new Blob([bytes as BlobPart], { type: 'application/octet-stream' }), fileName);
     const upRes = await fetch(TMP_UPLOAD, {
@@ -391,20 +348,18 @@ export default function ImageObfuscationTool() {
       headers: authHeaders(),
       body: fd,
     });
-    const up = (await upRes.json()) as { ok?: boolean; jobId?: string; message?: string };
+    const up = (await upRes.json().catch(() => ({}))) as { ok?: boolean; jobId?: string; message?: string };
     if (!up.ok || !up.jobId) throw new Error(up.message || t('tools.uploadFailed'));
 
-    // 2) 启动处理（只传种子，不传密码）
     const runRes = await fetch(TMP_RUN, {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ jobId: up.jobId, op: kind, ...spec, seed, name: fileName }),
+      body: JSON.stringify({ jobId: up.jobId, op: kind, ...spec, name: fileName }),
     });
-    const run = (await runRes.json()) as { ok?: boolean; taskId?: string; message?: string };
+    const run = (await runRes.json().catch(() => ({}))) as { ok?: boolean; taskId?: string; message?: string };
     if (!run.ok || !run.taskId) throw new Error(run.message || t('tools.startProcessFailed'));
 
-    // 3) 轮询进度（顺便响应取消）
     for (;;) {
       if (cancelRef.current) {
         await fetch(TMP_CANCEL, {
@@ -413,14 +368,14 @@ export default function ImageObfuscationTool() {
           headers: authHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ taskId: run.taskId }),
         }).catch(() => undefined);
-        throw new ObfCancelled();
+        throw new Error('__cancelled__');
       }
-      await new Promise((r) => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 250));
       const stRes = await fetch(`${TMP_STATUS}/${run.taskId}`, {
         credentials: 'include',
         headers: authHeaders(),
       });
-      const st = (await stRes.json()) as {
+      const st = (await stRes.json().catch(() => ({}))) as {
         ok?: boolean;
         status?: string;
         done?: number;
@@ -428,25 +383,29 @@ export default function ImageObfuscationTool() {
         error?: string;
         token?: string;
         name?: string;
+        mime?: string;
         size?: number;
         width?: number;
         height?: number;
+        previewToken?: string;
       };
-      if (!st.ok) throw new Error(t('tools.statusQueryFailed'));
+      if (!st.ok) throw new Error(st.error || t('tools.statusQueryFailed'));
+      if (typeof st.done === 'number' && typeof st.total === 'number') {
+        reportProgress({ done: st.done, total: st.total });
+      }
       if (st.status === 'done' && st.token) {
         return {
           token: st.token,
           name: st.name || fileName,
+          mime: st.mime || 'application/octet-stream',
           size: st.size ?? 0,
           width: st.width ?? 0,
           height: st.height ?? 0,
+          previewToken: st.previewToken,
         };
       }
       if (st.status === 'error') throw new Error(st.error || t('tools.serverProcessFailed'));
-      if (st.status === 'cancelled') throw new ObfCancelled();
-      if (typeof st.done === 'number' && typeof st.total === 'number') {
-        progressOpts.onProgress?.({ done: st.done, total: st.total });
-      }
+      if (st.status === 'cancelled') throw new Error('__cancelled__');
     }
   }
 
@@ -512,18 +471,33 @@ export default function ImageObfuscationTool() {
         toast.success(t('tools.imageLoaded', { name: f.name }));
       } else {
         // 解除混淆：必须是 KKOBF 容器
-        if (!isContainer(bytes)) {
+        if (!hasObfMagic(bytes)) {
           toast.error(t('tools.invalidObf'));
           return;
         }
         setOutputPreview(null);
         setOutput(null);
         setFilePreview(null);
+        setPreviewH(null);
+        setInputMeta(null);
+        setOutputMeta(null);
         setFile({ name: f.name, bytes, isImage: false, previewUrl: null });
         toast.success(t('tools.obfLoaded', { name: f.name }));
       }
     } catch (e) {
       toast.error(errText(e) || t('tools.readFileFailed'));
+    }
+  }
+
+  /** 取服务端临时文件的预览图并转成 object URL；失败返回 null */
+  async function fetchPreviewUrl(url: string): Promise<string | null> {
+    try {
+      const res = await fetch(url, { credentials: 'include', headers: authHeaders() });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
     }
   }
 
@@ -543,89 +517,47 @@ export default function ImageObfuscationTool() {
     setShowProgress(false);
     setProcessing(true);
     try {
-      let container: Uint8Array;
-      let preview: Uint8Array | null = null;
-      // 字节流路线没有图可预览，但分辨率可以从原始文件头解析出来
-      let bytesPeek: { w: number; h: number } | null = null;
-      if (route === 'aes') {
-        container = await aesEncrypt(file.bytes, eff, cipher, kdf, iterations, file.name, progressOpts);
-      } else if (route === 'bytes') {
-        // 字节流：不解码、不重编码，输出体积与输入完全一致
-        const res = await byteStreamObfuscate(file.bytes, eff, byteScheme, file.name, progressOpts);
-        container = res.container;
-        bytesPeek = peekImageSize(file.bytes);
+      const rb = ROUTE_BYTES[route];
+      let sb = 1;
+      if (route === 'pixel') sb = pixelMode === 'block' ? 2 : pixelMode === 'row' ? 3 : 1;
+      else if (route === 'xor') sb = XOR_SCHEMES.findIndex((s) => s.id === xorScheme) + 1;
+      else if (route === 'channel') sb = CHANNEL_SCHEMES.findIndex((s) => s.id === channelScheme) + 1;
+      else if (route === 'bitplane') sb = BITPLANE_SCHEMES.findIndex((s) => s.id === bitPlaneScheme) + 1;
+      else if (route === 'bytes') sb = BYTE_SCHEMES.findIndex((s) => s.id === byteScheme) + 1;
+      const preserve = route === 'pixel' && pixelMode === 'perPixel' ? preserveAlpha : false;
+
+      const st = await runOnServer('obf', file.bytes, file.name, {
+        route: rb,
+        scheme: sb,
+        blockSize,
+        preserveAlpha: preserve,
+        cipher,
+        kdf,
+        iterations,
+        password: eff,
+      });
+
+      let previewUrl: string | null = null;
+      if (st.previewToken) {
+        previewUrl = await fetchPreviewUrl(tmpPreviewUrl(st.previewToken));
+        setOutputPreview(previewUrl);
       } else {
-        const rb = ROUTE_BYTES[route];
-        let sb = 1;
-        if (route === 'pixel') sb = pixelMode === 'block' ? 2 : pixelMode === 'row' ? 3 : 1;
-        else if (route === 'xor') sb = XOR_SCHEMES.findIndex((s) => s.id === xorScheme) + 1;
-        else if (route === 'channel') sb = CHANNEL_SCHEMES.findIndex((s) => s.id === channelScheme) + 1;
-        else if (route === 'bitplane') sb = BITPLANE_SCHEMES.findIndex((s) => s.id === bitPlaneScheme) + 1;
-        const preserve = route === 'pixel' ? preserveAlpha && pixelMode === 'perPixel' : false;
-
-        // 超大图：浏览器画布/内存扛不住，改走服务端（sharp 编解码，保持原始分辨率）
-        if (shouldUseServer(inputMeta?.w ?? 0, inputMeta?.h ?? 0, file.bytes.byteLength)) {
-          const st = await runOnServer(
-            'obf',
-            file.bytes,
-            file.name,
-            { route: rb, scheme: sb, blockSize, preserveAlpha: preserve },
-            seedFromPassword(eff),
-          );
-          setOutputPreview(null);
-          setOutputMeta(st.width && st.height ? { w: st.width, h: st.height } : null);
-          setOutput({
-            kind: 'container',
-            bytes: new Uint8Array(0),
-            sizeBytes: st.size,
-            mime: 'application/octet-stream',
-            name: st.name,
-            previewUrl: null,
-          });
-          setTmpToken(st.token);
-          toast.success(t('tools.serverObfDone', { dims: `${st.width}×${st.height}` }));
-          return;
-        }
-
-        const res = await pixelFamilyObfuscate(
-          file.bytes,
-          eff,
-          rb as 2 | 3 | 4 | 5 | 6,
-          sb,
-          preserve,
-          file.name,
-          blockSize,
-        );
-        container = res.container;
-        preview = res.preview;
-        if (res.scaledFrom) {
-          toast.warning(
-            t('tools.scaledWarn', {
-              from: `${res.scaledFrom.w}×${res.scaledFrom.h}`,
-              to: `${res.width}×${res.height}`,
-            }),
-            { duration: 8000 },
-          );
-        }
+        setOutputPreview(null);
       }
-      const previewUrl = preview ? bytesToObjectUrl(preview, 'image/png') : null;
-      setOutputPreview(previewUrl);
-      setOutputMeta(bytesPeek);
-      const outName = `${file.name}.kkobf`;
+      setOutputMeta(st.width && st.height ? { w: st.width, h: st.height } : null);
       setOutput({
         kind: 'container',
-        bytes: container,
-        mime: 'application/octet-stream',
-        name: outName,
+        bytes: new Uint8Array(0),
+        sizeBytes: st.size,
+        mime: st.mime,
+        name: st.name || `${file.name}.kkobf`,
         previewUrl,
-        previewLabel: preview ? t('tools.noisePreview') : undefined,
+        previewLabel: previewUrl ? t('tools.noisePreview') : undefined,
       });
-      // 结果暂存到服务端，刷新/清空/重启都会自动清掉
-      const token = await uploadTmp(container, outName);
-      setTmpToken(token);
+      setTmpToken(st.token);
       toast.success(t('tools.obfDone'));
     } catch (e) {
-      if (e instanceof ObfCancelled) {
+      if ((e instanceof Error && e.message === '__cancelled__')) {
         toast.message(t('tools.cancelled'));
         return;
       }
@@ -653,50 +585,30 @@ export default function ImageObfuscationTool() {
     setShowProgress(false);
     setProcessing(true);
     try {
-      const parsed = decodeContainer(file.bytes);
-      let plain: Uint8Array;
+      const st = await runOnServer('deobf', file.bytes, file.name, { password: eff });
 
-      // 像素类路线 + 大文件：同样走服务端（浏览器装不下）
-      if (parsed.route !== 1 && parsed.route !== 7 && shouldUseServer(0, 0, file.bytes.byteLength)) {
-        const st = await runOnServer('deobf', file.bytes, file.name, {}, seedFromPassword(eff));
+      // 还原结果是原文件（原格式），是图片就拉回来做预览
+      let previewUrl: string | null = null;
+      if ((st.mime || '').startsWith('image/')) {
+        previewUrl = await fetchPreviewUrl(tmpDownloadUrl(st.token));
+        setOutputPreview(previewUrl);
+      } else {
         setOutputPreview(null);
-        setOutputMeta(st.width && st.height ? { w: st.width, h: st.height } : null);
-        setOutput({
-          kind: 'restored',
-          bytes: new Uint8Array(0),
-          sizeBytes: st.size,
-          mime: 'image/png',
-          name: st.name,
-          previewUrl: null,
-        });
-        setTmpToken(st.token);
-        toast.success(t('tools.serverRestoreDone'));
-        return;
       }
-
-      if (parsed.route === 1) plain = await aesDecrypt(parsed, eff, progressOpts);
-      else if (parsed.route === 7) plain = await byteStreamDeobfuscate(parsed, eff, progressOpts);
-      else plain = await pixelFamilyDeobfuscate(parsed, eff, progressOpts);
-      const detected = detectMediaKind(plain);
-      const mime = detected?.mime ?? 'image/png';
-      const name = parsed.meta.name || 'restored';
-      const previewUrl = detected?.kind === 'image' ? bytesToObjectUrl(plain, mime) : null;
-      setOutputPreview(previewUrl);
-      setOutputMeta(peekImageSize(plain));
+      setOutputMeta(st.width && st.height ? { w: st.width, h: st.height } : null);
       setOutput({
         kind: 'restored',
-        bytes: plain,
-        mime,
-        name,
+        bytes: new Uint8Array(0),
+        sizeBytes: st.size,
+        mime: st.mime,
+        name: st.name || 'restored',
         previewUrl,
-        previewLabel: t('tools.restorePreview'),
+        previewLabel: previewUrl ? t('tools.restorePreview') : undefined,
       });
-      // 还原结果同样暂存到服务端（可能也是个大文件）
-      const token = await uploadTmp(plain, name);
-      setTmpToken(token);
+      setTmpToken(st.token);
       toast.success(t('tools.restoredDone'));
     } catch (e) {
-      if (e instanceof ObfCancelled) {
+      if (e instanceof Error && e.message === '__cancelled__') {
         toast.message(t('tools.cancelled'));
         return;
       }
@@ -713,23 +625,21 @@ export default function ImageObfuscationTool() {
       toast.message(t('tools.nothingToDownload'));
       return;
     }
+    if (tmpToken) {
+      const a = document.createElement('a');
+      a.href = tmpDownloadUrl(tmpToken);
+      a.download = output.name;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast.success(
+        output.kind === 'container' ? t('tools.obfDownloadStarted') : t('tools.restoreDownloadStarted'),
+      );
+      return;
+    }
+    // 兜底：没有服务端 token 时直接下载浏览器里的字节（正常流程不会走到）
     if (output.kind === 'container') {
-      // 优先走服务端暂存（大文件不占浏览器内存）；没拿到 token 才退回 Blob
-      if (tmpToken) {
-        const a = document.createElement('a');
-        a.href = tmpDownloadUrl(tmpToken);
-        a.download = output.name;
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        toast.success(t('tools.obfDownloadStarted'));
-        return;
-      }
-      if (androidSaveBytes(output.bytes, output.name, 'application/octet-stream')) {
-        toast.success(t('tools.obfDownloadStarted'));
-        return;
-      }
       const ab = new ArrayBuffer(output.bytes.byteLength);
       new Uint8Array(ab).set(output.bytes);
       const url = URL.createObjectURL(new Blob([ab], { type: 'application/octet-stream' }));
@@ -742,16 +652,6 @@ export default function ImageObfuscationTool() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success(t('tools.obfDownloadStarted'));
-    } else if (tmpToken) {
-      // 还原结果同样优先走服务端暂存
-      const a = document.createElement('a');
-      a.href = tmpDownloadUrl(tmpToken);
-      a.download = output.name;
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      toast.success(t('tools.restoreDownloadStarted'));
     } else {
       downloadBytes(output.bytes, output.mime, output.name);
       toast.success(t('tools.restoredImageDownloadStarted'));
@@ -760,7 +660,7 @@ export default function ImageObfuscationTool() {
 
   const inputAccept = mode === 'obf' ? 'image/*' : 'image/*,.kkobf,.bin';
 
-  /** 中断进行中的处理：置标志后由各分片循环检查并抛出 ObfCancelled */
+  /** 中断进行中的处理：置标志后由轮询循环检查并请求服务端取消 */
   function onCancel() {
     cancelRef.current = true;
     toast.message(t('tools.interrupting'));
@@ -830,10 +730,6 @@ export default function ImageObfuscationTool() {
         className={cn(
           // 不用 kk-tool-field--fill（它带 height:100%），也不要在手机端用 flex-1：
           // 二者与不确定的父高互相打架会把框压塌 / 互相重叠。
-          // 手机：min-h 12rem + 随图片高度自然长高（图片按比例显示）；
-          // 电脑：同一网格行内 md:h-full + md:flex-1，输入/输出两框强制等高。
-          // 高度：有图时按图片实际渲染高度走（图片按比例显示），并与输出卡共用同一高度 → 两卡恒等。
-          // 不用 kk-tool-field--fill（带 height:100%）也不要 flex-1（basis 0），二者在不确定父高下会压塌/重叠。
           'kk-tool-field relative flex w-full flex-col items-center justify-center cursor-pointer md:flex-1',
           dragging && 'kk-tool-field-drop-active',
         )}
@@ -919,13 +815,17 @@ export default function ImageObfuscationTool() {
               <img
                 src={output.previewUrl}
                 alt={output.previewLabel ?? t('tools.previewLabel')}
-                onLoad={(e) =>
-                  setOutputMeta({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
-                }
+                onLoad={(e) => {
+                  // 噪点预览图是缩略图（≤384px），不能拿它的尺寸当结果分辨率；
+                  // 还原预览就是原文件本身，按真实渲染尺寸更新即可
+                  if (output.kind === 'restored') {
+                    setOutputMeta({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
+                  }
+                }}
                 className="max-h-[min(45vh,16rem)] max-w-full rounded-lg object-contain md:max-h-[min(50vh,20rem)]"
               />
             ) : (
-              // 结果不是图片（字节流 / AES 容器）：只显示文件图标 + 一行说明
+              // 结果不是图片（容器 / 非图片原文件）：只显示文件图标 + 一行说明
               <div className="flex flex-col items-center gap-2 text-center">
                 <FileLock2 className="h-10 w-10 text-slate-400" />
                 <p className="text-xs text-slate-500">

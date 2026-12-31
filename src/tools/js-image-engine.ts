@@ -8,7 +8,7 @@ import type { SharpFactory, SharpInstance } from './sharp-loader.js';
  *
  * 背景：sharp 的原生二进制依赖 glibc（libc.so.6 / ld-linux-aarch64.so.1），
  * Android 用 bionic libc，物理上无法 dlopen；官方也没有 Android 预编译包。
- * 而图片混淆工具只用到三个操作：解码成 RGBA、读尺寸、把 RGBA 编码成 PNG。
+ * 这里实现 sharp 兼容垫片最常用的三个操作：解码成 RGBA、读尺寸、把 RGBA 编码成 PNG（插件 / 图片引擎用；图片混淆已改为纯 Node 自研编解码，不再走这里）。
  * 这里用零原生依赖的 pngjs / jpeg-js 实现同形状接口，让上层零改动。
  *
  * 桌面版不走这里，仍用真正的 sharp（性能更好、格式更全）。
