@@ -21,6 +21,31 @@ export function closeConnDialog(): void {
 /* —— 添加连接流程：类型选择弹窗 → QQ 官方 WebSocket 表单 —— */
 /** 程序触发 Esc（关弹窗）时置真，让导览的 Esc 键监听跳过、不误关整个引导 */
 export let suppressTourEscape = false;
+
+/**
+ * 导览内部用来关弹层 / 菜单的 Esc 是合成事件，只该被当前开着的弹层消费。
+ * 以前直接 document.dispatchEvent(new KeyboardEvent(...))，事件冒泡到 window，
+ * 把侧栏「按 Esc 收起」也一起触发了——于是插件市场关分类菜单时，侧栏先被收起、
+ * 导览再把它点开，看起来就是侧栏在抽搐。这里给合成事件打标，外壳监听器据此跳过。
+ */
+const TOUR_SYNTHETIC_ESCAPE = '__kkTourSyntheticEscape';
+
+export function isSyntheticTourEscape(e: KeyboardEvent): boolean {
+  return (e as KeyboardEvent & { [TOUR_SYNTHETIC_ESCAPE]?: boolean })[TOUR_SYNTHETIC_ESCAPE] === true;
+}
+
+/** 派发一个仅给当前弹层消费的 Esc（不触发外壳的「Esc 收起侧栏」等全局快捷键） */
+function dispatchTourEscape(): void {
+  suppressTourEscape = true;
+  try {
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(ev, TOUR_SYNTHETIC_ESCAPE, { value: true });
+    document.dispatchEvent(ev);
+  } finally {
+    suppressTourEscape = false;
+  }
+}
+
 /** 类型选择弹窗是否已打开 */
 export const connTypeModalOpen = () => !!document.querySelector('[data-tour="conn-type-list"]');
 /** 添加连接表单是否已打开（以「取消」按钮为标志，所有连接类型共用同一套页脚） */
@@ -72,12 +97,7 @@ export function closeConnAdd(): void {
   }
   if (!connTypeModalOpen()) return;
   // 类型弹窗没有取消按钮：用受控 Esc，并屏蔽导览自身的 Esc 监听，避免连引导一起关掉
-  suppressTourEscape = true;
-  try {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  } finally {
-    suppressTourEscape = false;
-  }
+  dispatchTourEscape();
 }
 
 /** 模拟页「模拟设置」面板是否已打开 */
@@ -89,7 +109,7 @@ export function openSimConfig(): void {
 }
 /** 关闭模拟设置面板 */
 export function closeSimConfig(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !simConfigOpen()) return;
   window.dispatchEvent(new CustomEvent('kk:sim-config-close'));
 }
 
@@ -143,6 +163,20 @@ export function closeUpdateCenter(): void {
   clickVisible('[data-tour="update-center"]');
 }
 
+/* —— 接口代理：接口列表与详情弹窗 —— */
+export const hasProxyItems = () => !!document.querySelector('[data-tour="proxy-api-item"]');
+export const proxyDetailOpen = () => !!document.querySelector('[data-tour="proxy-api-detail"]');
+/** 打开第一条接口的详情弹窗 */
+export function openProxyDetail(): void {
+  if (proxyDetailOpen()) return;
+  document.querySelector<HTMLElement>('[data-tour="proxy-api-item"]')?.click();
+}
+/** 关闭接口详情弹窗 */
+export function closeProxyDetail(): void {
+  if (!proxyDetailOpen()) return;
+  dispatchTourEscape();
+}
+
 /* —— 资源商城：分类筛选下拉 —— */
 /** 分类下拉是否已展开（以菜单项为标志） */
 export const storeCategoryMenuOpen = () => !!document.querySelector('[data-tour="store-category-item"]');
@@ -170,12 +204,7 @@ export function openStoreCategoryMenu(): void {
 /** 关掉分类下拉（Radix 菜单没有取消按钮，用受控 Esc + 屏蔽导览自身的 Esc） */
 export function closeStoreCategoryMenu(): void {
   if (!storeCategoryMenuOpen()) return;
-  suppressTourEscape = true;
-  try {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  } finally {
-    suppressTourEscape = false;
-  }
+  dispatchTourEscape();
 }
 /** 当前选中的分类 id（按钮上带着）；空串 = 未筛选 */
 export const currentStoreCategory = () =>
@@ -259,12 +288,7 @@ export function openOpDetail(): void {
 /** 关闭账号详情（Radix 弹窗：点右上角的关闭） */
 export function closeOpDetail(): void {
   if (!opDetailOpen()) return;
-  suppressTourEscape = true;
-  try {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  } finally {
-    suppressTourEscape = false;
-  }
+  dispatchTourEscape();
 }
 
 /* —— 智能助手：模型服务弹窗 + 进入会话 —— */
@@ -276,12 +300,13 @@ export function openAiProfile(): void {
 }
 export function closeAiProfile(): void {
   if (!aiProfileOpen()) return;
-  suppressTourEscape = true;
-  try {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  } finally {
-    suppressTourEscape = false;
-  }
+  dispatchTourEscape();
+}
+
+/** 从会话返回助手列表。返回键在会话视图才渲染，用专用锚点避免依赖界面语言。 */
+export function closeAiChat(): void {
+  if (!aiChatOpen()) return;
+  document.querySelector<HTMLElement>('[data-tour="ai-back"]')?.click();
 }
 /** 是否已进入某个会话（对话视图以输入区为标志） */
 export const aiChatOpen = () => !!document.querySelector('[data-tour="ai-composer"]');
@@ -308,5 +333,46 @@ export function openAiProfileEdit(): void {
 }
 
 export const hasOpCards = () => !!document.querySelector('[data-tour="op-card"]');
-export const hasAiSessions = () => !!document.querySelector('[data-tour="ai-session"]');
+/*
+ * 不能只认列表里的会话行：已经进入对话视图（输入区出现）时列表行已经从 DOM 卸载，
+ * 只查 ai-session 会让紧随其后的 ai-composer / ai-model / ai-file / ai-send 全被 skipIf 跳过。
+ * 列表页看到会话行，或对话页看到输入区，都算「有会话可讲」。
+ */
+export const hasAiSessions = () =>
+  !!document.querySelector('[data-tour="ai-session"]') || !!document.querySelector('[data-tour="ai-composer"]');
 export const hasStoreCards = () => !!document.querySelector('[data-tour="store-card"]');
+
+/**
+ * 导览借用的浮层。每一步只保留下一步还要继续讲的同一个 surface，
+ * 其余在进入前统一收起；结束/跳过时连最后一个也收掉。
+ * 这样“关门”不再依赖每个步骤是否碰巧记得写 close，也不会在连续步骤间反复开关。
+ */
+export type TourSurface =
+  | 'conn-dialog'
+  | 'conn-add'
+  | 'store-category'
+  | 'store-detail'
+  | 'op-detail'
+  | 'ai-profile'
+  | 'ai-chat'
+  | 'sim-config'
+  | 'color-picker'
+  | 'update-center'
+  | 'proxy-detail';
+
+export function closeTourUi(keep?: TourSurface): void {
+  if (keep !== 'conn-add') closeConnAdd();
+  if (keep !== 'conn-dialog') closeConnDialog();
+  if (keep !== 'store-detail') closeStoreDetail();
+  if (keep !== 'store-category') {
+    clearStoreCategory();
+    closeStoreCategoryMenu();
+  }
+  if (keep !== 'op-detail') closeOpDetail();
+  if (keep !== 'ai-profile') closeAiProfile();
+  if (keep !== 'ai-chat') closeAiChat();
+  if (keep !== 'sim-config') closeSimConfig();
+  if (keep !== 'color-picker') closeColorDialog();
+  if (keep !== 'update-center') closeUpdateCenter();
+  if (keep !== 'proxy-detail') closeProxyDetail();
+}

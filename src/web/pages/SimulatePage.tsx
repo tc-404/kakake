@@ -299,6 +299,7 @@ export default function SimulatePage() {
         <div className="kk-field kk-sim-composer pointer-events-auto flex items-end gap-2 rounded-2xl p-1.5">
           <button
             type="button"
+            data-tour="simulate-attach"
             onClick={() => { rememberCaret(); setAttachOpen(true); }}
             disabled={!accountKey}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-white/25 disabled:opacity-40"
@@ -501,7 +502,7 @@ function ConfigSheet(props: {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-white/40 px-5 py-3">
+        <div data-tour="sim-config-footer" className="flex items-center gap-2 border-t border-white/40 px-5 py-3">
           <Button variant="ghost" onClick={onClear} disabled={!accountKey} className="h-10 flex-1 basis-0 justify-center text-rose-500 hover:bg-rose-500/10">
             <Trash2 className="h-4 w-4" /> {t('simulate.clearCache')}
           </Button>

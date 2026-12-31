@@ -258,7 +258,7 @@ export function AppearancePanel({
        * 单独做成三选一（不跟滑动条草稿走，点了即存即生效），默认「铺满裁切」——
        * 也就是不管访问者什么分辨率，背景都把整屏铺满。
        */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div data-tour="ap-bg-fit" className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Label className="text-sm font-medium text-slate-600 sm:w-36 sm:shrink-0">{t('settings.bgFit')}</Label>
         <div className="kk-field inline-flex items-center gap-1 rounded-xl p-1">
           {BACKGROUND_FIT_OPTIONS.map((opt) => {
@@ -285,7 +285,7 @@ export function AppearancePanel({
         </div>
       </div>
 
-      <div className="space-y-3.5">
+      <div data-tour="ap-bg-tune" className="space-y-3.5">
         <div className={cn('space-y-3.5', tuneLocked && 'opacity-50')}>
           {BG_TUNE_FIELDS.map((field) => (
             <div

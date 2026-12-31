@@ -138,11 +138,10 @@ export function AppCombobox({
   };
 
   return (
-    <div className={cn('kk-app-combobox', className)} style={style} onClick={handleClick}>
+    <div className={cn('kk-app-combobox', className)} style={style} onClick={handleClick} data-tour={tour}>
       <GlisseCombobox
         ref={inputRef}
         aria-label={ariaLabel}
-        data-tour={tour}
         items={items}
         value={value}
         /* 只读化后不进输入态（光标 / 输入法 / 打字过滤）；展开、键盘 ArrowDown/Up/Enter

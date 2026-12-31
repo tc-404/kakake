@@ -958,7 +958,10 @@ export default function PluginsPage() {
                         {t('plugins.docs')}
                       </button>
                       {/* 类型标签：说明右侧，按路线着色 */}
-                      <span className={cn('rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-none', kindTone)}>
+                      <span
+                        data-tour="plugin-kind-badge"
+                        className={cn('rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-none', kindTone)}
+                      >
                         {kindLabel}
                       </span>
                       {/* 分享按钮：类型标签右侧，打包上传到临时存储点拿分享链接 */}

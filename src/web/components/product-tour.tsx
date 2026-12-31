@@ -9,43 +9,30 @@ import {
 import { createPortal } from 'react-dom';
 import { getPortalRoot } from '@/lib/portal-root';
 import { useLocation, useNavigate } from 'react-router-dom';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Compass,
-  Lightbulb,
-  X,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Compass, Lightbulb, X } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { Button } from '@/components/ui/button';
 import { useBrandTitle } from '@/hooks/use-brand-title';
-import { cn } from '@/lib/utils';
-import { closeConnDialog, closeSimConfig, suppressTourEscape } from './product-tour-dom';
+import { closeTourUi, suppressTourEscape } from './product-tour-dom';
 import { STEPS } from './product-tour-steps';
 import { isEditableElement, setTourActive } from '@/lib/tour-state';
 
 /* ------------------------------------------------------------------ *
  *  产品导览（Product Tour）
- *  - 首次设置密码后进入控制台强制弹出（刷新不消失，直到「跳过」或「完成」）
- *  - 逐步高亮目标、说明内容并显示进度，允许自动跳转页面
- *  - 同一套步骤兼容手机端与电脑端 UI（按 data-tour 选中当前可见的元素）
+ *  - 首次设置密码后进入控制台自动弹出；设置页可手动重看
+ *  - 高亮只画当前步骤真正可见的目标，目标未就位时绝不沿用上一步的框
+ *  - 桌面端整个导览保持侧栏展开，避免每步开合把页面来回挤动；手机端只在讲导航时开抽屉
+ *  - 结束 / 跳过后统一收起导览借用的弹层，并还原侧栏
  * ------------------------------------------------------------------ */
 
 /**
- * 看过标记。
- * 内容有较大更新时往上推一版，好让看过旧版的人也能看到新的。
- * v5：补设置页后半段七步（水印 / 背景预设 / 资源官网 / GitHub Token / 语言 / 登录防护 / 图片引擎）、
- *     高亮框在步骤激活期间持续贴合目标（弹窗动画 / 列表加载后不再错位）。
- * v6：同步 0.7.x 内容（新增工具 JSON/XML 与 QQ 开放平台文档更新、设置页新卡片、
- *     移动端缺锚点步骤跳过），并修复低配档高亮残留 / 被遮挡与 Ant Design 弹层卡死。
+ * 看过标记。v9 补齐了此前跳过的页面/按钮讲解、修正了跳页顺序，并让导览界面跟随外观设置；
+ * 看过 v8 的用户也会再看一遍新版。
  */
-const TOUR_KEY = 'kk-product-tour-v6';
+const TOUR_KEY = 'kk-product-tour-v9';
 /** 手动触发（设置页「重新查看」）用的自定义事件名 */
 export const PRODUCT_TOUR_EVENT = 'kk:start-product-tour';
 
-/** 是否看过（跳过或完成都算） */
 export function isProductTourSeen(): boolean {
   if (typeof window === 'undefined') return true;
   try {
@@ -71,149 +58,218 @@ export function startProductTour(): void {
 
 type Phase = 'idle' | 'welcome' | 'running';
 type Rect = { top: number; left: number; width: number; height: number };
+type HoleBox = { left: number; top: number; width: number; height: number };
+type CardPos = { top: number; left: number };
 
-/* —— 侧边栏：默认收起，导览要按目标所在区域自动开合 —— */
+const TOUR_ROOT = '.kk-tour-root';
+const MARGIN = 12;
+const GAP = 14;
+const EDGE = 8;
+const SIDEBAR_SETTLE_MS = 420;
+const SIDEBAR_CLICK_GAP_MS = 460;
+const ENTER_INTERVAL_MS = 160;
+const CLEAN_INTERVAL_MS = 180;
+/** 进入后持续幂等调用 enter 的时长：覆盖「先开菜单，下一拍才点选项」这类两段式操作 */
+const ENTER_SETTLE_MS = 900;
+const REVEAL_STABLE_MS = 160;
+const REVEAL_FALLBACK_MS = 720;
+const TARGET_TIMEOUT_MS = 6500;
+const CARD_WIDTH_MAX = 352;
+
+/* —— 侧边栏：只在真正需要时点一次，等过渡收尾后才测量 —— */
 const sidebarToggle = () => document.querySelector<HTMLElement>('[data-tour="nav-toggle"]');
 const sidebarIsOpen = () => sidebarToggle()?.getAttribute('aria-expanded') === 'true';
-/**
- * 最近一次开合的时间戳：宽度过渡约 300ms，期间元素还在动，等高亮框定位稳定了再取。
- * 同时充当防连点冷却：导览步骤的 tick 每 16ms 重跑，若在 React 把 aria-expanded
- * 刷成新值之前又点一次，会把刚关上的侧栏立刻切回去（第二步 nav-toggle 就被侧栏盖住）。
- */
-const SIDEBAR_SETTLE_MS = 360;
 let sidebarTouchedAt = 0;
-/** 展开侧边栏（导航项、版本号徽标都在侧栏里，收起时它们只是被裁掉、并非不存在） */
-function openSidebar(): void {
-  if (sidebarIsOpen()) return;
-  if (Date.now() - sidebarTouchedAt < SIDEBAR_SETTLE_MS) return;
-  sidebarToggle()?.click();
-  sidebarTouchedAt = Date.now();
-}
-/** 桌面断点：与 console-shell / globals.css 的 768px 保持同一根线 */
 const DESKTOP_QUERY = '(min-width: 768px)';
 const isDesktopNow = () =>
   typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches;
 
-/** 收起侧边栏：手机端侧栏是带遮罩的抽屉，展开会盖住内容区与顶栏 */
-function closeSidebar(): void {
-  if (typeof document === 'undefined') return;
-  if (!sidebarIsOpen()) return;
-  if (Date.now() - sidebarTouchedAt < SIDEBAR_SETTLE_MS) return;
-  sidebarToggle()?.click();
-  sidebarTouchedAt = Date.now();
+/**
+ * 幂等确保侧栏状态。返回 ready 时状态已到位且过渡已经结束；waiting 表示下一拍再来。
+ * 旧实现由 16ms tick 反复 click，React 还没来得及改 aria-expanded 就又被点回去，于是抽屉来回抖。
+ */
+function driveSidebar(desiredOpen: boolean): 'ready' | 'waiting' {
+  const toggle = sidebarToggle();
+  if (!toggle) return 'ready';
+  const now = Date.now();
+  if (sidebarIsOpen() === desiredOpen) {
+    return now - sidebarTouchedAt >= SIDEBAR_SETTLE_MS ? 'ready' : 'waiting';
+  }
+  if (now - sidebarTouchedAt < SIDEBAR_CLICK_GAP_MS) return 'waiting';
+  toggle.click();
+  sidebarTouchedAt = now;
+  return 'waiting';
 }
 
-/**
- * 导览开始时侧栏的原始状态。
- * 导览为了高亮导航项会去开合侧栏，那属于「导览自己借用的状态」，用完必须还回去。
- */
+/** 导览开始时侧栏的原始状态；桌面端结束要原样还回去，手机端抽屉一律收起。 */
 let sidebarOpenAtStart = false;
-
 function rememberSidebarState(): void {
   sidebarOpenAtStart = sidebarIsOpen();
 }
 
-/**
- * 导览结束时还原侧栏。
- *
- * 以前这里无条件收起，于是电脑端用户本来展开着侧栏、点「跳过教程」后侧栏就被关掉；
- * 更糟的是 console-shell 会把开合状态写进 localStorage，重启也回不来——
- * 等于一次导览把用户的布局偏好改没了。
- *
- * 手机端例外：侧栏是覆盖式抽屉，留在展开态会盖住内容区，一律收起。
- */
-function restoreSidebar(): void {
-  if (isDesktopNow() && sidebarOpenAtStart) openSidebar();
-  else closeSidebar();
-}
-
-/** 导览自己的浮层：命中测试必须排掉，否则整屏最上层都是它 */
-const TOUR_ROOT = '.kk-tour-root';
-
-/** 焦点兜底的命中计数：同一元素短时间被反复聚焦就不再硬顶（见组件内注释） */
+/* —— 可见性 / 目标筛选 —— */
 const focusGuardHits = new WeakMap<HTMLElement, { at: number; n: number }>();
 
-/** 视觉上真的看得见吗：排除被 overflow 裁掉、被 transform 移出屏幕、被上层盖住的元素 */
-function isReallyVisible(el: HTMLElement, r: DOMRect): boolean {
-  const cx = r.left + r.width / 2;
-  const cy = r.top + r.height / 2;
-  if (cx < 1 || cy < 1 || cx > window.innerWidth - 1 || cy > window.innerHeight - 1) return false;
-  for (const node of document.elementsFromPoint(cx, cy)) {
-    if (!(node instanceof HTMLElement)) continue;
-    if (node.closest(TOUR_ROOT)) continue;
-    return el === node || el.contains(node) || node.contains(el);
+/** 视觉上真的看得见吗：只认实际可命中的区域，且忽略导览自身这一层。 */
+function isReallyVisible(el: HTMLElement, raw: DOMRect): boolean {
+  const left = Math.max(1, raw.left);
+  const top = Math.max(1, raw.top);
+  const right = Math.min(window.innerWidth - 1, raw.right);
+  const bottom = Math.min(window.innerHeight - 1, raw.bottom);
+  if (right - left < 1 || bottom - top < 1) return false;
+  // 取露在视口里的上 / 中 / 下、左 / 中 / 右共九个采样点：大容器中心可能被吸顶栏挡住，边缘仍可见。
+  for (const fy of [0.5, 0.16, 0.84]) {
+    for (const fx of [0.5, 0.2, 0.8]) {
+      const x = left + (right - left) * fx;
+      const y = top + (bottom - top) * fy;
+      const nodes = document.elementsFromPoint(x, y);
+      let coveredByTour = false;
+      for (const node of nodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.closest(TOUR_ROOT)) {
+          coveredByTour = true;
+          continue;
+        }
+        if (el === node || el.contains(node) || node.contains(el)) return true;
+        break;
+      }
+      // 有些环境 elementsFromPoint 不包含 pointer-events:none 的层，这不影响下方目标。
+      if (coveredByTour && nodes.length === 1) return false;
+    }
   }
   return false;
 }
 
-function findVisibleTarget(selector: string): HTMLElement | null {
-  const nodes = Array.from(document.querySelectorAll<HTMLElement>(selector));
-  // 宽松判定（只看宽高与 visibility）留作兜底：宁可高亮一个位置不完美的元素，
-  // 也不要把整步说明退化成居中浮层。有严格命中的时候优先用它。
-  let loose: HTMLElement | null = null;
-  for (const el of nodes) {
-    // 侧栏收起后元素在 DOM 里仍保留宽高（只是 inert + 被移出屏幕），不能作为兜底目标
-    if (el.closest('[inert]')) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    const cs = getComputedStyle(el);
-    if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
-    if (!loose) loose = el;
-    // 侧栏收起时里面的元素依然有宽高（只是被裁掉 / 被移出屏幕），必须靠命中测试排除，
-    // 否则「侧栏里一个、顶栏里一个」的同名锚点会选到看不见的那个。
-    if (isReallyVisible(el, r)) return el;
-  }
-  return loose;
+function isRendered(el: HTMLElement): boolean {
+  if (el.closest('[inert]')) return false;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return false;
+  const cs = getComputedStyle(el);
+  return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0;
 }
 
 /**
- * 目标所在的最近一个可滚动祖先。
- *
- * 以前只认 `[data-kk-page-scroll]`（外壳那一层）。页面内部自己开了滚动区时
- * （AI 页的编辑表单就是），目标其实在里面那层里——却去滚外层，外层压根没溢出，
- * 于是「该滚的没滚」，高亮框直接框在用户看不见的位置上。
- * 从内往外找第一个真的能滚的，才对得上用户眼睛看到的那块区域。
+ * 找目标候选：优先选择当前真正可见、露出面积最大的那个。
+ * 如果目标只是滚到屏幕外（不是隐藏），也把它交出来，由后面的滚动步骤带进视野。
  */
+function findTargetCandidate(selector: string): HTMLElement | null {
+  let visible: { el: HTMLElement; area: number } | null = null;
+  let offscreen: HTMLElement | null = null;
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+    if (!isRendered(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (isReallyVisible(el, r)) {
+      const w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+      const h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+      const area = w * h;
+      if (!visible || area > visible.area) visible = { el, area };
+      continue;
+    }
+    const fullyOut = r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth;
+    if (fullyOut && findScrollParent(el) && !offscreen) offscreen = el;
+  }
+  return visible?.el ?? offscreen;
+}
+
+/** 目标所在的最近一个真正可滚动祖先。 */
 function findScrollParent(el: HTMLElement): HTMLElement | null {
   let node = el.parentElement;
   while (node && node !== document.body && node !== document.documentElement) {
     const cs = getComputedStyle(node);
-    const canScroll = /(auto|scroll|overlay)/.test(cs.overflowY) || /(auto|scroll|overlay)/.test(cs.overflowX);
-    if (canScroll && node.scrollHeight > node.clientHeight + 4) return node;
+    const canY = /(auto|scroll|overlay)/.test(cs.overflowY) && node.scrollHeight > node.clientHeight + 4;
+    const canX = /(auto|scroll|overlay)/.test(cs.overflowX) && node.scrollWidth > node.clientWidth + 4;
+    if (canY || canX) return node;
     node = node.parentElement;
   }
-  /*
-   * 兜底：设置页这类布局里，内容是从好几层「漫出去」的（页面根是 h-full，
-   * 中间层被 flex-1 + min-h-0 封顶在视口高度），从内往外逐层问下来，
-   * 每一层的 scrollHeight 都未必大于 clientHeight——只有最外面那一层真的能滚。
-   * 没兜底时这里返回 null，导览就误判「不需要滚动」，高亮框留在屏幕外。
-   */
   const shell = el.closest<HTMLElement>('[data-kk-page-scroll]');
   if (shell && shell.scrollHeight > shell.clientHeight + 4) return shell;
   return null;
 }
 
-/**
- * 把高亮框裁进视口。
- *
- * 目标是「一个比屏幕还高的容器」时（AI 模型编辑表单、整段日志区），
- * 直接按它的 rect 画框会画到屏幕外：上面看不见、下面也看不见，
- * 用户只看到一条贴边的边线。裁进视口后至少框住「这一屏里属于它的那部分」。
- */
+/** 只滚目标自己的滚动容器（不动 window / 背景），直接到位而非长动画，避免高亮框追着滚动跑。 */
+function scrollTargetIntoView(el: HTMLElement): void {
+  const scroller = findScrollParent(el);
+  if (!scroller) return;
+  const r = el.getBoundingClientRect();
+  const v = scroller.getBoundingClientRect();
+  const cs = getComputedStyle(scroller);
+  const canY = /(auto|scroll|overlay)/.test(cs.overflowY) && scroller.scrollHeight > scroller.clientHeight + 4;
+  const canX = /(auto|scroll|overlay)/.test(cs.overflowX) && scroller.scrollWidth > scroller.clientWidth + 4;
+  let nextTop = scroller.scrollTop;
+  let nextLeft = scroller.scrollLeft;
+  if (canY) {
+    const shown = Math.min(r.bottom, v.bottom) - Math.max(r.top, v.top);
+    const need = r.top < v.top + 12 || r.bottom > v.bottom - 12 || shown < Math.min(r.height, 72);
+    if (need) {
+      const toTop = scroller.scrollTop + (r.top - v.top) - 28;
+      const centered = scroller.scrollTop + (r.top - v.top) - (v.height / 2 - r.height / 2);
+      const desired = r.height > v.height - 24 ? toTop : centered;
+      nextTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, desired));
+    }
+  }
+  if (canX && (r.left < v.left + 8 || r.right > v.right - 8)) {
+    const centered = scroller.scrollLeft + (r.left - v.left) - (v.width / 2 - r.width / 2);
+    nextLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, centered));
+  }
+  if (Math.abs(nextTop - scroller.scrollTop) < 2) nextTop = scroller.scrollTop;
+  if (Math.abs(nextLeft - scroller.scrollLeft) < 2) nextLeft = scroller.scrollLeft;
+  if (nextTop !== scroller.scrollTop || nextLeft !== scroller.scrollLeft) {
+    scroller.scrollTo({ top: nextTop, left: nextLeft, behavior: 'auto' });
+  }
+}
+
 function clampToViewport(r: Rect): Rect {
   const vw = typeof window === 'undefined' ? 1024 : window.innerWidth;
   const vh = typeof window === 'undefined' ? 768 : window.innerHeight;
-  const EDGE = 8;
   const top = Math.max(r.top, EDGE);
   const left = Math.max(r.left, EDGE);
   const bottom = Math.min(r.top + r.height, vh - EDGE);
   const right = Math.min(r.left + r.width, vw - EDGE);
-  return {
+  return { top, left, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+/**
+ * 目标可能位于弹窗这类内部滚动容器中：它自己的矩形可以比容器高得多。
+ * 只按视口裁剪会把滚出容器、其实根本看不见的部分也涂进高亮，因此再与每一层
+ * 真正产生裁剪的祖先（hidden / clip / auto / scroll）做交集。
+ */
+function measureClippedRect(el: HTMLElement, raw: DOMRect): Rect {
+  let left = raw.left;
+  let top = raw.top;
+  let right = raw.right;
+  let bottom = raw.bottom;
+  let node = el.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const cs = getComputedStyle(node);
+    const clipX = /(hidden|clip|auto|scroll|overlay)/.test(cs.overflowX);
+    const clipY = /(hidden|clip|auto|scroll|overlay)/.test(cs.overflowY);
+    if (clipX || clipY) {
+      const box = node.getBoundingClientRect();
+      const clientLeft = box.left + node.clientLeft;
+      const clientTop = box.top + node.clientTop;
+      if (clipX) {
+        left = Math.max(left, clientLeft);
+        right = Math.min(right, clientLeft + node.clientWidth);
+      }
+      if (clipY) {
+        top = Math.max(top, clientTop);
+        bottom = Math.min(bottom, clientTop + node.clientHeight);
+      }
+    }
+    node = node.parentElement;
+  }
+  return clampToViewport({
     top,
     left,
     width: Math.max(0, right - left),
     height: Math.max(0, bottom - top),
-  };
+  });
+}
+
+function sameRect(a: Rect | null, b: Rect | null): boolean {
+  if (!a || !b) return a === b;
+  return Math.abs(a.top - b.top) < 0.6 && Math.abs(a.left - b.left) < 0.6
+    && Math.abs(a.width - b.width) < 0.6 && Math.abs(a.height - b.height) < 0.6;
 }
 
 /** 从 from 起、沿 dir 方向找到第一个不被跳过的步骤下标；越界返回 -1 */
@@ -231,7 +287,7 @@ function renderRich(text: string, keyBase: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, i) => {
     if (/^\*\*[^*]+\*\*$/.test(part)) {
       return (
-        <strong key={`${keyBase}-${i}`} className="font-semibold text-teal-700">
+        <strong key={`${keyBase}-${i}`} className="kk-ink-plain font-semibold text-teal-700">
           {part.slice(2, -2)}
         </strong>
       );
@@ -240,9 +296,95 @@ function renderRich(text: string, keyBase: string): ReactNode[] {
   });
 }
 
-const CARD_WIDTH_MAX = 372;
-const MARGIN = 12;
-const GAP = 14;
+/**
+ * 卡片定位：优先放在高亮框外侧（下 → 上 → 右 → 左），不压住正在讲解的目标。
+ * 若目标太大、四周都放不下，则退而选择与目标重叠面积最小的位置；任何情况下都夹在视口内。
+ */
+function placeCard(rect: Rect | null, pad: number, cw: number, ch: number, winW: number, winH: number): CardPos {
+  const maxLeft = Math.max(MARGIN, winW - cw - MARGIN);
+  const maxTop = Math.max(MARGIN, winH - ch - MARGIN);
+  const clampX = (n: number) => Math.max(MARGIN, Math.min(maxLeft, n));
+  const clampY = (n: number) => Math.max(MARGIN, Math.min(maxTop, n));
+  if (!rect) return { left: clampX((winW - cw) / 2), top: clampY((winH - ch) / 2) };
+
+  const hole = {
+    left: rect.left - pad,
+    top: rect.top - pad,
+    right: rect.left + rect.width + pad,
+    bottom: rect.top + rect.height + pad,
+  };
+  const holeW = hole.right - hole.left;
+  const holeH = hole.bottom - hole.top;
+  const cx = hole.left + holeW / 2;
+  const cy = hole.top + holeH / 2;
+  const raw: Array<[number, number]> = [
+    [cx - cw / 2, hole.bottom + GAP], // below
+    [cx - cw / 2, hole.top - GAP - ch], // above
+    [hole.right + GAP, cy - ch / 2], // right
+    [hole.left - GAP - cw, cy - ch / 2], // left
+    [hole.right + GAP, hole.top],
+    [hole.left - GAP - cw, hole.top],
+    [hole.right + GAP, hole.bottom - ch],
+    [hole.left - GAP - cw, hole.bottom - ch],
+    [MARGIN, MARGIN],
+    [maxLeft, MARGIN],
+    [MARGIN, maxTop],
+    [maxLeft, maxTop],
+  ];
+  let best: CardPos | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < raw.length; i += 1) {
+    const left = clampX(raw[i][0]);
+    const top = clampY(raw[i][1]);
+    const overlapW = Math.max(0, Math.min(left + cw, hole.right) - Math.max(left, hole.left));
+    const overlapH = Math.max(0, Math.min(top + ch, hole.bottom) - Math.max(top, hole.top));
+    const overlap = overlapW * overlapH;
+    const gapX = Math.max(hole.left - (left + cw), left - hole.right, 0);
+    const gapY = Math.max(hole.top - (top + ch), top - hole.bottom, 0);
+    const gap = Math.hypot(gapX, gapY);
+    const tooClose = Math.max(0, GAP - gap);
+    // 大面积重叠最不可接受；其次才是离目标太近。同等条件下靠前的方位优先。
+    const score = overlap * 1e6 + tooClose * 1e4 + i * 0.01;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { left, top };
+    }
+  }
+  return best ?? { left: clampX((winW - cw) / 2), top: clampY((winH - ch) / 2) };
+}
+
+function TourButton({
+  children,
+  onClick,
+  tone = 'secondary',
+  disabled = false,
+  label,
+  fullWidth = false,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  tone?: 'primary' | 'secondary' | 'quiet';
+  disabled?: boolean;
+  label?: string;
+  fullWidth?: boolean;
+}) {
+  // 直接复用站内按钮组件：主按钮走「组件及按钮」渐变，次按钮走玻璃描边，
+  // 悬停/聚焦/禁用/动效速度全部跟随外观设置，不再另写一套硬编码配色。
+  const variant = tone === 'primary' ? 'default' : tone === 'quiet' ? 'ghost' : 'outline';
+  return (
+    <Button
+      type="button"
+      variant={variant}
+      size="sm"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`kk-tour-button h-9 whitespace-nowrap px-3.5 text-[13px] font-semibold${fullWidth ? ' w-full' : ''}`}
+    >
+      {children}
+    </Button>
+  );
+}
 
 export function ProductTour() {
   const navigate = useNavigate();
@@ -253,91 +395,102 @@ export function ProductTour() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
-  /** 卡片是否可见：高亮框移动到位后才淡入，避免一闪而过 */
   const [cardVisible, setCardVisible] = useState(false);
-  const [vw, setVw] = useState(() => (typeof window === 'undefined' ? 1024 : window.innerWidth));
+  const [cardPos, setCardPos] = useState<CardPos | null>(null);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window === 'undefined' ? 1024 : window.innerWidth,
+    h: typeof window === 'undefined' ? 768 : window.innerHeight,
+  }));
 
+  /**
+   * 卡片/高亮框属于哪一步。setStepIndex 后的首次提交仍会暂时保留上一步的 state，
+   * 因此渲染时必须校验所属步骤，不能把上一步的框或可见卡片带到新标题下面。
+   */
+  const shownStepRef = useRef<number | null>(null);
   const targetElRef = useRef<HTMLElement | null>(null);
-  const rectRef = useRef<Rect | null>(null);
-  /**
-   * 最后一次「真的量到」的高亮框位置。
-   * 高亮框靠 CSS 过渡从一个目标滑到下一个目标——前提是它**一直挂着**。
-   * 以前只要某一步没找到目标就 setRect(null)，框直接卸载，下一步再挂上时
-   * 没有起点可过渡，于是每次都是「闪现」到新位置而不是滑过去。
-   * 现在框常驻挂载，找不到目标时停在原地淡出，重新找到目标时从那里滑过去。
-   */
-  const lastGoodRectRef = useRef<Rect | null>(null);
-  if (rect) lastGoodRectRef.current = rect;
-  /** 正在跟随平滑滚动：此时高亮框逐帧贴合、不走 CSS 过渡 */
-  const trackingRef = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
-  const [cardPos, setCardPos] = useState<{ top: number; left: number } | null>(null);
-
-  rectRef.current = rect;
-
-  /** 高亮框移动动画时长（与下方 CSS transition 保持一致） */
-  const MOVE_MS = 340;
-
-  const step = STEPS[stepIndex];
-  const total = STEPS.length;
-  /** 当前步骤的高度上限：remeasure 的监听只依赖 phase，靠 ref 读到最新值 */
+  const holeBoxRef = useRef<HoleBox | null>(null);
+  const holeAnimRef = useRef<number | null>(null);
+  /** 高亮洞的几何直接写 DOM：逐帧走 React state 会每帧重渲染整棵导览树并重算卡片毛玻璃 */
+  const maskHoleRef = useRef<SVGRectElement>(null);
+  const highlightRef = useRef<HTMLDivElement>(null);
+  const tourRootRef = useRef<HTMLDivElement>(null);
+  const generationRef = useRef(0);
   const maxHeightRef = useRef<number | undefined>(undefined);
+  const step = STEPS[stepIndex];
   maxHeightRef.current = step?.maxHeight;
+  const total = STEPS.length;
 
-  /**
-   * 量目标位置；设了 maxHeight 的步骤只从顶部往下框这么多，不跟着容器一起撑大。
-   *
-   * 但「撑大」有两种，不能一刀切：
-   * - 容器被内容塞满（日志刷屏、列表很长）：它自己就是滚动容器，scrollHeight 明显
-   *   大于 clientHeight。这时整块都是内容，就该框整块——按 maxHeight 砍成半屏，
-   *   反而框不住用户正在看的那些行。
-   * - 容器只是 flex-1 撑开、里面其实没多少内容：才是当初加 maxHeight 要对付的情况，
-   *   按内容真实高度（scrollHeight）收一下，免得框住一大片空白。
-   */
   const measureRect = useCallback((el: HTMLElement): Rect => {
-    const r = el.getBoundingClientRect();
+    const r = measureClippedRect(el, el.getBoundingClientRect());
     const cap = maxHeightRef.current;
     let height = r.height;
     if (cap && r.height > cap) {
       const overflowing = el.scrollHeight > el.clientHeight + 4;
       height = overflowing ? r.height : Math.min(cap, Math.max(el.scrollHeight, cap / 3));
     }
-    return clampToViewport({ top: r.top, left: r.left, width: r.width, height });
+    return { ...r, height };
   }, []);
 
   /* —— 首次自动弹出（未看过时）—— */
   useEffect(() => {
     if (isProductTourSeen()) return;
-    const t = window.setTimeout(() => {
-      setPhase((p) => (p === 'idle' ? 'welcome' : p));
-      // 记的时候机：欢迎页上直接点跳过也要能还原，不能在 beginTour 才记
-      rememberSidebarState();
+    const timer = window.setTimeout(() => {
+      setPhase((p) => {
+        if (p !== 'idle') return p;
+        generationRef.current += 1;
+        rememberSidebarState();
+        return 'welcome';
+      });
     }, 650);
-    return () => window.clearTimeout(t);
+    return () => window.clearTimeout(timer);
   }, []);
 
   /* —— 手动触发（设置页）—— */
   useEffect(() => {
     const onStart = () => {
+      generationRef.current += 1;
       rememberSidebarState();
       setStepIndex(0);
+      setRect(null);
+      shownStepRef.current = null;
+      setCardVisible(false);
+      setCardPos(null);
+      targetElRef.current = null;
       setPhase('welcome');
     };
     window.addEventListener(PRODUCT_TOUR_EVENT, onStart);
     return () => window.removeEventListener(PRODUCT_TOUR_EVENT, onStart);
   }, []);
 
+  /**
+   * 结束、跳过、完成最后一步都走这里。
+   * 关闭导览借用的所有浮层，并以少量重试抹平 React / Radix / antd 的异步退场；
+   * 同时把桌面侧栏还原成开始前的状态（手机端一律收起抽屉）。重试带 generation 令牌，
+   * 若用户马上重新开始导览，旧的清理不会误伤新导览。
+   */
   const closeTour = useCallback(() => {
-    closeConnDialog();
-    closeSimConfig();
-    // 还原到导览开始时的状态：导览期间为高亮导航项把它展开过，用完还回去
-    restoreSidebar();
+    const token = generationRef.current + 1;
+    generationRef.current = token;
+    closeTourUi(undefined);
+    const restoreOpen = isDesktopNow() ? sidebarOpenAtStart : false;
     setPhase('idle');
     setRect(null);
+    shownStepRef.current = null;
     setCardVisible(false);
-    targetElRef.current = null;
-    trackingRef.current = false;
     setCardPos(null);
+    targetElRef.current = null;
+    let attempts = 0;
+    const sweep = () => {
+      if (generationRef.current !== token) return;
+      closeTourUi(undefined);
+      const sidebarReady = driveSidebar(restoreOpen) === 'ready';
+      attempts += 1;
+      if (attempts < 8 || !sidebarReady) {
+        if (attempts < 16) window.setTimeout(sweep, 140);
+      }
+    };
+    sweep();
   }, []);
 
   const finish = useCallback(
@@ -349,305 +502,257 @@ export function ProductTour() {
   );
 
   const beginTour = useCallback(() => {
+    generationRef.current += 1;
+    setRect(null);
+    shownStepRef.current = null;
+    setCardVisible(false);
+    setCardPos(null);
     setStepIndex(0);
     setPhase('running');
-  }, []);
-
-  const goNext = useCallback(() => {
-    setStepIndex((i) => {
-      const next = resolveStep(i + 1, 1);
-      if (next < 0) {
-        markProductTourSeen('done');
-        closeConnDialog();
-        closeSimConfig();
-        restoreSidebar();
-        setPhase('idle');
-        setRect(null);
-        setCardVisible(false);
-        targetElRef.current = null;
-        trackingRef.current = false;
-        setCardPos(null);
-        return i;
-      }
-      return next;
-    });
-  }, []);
-
-  const goPrev = useCallback(() => {
-    setStepIndex((i) => {
-      const prev = resolveStep(i - 1, -1);
-      return prev < 0 ? i : prev;
-    });
   }, []);
 
   const hasNext = resolveStep(stepIndex + 1, 1) >= 0;
   const hasPrev = resolveStep(stepIndex - 1, -1) >= 0;
 
-  /* —— 定位当前步骤目标（含自动跳转 + 平滑滚动跟随 + 轮询等待元素）—— */
+  const goNext = useCallback(() => {
+    const next = resolveStep(stepIndex + 1, 1);
+    if (next < 0) finish('done');
+    else setStepIndex(next);
+  }, [finish, stepIndex]);
+
+  const goPrev = useCallback(() => {
+    const prev = resolveStep(stepIndex - 1, -1);
+    if (prev >= 0) setStepIndex(prev);
+  }, [stepIndex]);
+
+  /* —— 定位当前步骤目标 —— */
   useEffect(() => {
     if (phase !== 'running' || !step) return;
-
     if (step.route && location.pathname !== step.route) {
       navigate(step.route);
       return;
     }
 
-    // 进入副作用（如打开/关闭连接管理弹窗），需幂等
-    step.enter?.();
-    if (step.sidebar === 'open') openSidebar();
-    else closeSidebar();
-
-    // 清掉上一步的目标：新目标就位前，别让逐帧贴合循环把高亮框拽回上一个元素
-    targetElRef.current = null;
-
     let cancelled = false;
-    const timers: number[] = [];
+    let timer = 0;
     let raf = 0;
-    // 切换步骤：先把卡片淡出，等高亮框移动到位再淡入
+    let trackTimer = 0;
+    /** 目标位置稳定后降频巡检：原来的每帧 9 点命中检测会在高亮过渡时抢走主线程 */
+    const TRACK_IDLE_MS = 160;
+    let mode: 'locate' | 'track' | 'done' = 'locate';
+    let startedAt = performance.now();
+    let lastClean = -1e9;
+    let lastEnter = -1e9;
+    let enterUntil = -1e9;
+    let fallbackShown = false;
+    let warned = false;
+    let trackingSince = 0;
+    let lastKey = '';
+    let lastChange = 0;
+    let revealed = false;
+
+    targetElRef.current = null;
+    shownStepRef.current = null;
+    setRect(null);
     setCardVisible(false);
-    /*
-     * 旧步骤的高亮框最多再保留 260ms：如果新目标迟迟找不到（移动端把入口收进了菜单、
-     * 数据没加载出来、或路由懒加载较慢），继续把上一步的框留在屏幕上会让用户以为
-     * 高亮「偏移 / 错位」到了错误的位置。超过宽限期直接清掉，等目标出现再重新框。
-     */
-    const staleRectTimer = window.setTimeout(() => {
-      if (!cancelled && !targetElRef.current) {
-        setRect(null);
-        lastGoodRectRef.current = null;
+
+    // 桌面端全程保持展开：导航项始终可见，页面也不会在每一步之间被侧栏开合反复挤动。
+    // 手机端是覆盖式抽屉，只在讲解导航项时展开，其余步骤收起。
+    const wantSidebarOpen = isDesktopNow() ? true : step.sidebar === 'open';
+
+    const stopLoops = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(trackTimer);
+      cancelAnimationFrame(raf);
+    };
+
+    /** 统一的幂等驱动：只在定位阶段或刚找到目标后的一小段时间调用，绝不每帧连点。 */
+    const drive = (now: number) => {
+      if (now - lastClean >= CLEAN_INTERVAL_MS) {
+        lastClean = now;
+        closeTourUi(step.surface);
       }
-    }, 260);
-    timers.push(staleRectTimer);
-
-    const revealAfter = (ms: number) => {
-      timers.push(window.setTimeout(() => {
-        if (!cancelled) setCardVisible(true);
-      }, ms));
+      if (now - lastEnter >= ENTER_INTERVAL_MS) {
+        lastEnter = now;
+        step.enter?.();
+      }
     };
 
-    const setRectFrom = (el: HTMLElement) => {
-      const rect0 = measureRect(el);
-      setRect(rect0);
-      return el.getBoundingClientRect();
-    };
-
-    if (step.center || !step.target) {
+    const showFallback = () => {
       targetElRef.current = null;
-      trackingRef.current = false;
       setRect(null);
-      revealAfter(120);
-      return () => {
-        cancelled = true;
-        timers.forEach((t) => window.clearTimeout(t));
-      };
-    }
+      shownStepRef.current = stepIndex;
+      setCardVisible(true);
+      fallbackShown = true;
+    };
 
-    /*
-     * 目标迟迟不出现（页面还在拉数据、顶栏在重排）时，别让用户对着空白干等：
-     * 先按居中把说明卡片显示出来，等目标出现后高亮框再从这里滑过去。
-     * 以前只有「定位成功」或「彻底放弃」两种时机才显示卡片，中间这段就是那 3 秒空白。
-     */
-    revealAfter(560);
-
-    let tries = 0;
-    const tick = () => {
+    const backToLocate = (delay: number) => {
       if (cancelled) return;
-      // 每轮都重跑一次进入副作用：确保「打开弹窗/面板」的事件即使早于目标页监听注册也能生效（幂等）
-      step.enter?.();
-      if (step.sidebar === 'open') openSidebar();
-      else closeSidebar();
-      // 侧栏刚开合过：等宽度过渡收尾再定位，否则高亮框会贴在过渡中途的位置上
-      if (Date.now() - sidebarTouchedAt < SIDEBAR_SETTLE_MS) {
-        timers.push(window.setTimeout(tick, 16));
+      cancelAnimationFrame(raf);
+      mode = 'locate';
+      targetElRef.current = null;
+      shownStepRef.current = null;
+      setRect(null);
+      setCardVisible(false);
+      startedAt = performance.now();
+      fallbackShown = false;
+      revealed = false;
+      lastKey = '';
+      timer = window.setTimeout(locate, delay);
+    };
+
+    const track = () => {
+      trackTimer = 0;
+      if (cancelled || mode !== 'track') return;
+      const el = targetElRef.current;
+      const now = performance.now();
+      if (!el || !document.contains(el)) {
+        backToLocate(60);
         return;
       }
-      const el = findVisibleTarget(step.target as string);
+      const entering = now < enterUntil;
+      if (entering) drive(now);
+      // 高亮洞正在平滑过渡：跳过 9 点可见性采样，只低频确认目标还在
+      if (!entering && holeAnimRef.current !== null) {
+        trackTimer = window.setTimeout(track, TRACK_IDLE_MS);
+        return;
+      }
+      const raw = el.getBoundingClientRect();
+      const measured = measureRect(el);
+      const seen = isReallyVisible(el, raw);
+      if (!seen || measured.width < 1 || measured.height < 1) {
+        // 允许极少量的过渡帧（弹层退场、滚动后重排）；超过宽限仍看不见就回到定位阶段重试，
+        // 但绝不保留一个过期的高亮框。
+        if (now - trackingSince > 320) backToLocate(70);
+        else raf = requestAnimationFrame(track);
+        return;
+      }
+      const key = `${measured.top.toFixed(1)}|${measured.left.toFixed(1)}|${measured.width.toFixed(1)}|${measured.height.toFixed(1)}`;
+      let fast = entering || !revealed;
+      if (key !== lastKey) {
+        lastKey = key;
+        lastChange = now;
+        setRect((prev) => (sameRect(prev, measured) ? prev : measured));
+        fast = true;
+      } else if (!revealed && now - lastChange >= REVEAL_STABLE_MS) {
+        revealed = true;
+        shownStepRef.current = stepIndex;
+        setCardVisible(true);
+        fast = false;
+      }
+      if (fast) raf = requestAnimationFrame(track);
+      else trackTimer = window.setTimeout(track, TRACK_IDLE_MS);
+    };
+
+    const locate = () => {
+      if (cancelled || mode !== 'locate') return;
+      const now = performance.now();
+      drive(now);
+
+      const sidebarState = driveSidebar(wantSidebarOpen);
+      if (sidebarState !== 'ready') {
+        timer = window.setTimeout(locate, 64);
+        return;
+      }
+
+      if (!step.target || step.center) {
+        mode = 'done';
+        targetElRef.current = null;
+        setRect(null);
+        shownStepRef.current = stepIndex;
+        setCardVisible(true);
+        return;
+      }
+
+      let el: HTMLElement | null = null;
+      try {
+        el = findTargetCandidate(step.target);
+      } catch {
+        el = null;
+      }
       if (!el) {
-        tries += 1;
-        // 300 × 16ms ≈ 4.8s：商城这类要先拉完列表、顶栏才把操作按钮渲染出来的界面，
-        // 原来的 1.9s 不够，正好卡在「按钮刚出现、导览已经放弃了」的缝里
-        if (tries > 300) {
-          // 找不到（数据未加载 / 该端无此入口 / 锚点被包装组件吞了）→ 居中浮层，仍展示说明
-          // 打一条警告：这类问题在界面上只表现为「没高亮」，不看控制台根本查不出是哪一步
-          console.warn(
-            `[tour] 步骤「${step.id}」找不到可高亮的目标：${step.target}`
-            + '（锚点是否真的渲染进了 DOM？包一层自定义组件却没透传 props 是最常见的坑）',
-          );
-          targetElRef.current = null;
-          trackingRef.current = false;
-          setRect(null);
-          revealAfter(120);
+        if (!fallbackShown && now - startedAt >= REVEAL_FALLBACK_MS) {
+          // 目标还在加载 / 等数据：先居中显示当前步骤说明，绝不借上一步的位置来画框。
+          showFallback();
+        }
+        if (now - startedAt >= TARGET_TIMEOUT_MS) {
+          mode = 'done';
+          if (!warned) {
+            warned = true;
+            console.warn(
+              `[tour] 步骤「${step.id}」找不到可高亮的目标：${step.target}`
+              + '（锚点是否真的渲染进了 DOM？包一层自定义组件却没透传 props 是最常见的坑）',
+            );
+          }
+          if (!fallbackShown) showFallback();
           return;
         }
-        timers.push(window.setTimeout(tick, 16));
+        timer = window.setTimeout(locate, 84);
         return;
       }
 
+      // 即使目标已经露出一部分，也把它在自己的滚动容器里对齐：
+      // 高出可视区的表单会尽量从顶部展示，矮目标则完整居中，避免只露出半截。
+      scrollTargetIntoView(el);
       targetElRef.current = el;
-      const r0 = el.getBoundingClientRect();
-      const hadRect = rectRef.current != null;
-      // 只在目标所在的滚动容器内滚动（见 findScrollParent）。用 scrollIntoView 会向上冒泡去滚
-      // 窗口/根滚动，把 background-attachment:fixed 的氛围底和固定背景层整体推走，
-      // 停下后又缓慢弹回——这正是导览期间「背景上移再慢慢下降」的来源。
-      const scroller = findScrollParent(el);
-      const view = scroller?.getBoundingClientRect() ?? null;
-      // 判定放宽到「视口」：目标可能已经伸出屏幕（比屏幕还高的容器更是必然），
-      // 只要它有一截没露出来就先滚，别把高亮框钉在用户看不见的地方。
-      const offTop = r0.top < (view ? view.top : 0) + 72;
-      const offBottom = r0.bottom > (view ? view.bottom : window.innerHeight) - 72;
-      /** 目标在滚动容器里真正露出来的高度 */
-      const shown = view ? Math.min(r0.bottom, view.bottom) - Math.max(r0.top, view.top) : r0.height;
-      // 光看上下越界还不够：目标是「贴着容器边缘只露一条」时上下判定都不过线，
-      // 用户却只看到一条边。至少要露出 72px（目标本身没这么高就按它自己的高度算）。
-      const tooLittle = shown < Math.min(r0.height, 72);
-      const needScroll = !!scroller && !!view && (offTop || offBottom || tooLittle);
-
-      if (needScroll && scroller && view) {
-        // 平滑滚动，并逐帧让高亮框贴住目标，直到滚动停稳
-        trackingRef.current = true;
-        setRect(measureRect(el));
-
-        const scrollOnce = () => {
-          const r = el.getBoundingClientRect();
-          const v = scroller.getBoundingClientRect();
-          // 比容器还高的目标（AI 编辑表单、设置页的外观卡片这类）别去居中——居中等于把它的
-          // 开头顶出屏幕，直接对齐到容器顶部更容易看懂「框的是从哪儿开始的一大块」
-          const toTop = scroller.scrollTop + (r.top - v.top) - 72;
-          const centered = scroller.scrollTop + (r.top - v.top) - (v.height / 2 - r.height / 2);
-          const desired = r.height > v.height - 16 ? toTop : centered;
-          const maxTop = scroller.scrollHeight - scroller.clientHeight;
-          const next = Math.max(0, Math.min(maxTop, desired));
-          /*
-           * 跨屏滚动（设置页从顶部跳到「界面外观」就是）用平滑动画要跑一秒以上，
-           * 比下面跟随循环的耐心（1.5s）还长：循环先判定「已经停稳」并定格，
-           * 滚动却还在半路——高亮框钉在中途，看着就像「压根没滚」。
-           * 距离超过一屏就直接跳到位，短距离才平滑。
-           */
-          const far = Math.abs(next - scroller.scrollTop) > v.height * 1.1;
-          scroller.scrollTo({ top: next, behavior: far ? 'auto' : 'smooth' });
-          return far;
-        };
-
-        let lastTop = Number.NaN;
-        let stable = 0;
-        let round = 0;
-        let startAt = performance.now();
-        const loop = () => {
-          if (cancelled) return;
-          const r = setRectFrom(el);
-          const cur = Math.round(r.top);
-          if (cur === lastTop) stable += 1;
-          else { stable = 0; lastTop = cur; }
-          if (stable >= 4 || performance.now() - startAt > 1500) {
-            /*
-             * 停稳后再验一次：目标真的露出来了吗？
-             * 容器的可滚动高度有时会在滚动过程中变（图片/卡片加载完变高、
-             * 吸顶工具栏改变布局），第一轮的落点就偏了。只补一轮，别陷入来回滚。
-             */
-            const v = scroller.getBoundingClientRect();
-            const visible = Math.min(r.bottom, v.bottom) - Math.max(r.top, v.top);
-            if (visible < Math.min(r.height, 72) && round < 1) {
-              round += 1;
-              lastTop = Number.NaN;
-              stable = 0;
-              startAt = performance.now();
-              scrollOnce();
-              raf = requestAnimationFrame(loop);
-              return;
-            }
-            trackingRef.current = false;
-            setRectFrom(el); // 恢复过渡后再定格一次
-            revealAfter(70);
-            return;
-          }
-          raf = requestAnimationFrame(loop);
-        };
-        scrollOnce();
-        raf = requestAnimationFrame(loop);
-      } else {
-        // 无需滚动：靠 CSS 过渡把高亮框平移过去
-        trackingRef.current = false;
-        setRect(measureRect(el));
-        revealAfter(hadRect ? MOVE_MS : 90);
+      mode = 'track';
+      trackingSince = performance.now();
+      enterUntil = trackingSince + ENTER_SETTLE_MS;
+      lastKey = '';
+      lastChange = 0;
+      revealed = false;
+      // 若之前显示的是居中兜底卡，先藏一下；等目标位置稳住再亮出与高亮对应的说明。
+      if (fallbackShown) {
+        shownStepRef.current = null;
+        setCardVisible(false);
+        setRect(null);
+        fallbackShown = false;
       }
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(track);
     };
-    tick();
+
+    locate();
 
     return () => {
       cancelled = true;
-      if (raf) cancelAnimationFrame(raf);
-      timers.forEach((t) => window.clearTimeout(t));
+      stopLoops();
     };
-  }, [phase, stepIndex, step, location.pathname, navigate, measureRect]);
+  }, [phase, stepIndex, step, location.pathname, measureRect, navigate]);
 
-  /* —— 视口变化时重新测量（滚动的贴合由下面的逐帧循环负责）—— */
+  /* —— 视口变化：重新测量目标并更新卡片边界 —— */
   useEffect(() => {
     if (phase !== 'running') return;
-    const onResize = () => {
-      setVw(window.innerWidth);
+    const onViewport = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
       const el = targetElRef.current;
-      if (el && document.contains(el)) setRect(measureRect(el));
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [phase, measureRect]);
-
-  /*
-   * 步骤激活期间逐帧贴合目标。
-   * 以前定位成功一次就收工——之后目标因拾色面板弹出动画、列表加载、字体加载再挪动时，
-   * 高亮框停在旧位置，就是「高亮区域对不上」。每帧只量一次、有变化才 setState。
-   */
-  useEffect(() => {
-    if (phase !== 'running') return;
-    let raf = 0;
-    let lastKey = '';
-    const poll = () => {
-      const el = targetElRef.current;
-      if (el && document.contains(el) && !trackingRef.current) {
-        const r = measureRect(el);
-        const key = `${r.top}|${r.left}|${r.width}|${r.height}`;
-        if (key !== lastKey) {
-          lastKey = key;
-          setRect(r);
-        }
+      if (el && document.contains(el)) {
+        const next = measureRect(el);
+        setRect((prev) => (sameRect(prev, next) ? prev : next));
       }
-      raf = requestAnimationFrame(poll);
     };
-    raf = requestAnimationFrame(poll);
-    return () => cancelAnimationFrame(raf);
+    window.addEventListener('resize', onViewport);
+    window.visualViewport?.addEventListener('resize', onViewport);
+    return () => {
+      window.removeEventListener('resize', onViewport);
+      window.visualViewport?.removeEventListener('resize', onViewport);
+    };
   }, [phase, measureRect]);
 
-  /* —— 导览期间：把「导览在跑」广播出去，弹窗据此收起自动聚焦 —— */
+  /* —— 导览期间广播活动状态（弹窗据此不再自动抢焦点）—— */
   useEffect(() => {
     setTourActive(phase !== 'idle');
   }, [phase]);
-  // 组件卸载才收：换步骤时不要先关后开，中间那一瞬会被弹窗当成「导览已结束」
   useEffect(() => () => setTourActive(false), []);
 
-  /*
-   * 导览期间不让底层输入框拿到焦点。
-   *
-   * 导览为了演示会主动打开连接表单 / 模型表单这类弹窗，Radix 一开弹窗就把焦点
-   * 塞给里面第一个可聚焦元素，恰好大多是输入框：电脑端只是多了个光标，
-   * 手机端会直接顶起软键盘、把说明卡片挤到屏幕外——用户什么也看不成。
-   *
-   * 弹窗层面已经在 onOpenAutoFocus 里拦了一道（见 ui/dialog），这里是兜底：
-   * 无论焦点从哪来（autoFocus、程序化 focus()、焦点陷阱回捞），一律还回去。
-   */
+  /* —— 导览期间不让底层输入框拿到焦点（手机软键盘会把卡片挤出屏幕）—— */
   useEffect(() => {
     if (phase === 'idle') return;
-    // 进入导览那一刻焦点可能已经落在输入框上（上一步刚开的弹窗），先还回去
     const cur = document.activeElement;
     if (cur instanceof HTMLElement && isEditableElement(cur) && !cur.closest(TOUR_ROOT)) cur.blur();
-
     const onFocusIn = (e: FocusEvent) => {
       const el = e.target instanceof HTMLElement ? e.target : null;
-      if (!isEditableElement(el)) return;
-      if (el?.closest(TOUR_ROOT)) return; // 导览自己的输入区（目前没有，留个口子）
-      /*
-       * 有些组件（Radix 的焦点陷阱、受控表单）会在 blur 后立刻把焦点塞回同一个
-       * 输入框，硬顶下去就成了「聚焦—失焦」的死循环，界面一直在抖。
-       * 同一元素短时间内被反复抓超过 3 次就放手，宁可让它弹一次键盘。
-       */
+      if (!isEditableElement(el) || el?.closest(TOUR_ROOT)) return;
       const now = Date.now();
       const rec = focusGuardHits.get(el as HTMLElement);
       if (rec && now - rec.at < 600) {
@@ -663,15 +768,20 @@ export function ProductTour() {
     return () => document.removeEventListener('focusin', onFocusIn, true);
   }, [phase]);
 
-  /* —— 键盘：Esc 跳过、← → / Enter 翻页 —— */
+  /* —— 键盘：Esc 跳过、← → / Enter 翻页（按钮获得焦点时 Enter 走原生点击）—— */
   useEffect(() => {
     if (phase !== 'running') return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key === 'Escape') {
         if (suppressTourEscape) return;
         e.preventDefault();
         finish('skipped');
-      } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+        return;
+      }
+      const focused = e.target instanceof HTMLElement ? e.target : null;
+      if (focused?.closest(TOUR_ROOT) && focused.closest('button,a,input,textarea,select')) return;
+      if (e.key === 'ArrowRight' || e.key === 'Enter') {
         e.preventDefault();
         goNext();
       } else if (e.key === 'ArrowLeft') {
@@ -683,77 +793,199 @@ export function ProductTour() {
     return () => window.removeEventListener('keydown', onKey);
   }, [phase, finish, goNext, goPrev]);
 
-  const cardWidth = Math.min(CARD_WIDTH_MAX, vw - MARGIN * 2);
+  const vw = viewport.w;
+  const cardWidth = Math.min(step?.cardWidth ?? CARD_WIDTH_MAX, Math.max(240, vw - MARGIN * 2));
+  const pad = step?.padding ?? 8;
+  const visibleHere = cardVisible && shownStepRef.current === stepIndex;
 
-  /* —— 计算说明卡片位置（相对高亮框，自动上/下/居中）—— */
+  /* —— 高亮洞绘制：直接改 DOM 属性，不经过 React 重渲染 —— */
+  const paintHole = useCallback((box: HoleBox | null) => {
+    const maskRect = maskHoleRef.current;
+    const ring = highlightRef.current;
+    const empty = !box || box.width <= 0.5 || box.height <= 0.5;
+    if (maskRect) {
+      if (empty || !box) {
+        maskRect.setAttribute('width', '0');
+        maskRect.setAttribute('height', '0');
+      } else {
+        maskRect.setAttribute('x', box.left.toFixed(2));
+        maskRect.setAttribute('y', box.top.toFixed(2));
+        maskRect.setAttribute('width', box.width.toFixed(2));
+        maskRect.setAttribute('height', box.height.toFixed(2));
+        maskRect.setAttribute('rx', Math.min(18, box.width / 2, box.height / 2).toFixed(2));
+      }
+    }
+    if (ring) {
+      if (empty || !box) {
+        ring.style.display = 'none';
+        ring.style.opacity = '0';
+      } else {
+        ring.style.display = 'block';
+        ring.style.opacity = '1';
+        ring.style.left = `${box.left}px`;
+        ring.style.top = `${box.top}px`;
+        ring.style.width = `${box.width}px`;
+        ring.style.height = `${box.height}px`;
+        ring.style.borderRadius = `${Math.min(18, box.width / 2, box.height / 2)}px`;
+      }
+    }
+  }, []);
+
+  /* —— 高亮洞动画：全屏暗场常驻，切换步骤时只让圆角洞平滑移到下一个目标 —— */
+  useLayoutEffect(() => {
+    if (phase !== 'running') return;
+    // 还在定位下一步目标：保留旧洞不动（暗场不会一明一暗），等新目标就位后再过渡
+    if (!visibleHere) return;
+    const next: HoleBox | null = rect
+      ? {
+          left: rect.left - pad,
+          top: rect.top - pad,
+          width: Math.max(0, rect.width + pad * 2),
+          height: Math.max(0, rect.height + pad * 2),
+        }
+      : null;
+    if (holeAnimRef.current !== null) {
+      cancelAnimationFrame(holeAnimRef.current);
+      holeAnimRef.current = null;
+      tourRootRef.current?.classList.remove('kk-tour-moving');
+    }
+    const markMoving = (on: boolean) => tourRootRef.current?.classList.toggle('kk-tour-moving', on);
+    const apply = (box: HoleBox | null) => {
+      holeBoxRef.current = box;
+      paintHole(box);
+    };
+    const from = holeBoxRef.current;
+    // 性能模式（低配档）/ 系统减弱动效：直接落位；完整特效档才走平滑过渡
+    const lowTier = document.documentElement.classList.contains('kk-lowtier');
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const motion = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kk-motion')) || 1;
+    if (lowTier || reduceMotion || motion <= 0) {
+      apply(next);
+      return;
+    }
+    const same = (a: HoleBox, b: HoleBox) =>
+      Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5
+      && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+    if (!next) {
+      if (!from) return;
+      // 没有高亮目标（居中说明 / 兜底卡）：把洞口就地收拢消失，而不是整屏闪一下
+      const cx = from.left + from.width / 2;
+      const cy = from.top + from.height / 2;
+      const duration = Math.max(160, 220 * motion);
+      const start = performance.now();
+      markMoving(true);
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / duration);
+        const e = 1 - Math.pow(1 - t, 3);
+        if (t < 1) {
+          apply({
+            left: from.left + (cx - from.left) * e,
+            top: from.top + (cy - from.top) * e,
+            width: from.width * (1 - e),
+            height: from.height * (1 - e),
+          });
+          holeAnimRef.current = requestAnimationFrame(tick);
+        } else {
+          holeAnimRef.current = null;
+          markMoving(false);
+          apply(null);
+        }
+      };
+      holeAnimRef.current = requestAnimationFrame(tick);
+      return;
+    }
+    if (!from) { apply(next); return; }
+    if (same(from, next)) { apply(next); return; }
+    const duration = Math.max(200, 360 * motion);
+    const start = performance.now();
+    markMoving(true);
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      // easeInOutCubic：起步和收尾都柔，是「挪过去」而不是闪过去
+      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      if (t < 1) {
+        apply({
+          left: from.left + (next.left - from.left) * e,
+          top: from.top + (next.top - from.top) * e,
+          width: from.width + (next.width - from.width) * e,
+          height: from.height + (next.height - from.height) * e,
+        });
+        holeAnimRef.current = requestAnimationFrame(tick);
+      } else {
+        holeAnimRef.current = null;
+        markMoving(false);
+        apply(next);
+      }
+    };
+    holeAnimRef.current = requestAnimationFrame(tick);
+  }, [phase, visibleHere, rect, pad, paintHole]);
+
+  /* —— 离开运行态、卸载或视口尺寸变化时清掉高亮洞动画与过渡态 —— */
+  useEffect(() => {
+    if (phase === 'running') return;
+    if (holeAnimRef.current !== null) {
+      cancelAnimationFrame(holeAnimRef.current);
+      holeAnimRef.current = null;
+    }
+    tourRootRef.current?.classList.remove('kk-tour-moving');
+    holeBoxRef.current = null;
+    paintHole(null);
+  }, [phase, paintHole]);
+  useEffect(() => () => {
+    if (holeAnimRef.current !== null) cancelAnimationFrame(holeAnimRef.current);
+  }, []);
+
+  /* —— 卡片位置跟随高亮框 / 视口 / 当前文案高度 —— */
   useLayoutEffect(() => {
     if (phase !== 'running') return;
     const card = cardRef.current;
     if (!card) return;
     const cw = card.offsetWidth || cardWidth;
-    const ch = card.offsetHeight || 220;
+    const ch = card.offsetHeight || 240;
     const winW = window.innerWidth;
     const winH = window.innerHeight;
-
-    if (!rect) {
-      setCardPos({ left: (winW - cw) / 2, top: Math.max(MARGIN, (winH - ch) / 2) });
-      return;
-    }
-
-    const pad = step?.padding ?? 8;
-    const boxTop = rect.top - pad;
-    const boxBottom = rect.top + rect.height + pad;
-
-    let top: number;
-    if (boxBottom + GAP + ch <= winH - MARGIN) {
-      top = boxBottom + GAP;
-    } else if (boxTop - GAP - ch >= MARGIN) {
-      top = boxTop - GAP - ch;
-    } else {
-      top = rect.top > winH / 2 ? MARGIN : winH - ch - MARGIN;
-    }
-    top = Math.max(MARGIN, Math.min(top, winH - ch - MARGIN));
-
-    const centerX = rect.left + rect.width / 2 - cw / 2;
-    const left = Math.max(MARGIN, Math.min(winW - cw - MARGIN, centerX));
-    setCardPos({ top, left });
-  }, [phase, rect, stepIndex, step, cardWidth]);
+    const next = placeCard(rect, pad, cw, ch, winW, winH);
+    setCardPos((prev) => (prev && Math.abs(prev.left - next.left) < 0.5 && Math.abs(prev.top - next.top) < 0.5 ? prev : next));
+  }, [phase, stepIndex, step, rect, pad, cardWidth, viewport.w, viewport.h]);
 
   if (phase === 'idle') return null;
 
-  /* —— 欢迎弹窗（强制，两个按钮）—— */
+  const progress = Math.round(((stepIndex + 1) / total) * 100);
+  const overlayZ = 2147483000;
+
+  /* —— 欢迎弹窗 —— */
   if (phase === 'welcome') {
     return createPortal(
-      <div className="kk-tour-root fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" style={{ pointerEvents: 'auto' }}>
-        {/* 阴影改读 --glass-shadow-hover：原来写死的 0_20px_60px 是 utilities 层，
-            直接盖掉 kk-glass-2 的玻璃阴影，「阴影透明度」滑块对导览弹窗完全无效 */}
-        <div className="kk-pop kk-glass-2 w-full max-w-sm overflow-hidden rounded-[1.35rem] p-6 shadow-[var(--glass2-shadow)]">
+      <div
+        className="kk-tour-root flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        style={{ position: 'fixed', inset: 0, zIndex: overlayZ, pointerEvents: 'auto' }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kk-tour-title"
+          className="kk-tour-card kk-tour-surface w-full max-w-sm overflow-hidden rounded-[1.35rem] p-6 text-slate-800"
+          onMouseDown={(e) => e.preventDefault()}
+        >
           <div className="flex flex-col items-center text-center">
             <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-500/15 text-teal-600">
               <Compass className="h-7 w-7" />
             </span>
-            <h2 className="text-xl font-bold tracking-tight text-slate-800">{t('tour.welcomeTitle', { brand: brandTitle })}</h2>
+            <h2 id="kk-tour-title" className="text-xl font-bold tracking-tight text-slate-800">
+              {t('tour.welcomeTitle', { brand: brandTitle })}
+            </h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
               {t('tour.welcomeP1')}
-              <span className="font-semibold text-teal-700">{t('tour.welcomeTour')}</span>
+              <strong className="kk-ink-plain font-semibold text-teal-700">{t('tour.welcomeTour')}</strong>
               {t('tour.welcomeP2')}
-              <span className="font-semibold text-teal-700">{t('tour.welcomeOrder')}</span>
+              <strong className="kk-ink-plain font-semibold text-teal-700">{t('tour.welcomeOrder')}</strong>
               {t('tour.welcomeP3')}
             </p>
           </div>
-          <div className="mt-6 flex gap-3">
-            {/* kk-field：outline 变体的 bg-white/35 + border-white/55 + backdrop-blur-md
-                全是写死值，导览按钮因此既不受外观控制、也没有阴影 */}
-            <Button
-              variant="outline"
-              className="kk-field flex-1 text-slate-600 hover:text-slate-800"
-              onClick={() => finish('skipped')}
-            >
-              {t('tour.skipBtn')}
-            </Button>
-            <Button className="flex-1" onClick={beginTour}>
-              {t('tour.startBtn')}
-            </Button>
+          <div className="mt-6 grid grid-cols-2 gap-3">
+            <TourButton fullWidth onClick={() => finish('skipped')}>{t('tour.skipBtn')}</TourButton>
+            <TourButton fullWidth tone="primary" onClick={beginTour}>{t('tour.startBtn')}</TourButton>
           </div>
         </div>
       </div>,
@@ -761,186 +993,186 @@ export function ProductTour() {
     );
   }
 
-  /* —— 运行中：遮罩 + 高亮 + 说明卡片 —— */
-  const pad = step?.padding ?? 8;
-  /** 高亮框实际画在哪：有目标就用目标，没目标就停在最后一次的位置淡出 */
-  const boxRect = rect ?? lastGoodRectRef.current;
-  const boxTransition = trackingRef.current
-    ? 'none'
-    : 'top .34s cubic-bezier(0.22,1,0.36,1), left .34s cubic-bezier(0.22,1,0.36,1), width .34s cubic-bezier(0.22,1,0.36,1), height .34s cubic-bezier(0.22,1,0.36,1), opacity .2s ease';
-  const hole = boxRect
-    ? {
-        top: boxRect.top - pad,
-        left: boxRect.left - pad,
-        width: boxRect.width + pad * 2,
-        height: boxRect.height + pad * 2,
-      }
-    : null;
-  const darkBg = 'rgba(15,23,42,0.55)';
-  /** 洞的四角补块半径：目标太小时按洞的一半收，避免补块盖进洞里 */
-  const cornerR = hole ? Math.min(16, hole.width / 2, hole.height / 2) : 16;
-  /** 四角补块：贴洞的内角用 radial-gradient 留出四分之一圆透明，暗场由此凸进洞里拼出内圆角 */
-  const cornerPatches = hole
-    ? [
-        { left: hole.left, top: hole.top, cx: '100%', cy: '100%' },
-        { left: hole.left + hole.width - cornerR, top: hole.top, cx: '0%', cy: '100%' },
-        { left: hole.left, top: hole.top + hole.height - cornerR, cx: '100%', cy: '0%' },
-        { left: hole.left + hole.width - cornerR, top: hole.top + hole.height - cornerR, cx: '0%', cy: '0%' },
-      ]
-    : [];
-  /** 高亮框实际画在哪：有目标就用目标，没目标就停在最后一次的位置淡出 */
-  const progress = Math.round(((stepIndex + 1) / total) * 100);
+  /* —— 运行中：常驻暗场 + 可平滑移动的圆角高亮洞 + 说明卡 —— */
+  const hole = rect ? {
+    left: rect.left - pad,
+    top: rect.top - pad,
+    width: rect.width + pad * 2,
+    height: rect.height + pad * 2,
+  } : null;
 
   return createPortal(
     <div
-      className="kk-tour-root fixed inset-0 z-[80]"
-      style={{ pointerEvents: 'auto' }}
+      ref={tourRootRef}
+      className="kk-tour-root"
+      data-tour-step-id={step.id}
+      data-tour-target={step.target ?? ''}
+      data-tour-ready={visibleHere && cardPos ? '1' : '0'}
+      data-tour-highlighted={hole && visibleHere ? '1' : '0'}
+      style={{ position: 'fixed', inset: 0, zIndex: overlayZ, overflow: 'hidden', pointerEvents: 'auto' }}
       aria-live="polite"
-      // 阻止指针事件冒泡到 document：否则 Radix 弹窗会把「点击导览按钮」当成点击窗外而自动关闭
       onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
     >
-      {/* 捕获层：屏蔽底层交互，导览只能用卡片按钮推进 */}
+      {/* 捕获层：透明，只负责屏蔽底层交互；暗场由下面常驻遮罩统一绘制 */}
       <div
-        className="absolute inset-0"
-        style={{ background: rect ? 'transparent' : 'rgba(15,23,42,0.55)' }}
+        aria-hidden
+        className="absolute inset-0 cursor-default"
         onClick={(e) => e.stopPropagation()}
       />
 
       {/*
-        暗场 = 四条直边带 + 洞的四角各补一小块「radial-gradient 缺口方块」：
-        方块在贴洞的内角留出四分之一圆的透明，暗场便凸进洞里，拼出内圆角高亮洞。
-        （不能用条带自己的 border-radius——那是从暗场里抠掉一块，圆弧方向正好反了。）
-        常驻挂载：找不到目标时停在原地淡出，下一步从那里滑过去而不是闪现。
+        常驻暗场 + 圆角高亮洞（SVG mask）：遮罩本体始终存在、浓度恒定，
+        切换步骤时只过渡洞口位置，不再把整屏暗场拆掉重画，杜绝一明一暗的闪烁。
+        洞的几何由 paintHole 直接写 DOM，逐帧不经过 React 重渲染。
       */}
-      {hole ? (
-        <>
-          <div aria-hidden className="pointer-events-none absolute" style={{ left: 0, right: 0, top: 0, height: Math.max(0, hole.top), background: darkBg, opacity: rect ? 1 : 0, transition: boxTransition }} />
-          <div aria-hidden className="pointer-events-none absolute" style={{ left: 0, right: 0, top: hole.top + hole.height, bottom: 0, background: darkBg, opacity: rect ? 1 : 0, transition: boxTransition }} />
-          <div aria-hidden className="pointer-events-none absolute" style={{ left: 0, width: Math.max(0, hole.left), top: hole.top, height: hole.height, background: darkBg, opacity: rect ? 1 : 0, transition: boxTransition }} />
-          <div aria-hidden className="pointer-events-none absolute" style={{ left: hole.left + hole.width, right: 0, top: hole.top, height: hole.height, background: darkBg, opacity: rect ? 1 : 0, transition: boxTransition }} />
-          {cornerPatches.map((c, i) => (
-            <div
-              key={i}
-              aria-hidden
-              className="pointer-events-none absolute"
-              style={{
-                left: c.left,
-                top: c.top,
-                width: cornerR,
-                height: cornerR,
-                background: `radial-gradient(circle at ${c.cx} ${c.cy}, transparent ${Math.max(0, cornerR - 1)}px, ${darkBg} ${cornerR}px)`,
-                opacity: rect ? 1 : 0,
-                transition: boxTransition,
-              }}
+      <svg
+        aria-hidden
+        focusable="false"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      >
+        <defs>
+          <mask
+            id="kk-tour-dim-mask"
+            maskUnits="userSpaceOnUse"
+            x={0}
+            y={0}
+            width={viewport.w}
+            height={viewport.h}
+          >
+            <rect x={0} y={0} width={viewport.w} height={viewport.h} fill="#fff" />
+            <rect
+              ref={maskHoleRef}
+              x={-9999}
+              y={-9999}
+              width={0}
+              height={0}
+              rx={0}
+              fill="#000"
             />
+          </mask>
+        </defs>
+        <rect
+          x={0}
+          y={0}
+          width={viewport.w}
+          height={viewport.h}
+          fill="#000"
+          fillOpacity={0.66}
+          mask="url(#kk-tour-dim-mask)"
+        />
+      </svg>
+
+      {/* 高亮描边：几何同样由 paintHole 直接驱动 */}
+      <div
+        ref={highlightRef}
+        aria-hidden
+        className="kk-tour-highlight"
+        style={{
+          position: 'absolute',
+          display: 'none',
+          opacity: 0,
+          left: 0,
+          top: 0,
+          width: 0,
+          height: 0,
+          border: '2px solid rgb(var(--kk-comp-rgb))',
+          boxShadow: '0 0 0 1px rgb(var(--kk-hi-base) / 0.55) inset',
+          pointerEvents: 'none',
+          boxSizing: 'border-box',
+        }}
+      />
+
+      {/* 说明卡片：复用导览浮层材质，悬浮层透明度 / 模糊度 / 阴影 / 配色 / 动效全部跟随外观设置 */}
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="kk-tour-title"
+        aria-describedby="kk-tour-body"
+        className="kk-tour-card kk-tour-surface no-scrollbar absolute flex flex-col overflow-y-auto rounded-[1.25rem] p-4 text-slate-800 sm:p-5"
+        onMouseDown={(e) => e.preventDefault()}
+        style={{
+          width: cardWidth,
+          maxHeight: 'calc(100dvh - 24px)',
+          top: cardPos?.top ?? -9999,
+          left: cardPos?.left ?? -9999,
+          opacity: visibleHere && cardPos ? 1 : 0,
+          transform: visibleHere && cardPos ? 'translateY(0)' : 'translateY(4px)',
+          pointerEvents: visibleHere && cardPos ? 'auto' : 'none',
+          transition: 'opacity calc(.16s * var(--kk-motion, 1)) ease, transform calc(.16s * var(--kk-motion, 1)) ease',
+          boxSizing: 'border-box',
+        }}
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
+            {t('tour.stepLabel', { n: stepIndex + 1, total })}
+          </span>
+          <button
+            type="button"
+            onClick={() => finish('skipped')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-white/40 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+            aria-label={t('tour.closeTourAria')}
+            title={t('tour.skipBtn')}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <h3 id="kk-tour-title" className="text-base font-bold tracking-tight text-slate-800">
+          {step ? t(step.title, { brand: brandTitle }) : ''}
+        </h3>
+        <div id="kk-tour-body" className="mt-1.5 space-y-1.5">
+          {step?.body.map((line, i) => (
+            <p key={i} className="text-[13px] leading-relaxed text-slate-600">
+              {renderRich(t(line, { brand: brandTitle }), `l${i}`)}
+            </p>
           ))}
-        </>
-      ) : null}
+        </div>
 
-      {/* 说明卡片：常驻挂载，高亮框移动到位后淡入 */}
-      {phase === 'running' ? (
-        <div
-          ref={cardRef}
-          className="kk-glass-2 absolute flex flex-col overflow-y-auto no-scrollbar rounded-[1.25rem] p-4 shadow-[var(--glass2-shadow)] sm:p-5"
-          /*
-           * 按住卡片时不让焦点跟着走：焦点一变，开着弹窗的那一步里 Radix 的焦点陷阱
-           * 就会把焦点往弹窗里捞（第一个往往正是输入框），手机端随即顶起软键盘。
-           * 只取消默认行为、不阻止事件，按钮的 click 照常触发、键盘导航也照常生效。
-           */
-          onMouseDown={(e) => e.preventDefault()}
-          style={{
-            width: cardWidth,
-            maxHeight: 'calc(100dvh - 24px)',
-            top: cardPos?.top ?? -9999,
-            left: cardPos?.left ?? -9999,
-            opacity: cardVisible && cardPos ? 1 : 0,
-            transform: cardVisible && cardPos ? 'translateY(0)' : 'translateY(6px)',
-            pointerEvents: cardVisible && cardPos ? 'auto' : 'none',
-            transition:
-              'opacity .22s ease, transform .22s cubic-bezier(0.22,1,0.36,1)',
-          }}
-        >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
-              {t('tour.stepLabel', { n: stepIndex + 1, total })}
-            </span>
-            <button
-              type="button"
-              onClick={() => finish('skipped')}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-rose-500/10 hover:text-rose-600"
-              aria-label={t('tour.closeTourAria')}
-              title={t('tour.skipBtn')}
-            >
-              <X className="h-4 w-4" />
-            </button>
+        {step?.callout ? (
+          <div
+            className={step.callout.tone === 'warn'
+              ? 'kk-ink-plain mt-3 flex items-start gap-2 rounded-xl border border-amber-300/50 bg-amber-500/10 px-3 py-2 text-[12.5px] leading-relaxed text-amber-800'
+              : 'kk-ink-plain mt-3 flex items-start gap-2 rounded-xl border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-[12.5px] leading-relaxed text-teal-800'}
+          >
+            {step.callout.tone === 'warn' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            ) : (
+              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
+            )}
+            <span>{renderRich(t(step.callout.text, { brand: brandTitle }), 'co')}</span>
           </div>
+        ) : null}
 
-          <h3 className="text-base font-bold tracking-tight text-slate-800">{step ? t(step.title, { brand: brandTitle }) : ''}</h3>
-          <div className="mt-1.5 space-y-1.5">
-            {step?.body.map((line, i) => (
-              <p key={i} className="text-[13px] leading-relaxed text-slate-600">
-                {renderRich(t(line, { brand: brandTitle }), `l${i}`)}
-              </p>
-            ))}
-          </div>
+        {/* 进度条 */}
+        <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-500/20">
+          <div className="h-full rounded-full bg-teal-500" style={{ width: `${progress}%` }} />
+        </div>
 
-          {step?.callout ? (
-            <div
-              className={cn(
-                'mt-3 flex items-start gap-2 rounded-xl px-3 py-2 text-[12.5px] leading-relaxed ring-1',
-                step.callout.tone === 'warn'
-                  ? 'bg-amber-400/15 text-amber-800 ring-amber-400/30'
-                  : 'bg-teal-500/15 text-teal-800 ring-teal-500/25',
-              )}
-            >
-              {step.callout.tone === 'warn' ? (
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
+          <TourButton tone="quiet" onClick={() => finish('skipped')}>{t('tour.skipBtn')}</TourButton>
+          <div className="flex items-center gap-2">
+            <TourButton onClick={goPrev} disabled={!hasPrev}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t('tour.prevBtn')}
+            </TourButton>
+            <TourButton tone="primary" onClick={goNext}>
+              {hasNext ? (
+                <>
+                  {t('tour.nextBtn')}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </>
               ) : (
-                <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
+                <>
+                  {t('tour.doneBtn')}
+                  <Check className="h-3.5 w-3.5" />
+                </>
               )}
-              <span>{renderRich(t(step.callout.text, { brand: brandTitle }), 'co')}</span>
-            </div>
-          ) : null}
-
-          {/* 进度条 */}
-          <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-300/40">
-            <div
-              className="h-full rounded-full bg-teal-500 transition-all duration-300"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-
-          <div className="mt-3.5 flex items-center justify-between gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => finish('skipped')}
-              className="kk-field text-slate-500 hover:text-rose-600"
-            >
-              {t('tour.skipBtn')}
-            </Button>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" className="kk-field" onClick={goPrev} disabled={!hasPrev}>
-                <ArrowLeft className="h-3.5 w-3.5" />
-                {t('tour.prevBtn')}
-              </Button>
-              <Button size="sm" onClick={goNext}>
-                {hasNext ? (
-                  <>
-                    {t('tour.nextBtn')}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </>
-                ) : (
-                  <>
-                    {t('tour.doneBtn')}
-                    <Check className="h-3.5 w-3.5" />
-                  </>
-                )}
-              </Button>
-            </div>
+            </TourButton>
           </div>
         </div>
-      ) : null}
+      </div>
     </div>,
     getPortalRoot(),
   );

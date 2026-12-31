@@ -689,8 +689,9 @@ export default function OpenPlatformPage() {
                       </p>
                     )}
 
-                    {/* 官方接口数据 */}
-                    <div data-tour="op-detail-insight" className="rounded-xl border border-white/30 bg-white/15 p-3">
+                    {/* 官方接口数据 + 交互配置：同属一个讲解步骤，一起高亮 */}
+                    <div data-tour="op-detail-insight" className="flex flex-col gap-4">
+                    <div className="rounded-xl border border-white/30 bg-white/15 p-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
                           <Globe className="h-3.5 w-3.5" /> {t('open-platform.officialApiData')}
@@ -787,6 +788,7 @@ export default function OpenPlatformPage() {
                     <div data-tour="op-detail-interactive">
                       <p className="mb-1.5 text-[10px] text-slate-400">{t('open-platform.interactiveConfig')}</p>
                       <BotInteractiveConfig accountId={selected.id} />
+                    </div>
                     </div>
 
                   </>

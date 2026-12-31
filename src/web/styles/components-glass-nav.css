@@ -56,6 +56,40 @@
     backdrop-filter: blur(calc(var(--kk-blur2) * 1.15)) saturate(1.5);
   }
 
+  /*
+   * 产品导览说明卡 / 欢迎弹窗：属于「悬浮窗」一类次级表面，透明度与模糊统一读组件2
+   * （--kk-card2-alpha / --kk-blur2），阴影挂 --kk-shadow-alpha，底色走 --kk-glass-base，
+   * 暗色预设下自动换成深玻璃。系数 2.6 与更新中心一致：默认约 52% 底，密集说明文字可读，
+   * 拉到 0 时仍完全透明，不破坏设置语义。
+   */
+  .kk-tour-surface {
+    background: rgb(var(--kk-glass-base) / min(1, calc(var(--kk-card2-alpha) * 2.6)));
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass2-shadow-modal);
+    -webkit-backdrop-filter: blur(calc(var(--kk-blur2) * 1.15)) saturate(var(--glass2-saturate));
+    backdrop-filter: blur(calc(var(--kk-blur2) * 1.15)) saturate(var(--glass2-saturate));
+  }
+
+  /*
+   * 高亮洞过渡期间（.kk-tour-moving）：暗场每帧都在变，卡片的 backdrop-filter 会被迫逐帧重算模糊，
+   * 这是导览切换掉帧的大头。过渡只有几百毫秒，期间先摘掉模糊，结束后原样恢复。
+   */
+  .kk-tour-root.kk-tour-moving .kk-tour-surface {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /*
+   * 导览按钮长在已经有 backdrop-filter 的 .kk-tour-surface 里。
+   * outline 变体自带 backdrop-blur-md，嵌套在父级毛玻璃里会在 Chromium 形成第二层 backdrop root：
+   * 圆角按方框采样，边缘渗出一圈错位色带 / 方角残片（和《渐变按钮边缘异常》观感类似但根因不同）。
+   * 卡片本身已经把背景模糊过，按钮这层模糊纯属重复，直接摘掉；底色与描边保持不变。
+   */
+  .kk-tour-surface .kk-tour-button {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   .kk-glass-nav {
     position: relative;
     background: linear-gradient(

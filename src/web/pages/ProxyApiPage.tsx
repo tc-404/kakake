@@ -374,6 +374,7 @@ export default function ProxyApiPage() {
               type="button"
               title={protocols.size > 0 || nativeCats.size > 0 ? t('proxyApi.filterOn') : t('proxyApi.protocolFilter')}
               aria-label={t('proxyApi.protocolFilter')}
+              data-tour="proxy-api-filter"
               className={cn(
                 headerBtnClass,
                 (protocols.size > 0 || nativeCats.size > 0) && 'bg-teal-500/15 text-teal-700',
@@ -476,6 +477,7 @@ export default function ProxyApiPage() {
           type="button"
           onClick={load}
           aria-label="reload"
+          data-tour="proxy-api-reload"
           className={headerBtnClass}
         >
           <ListRestart className="h-4 w-4" />
@@ -504,7 +506,7 @@ export default function ProxyApiPage() {
     <div className="mx-auto flex w-full flex-col gap-4 md:gap-5">
       {/* 搜索栏：吸顶（top-12 = 顶栏高度；z-10 低于顶栏 z-20），kk-field 单层材质，
           图标 z-[1] 叠在输入框背景之上 */}
-      <div className="sticky top-12 z-10 shrink-0">
+      <div data-tour="proxy-api-search" className="sticky top-12 z-10 shrink-0">
         <div className="relative min-w-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 z-[1] h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -532,7 +534,7 @@ export default function ProxyApiPage() {
           <span className="text-xs text-slate-400">{t('proxyApi.listEmptyHint')}</span>
         </div>
       ) : (
-        <section className="kk-glass rounded-[1.25rem]">
+        <section data-tour="proxy-api-list" className="kk-glass rounded-[1.25rem]">
           <ul className="divide-y divide-white/20">
             {grouped.map(([cat, list], gi) => (
               <li key={cat}>
@@ -552,6 +554,7 @@ export default function ProxyApiPage() {
                     <li key={e.name}>
                       <button
                         type="button"
+                        data-tour="proxy-api-item"
                         onClick={() => openDetail(e.name)}
                         className={cn(
                           'flex w-full flex-col gap-1 px-4 py-2.5 text-left transition hover:bg-white/30',
@@ -590,7 +593,7 @@ export default function ProxyApiPage() {
 
       {/* 详情悬浮窗：内部按子分类分页；实现对照/参数用逐条卡片，不再用表格 */}
       <Dialog open={!!current} onOpenChange={(o) => { if (!o) setSelected(''); }}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent data-tour="proxy-api-detail" className="max-w-2xl">
           {current ? (
             <>
               <DialogHeader>

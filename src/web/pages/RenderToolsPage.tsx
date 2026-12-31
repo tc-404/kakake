@@ -959,44 +959,46 @@ export default function RenderToolsPage() {
   // 根容器加横向留白：卡片 w-full 若贴着 overflow 容器的 padding box，
   // 左右阴影会被齐根裁掉（渲染不完整）。px 留出扩散空间，纵向滚动不受影响。
   return (
-    <div className="no-scrollbar flex h-full min-h-0 w-full flex-col gap-6 overflow-auto px-3 pt-1 sm:px-4 lg:gap-8">
-      <section>
-        <SectionTitle title={t('render.section.image')} desc={t('render.section.image.desc')} />
-        <SharpCard />
-      </section>
+    <div className="no-scrollbar flex h-full min-h-0 w-full flex-col overflow-auto px-3 pt-1 sm:px-4">
+      {/* 导览只框住内容本身：外层负责滚动并撑满剩余高度，不能把整块空白也画进高亮。 */}
+      <div data-tour="render-tools" className="flex w-full shrink-0 flex-col gap-6 lg:gap-8">
+        <section data-tour="render-image-engine">
+          <SectionTitle title={t('render.section.image')} desc={t('render.section.image.desc')} />
+          <SharpCard />
+        </section>
 
-      <section>
-        <SectionTitle
-          title={t('render.section.browser')}
-          desc={t('render.browser.hint')}
-          descHiddenOnMobile
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              disabled={detecting || busy}
-              aria-label={t('render.browser.redetect')}
-              onClick={() => { void refresh(true); }}
-            >
-              {detecting
-                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                : <RotateCcw className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">
-                {detecting ? t('render.browser.detecting') : t('render.browser.redetect')}
-              </span>
-            </Button>
-          }
-        />
-        {status?.engine === 'webview' ? (
-          <p className="mb-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-400">
-            {t('render.browser.engine.webview')}
-          </p>
-        ) : status?.browsers.every((b) => !b.found && !b.runningProcess && !b.verified) ? (
-          <p className="mb-3 text-xs text-[#D97706]">{t('render.browser.needInstall')}</p>
-        ) : null}
-        <div className="flex w-full min-w-0 flex-col gap-2.5">
-          {[...BROWSER_ORDER]
+        <section data-tour="render-browser-env">
+          <SectionTitle
+            title={t('render.section.browser')}
+            desc={t('render.browser.hint')}
+            descHiddenOnMobile
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                disabled={detecting || busy}
+                aria-label={t('render.browser.redetect')}
+                onClick={() => { void refresh(true); }}
+              >
+                {detecting
+                  ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  : <RotateCcw className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">
+                  {detecting ? t('render.browser.detecting') : t('render.browser.redetect')}
+                </span>
+              </Button>
+            }
+          />
+          {status?.engine === 'webview' ? (
+            <p className="mb-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-400">
+              {t('render.browser.engine.webview')}
+            </p>
+          ) : status?.browsers.every((b) => !b.found && !b.runningProcess && !b.verified) ? (
+            <p className="mb-3 text-xs text-[#D97706]">{t('render.browser.needInstall')}</p>
+          ) : null}
+          <div className="flex w-full min-w-0 flex-col gap-2.5">
+            {[...BROWSER_ORDER]
             // Android 上 Edge 没有可用便捷包（官方只发 msi/deb/rpm/pkg），
             // 仅在本机确实检测到 Edge 时才显示，避免点了装不上。
             .filter((id) => {
@@ -1048,9 +1050,10 @@ export default function RenderToolsPage() {
                 t={t}
               />
             );
-          })}
-        </div>
-      </section>
+            })}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

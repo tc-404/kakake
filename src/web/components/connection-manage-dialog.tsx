@@ -736,7 +736,7 @@ export function ConnectionManageDialog({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 border-t pt-3">
+        <div data-tour="conn-dialog-actions" className="flex flex-wrap items-center justify-center gap-2 border-t pt-3">
           {showCopyAddress && conn && (
             <Button
               type="button"

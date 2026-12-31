@@ -313,7 +313,7 @@ export default function DashboardPage() {
       ) : null}
 
       {showConnections ? (
-        <DashboardWidget id="connections" className="kk-stagger-item kk-stagger-6 space-y-3">
+        <DashboardWidget id="connections" tourId="dashboard-connections" className="kk-stagger-item kk-stagger-6 space-y-3">
           <div className={cn('flex items-center justify-between gap-3', editing && 'pr-9')}>
             <div ref={connTitleRowRef} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
               <h2 ref={connTitleRef} className="flex shrink-0 items-center gap-2 text-base font-semibold">

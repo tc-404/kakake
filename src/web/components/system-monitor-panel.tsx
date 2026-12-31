@@ -434,7 +434,7 @@ export function SystemMonitorPanel({ className }: { className?: string }) {
   if (!showLiveSection && !showDisk && !showInfo) return null;
 
   return (
-    <div className={cn('space-y-6', className)}>
+    <div data-tour="dashboard-monitor" className={cn('space-y-6', className)}>
       {showLiveSection ? (
         <section className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-2">

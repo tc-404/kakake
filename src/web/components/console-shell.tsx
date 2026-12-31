@@ -17,6 +17,7 @@ import { useSessionActivity } from '@/lib/session-activity';
 import { setLanguageLocal } from '@/lib/language';
 import { useEventSource } from '@/lib/sse';
 import { pushContent } from '@/lib/content-push';
+import { isSyntheticTourEscape } from './product-tour-dom';
 import { mobileNavMode, pcNavMode, type NavMode } from '@/lib/nav-shape';
 import { bindPageScrollPerf } from '@/lib/scroll-perf';
 import { prefetchSettings } from '@/lib/settings-prefetch';
@@ -117,14 +118,14 @@ const NAV_ITEMS: NavItem[] = [
   { value: '/plugins', label: 'nav.plugins', shortKey: 'nav.short.plugins', icon: glyph(NAV_GLYPHS.plugins), tour: 'nav-plugins' },
   { value: '/plugin-store', label: 'nav.pluginStore', shortKey: 'nav.short.pluginStore', icon: glyph(NAV_GLYPHS.pluginStore), tour: 'nav-plugin-store' },
   { value: '/tools', label: 'nav.tools', shortKey: 'nav.short.tools', icon: glyph(NAV_GLYPHS.tools), tour: 'nav-tools' },
-  { value: '/render-tools', label: 'nav.renderTools', shortKey: 'nav.short.renderTools', icon: glyph(NAV_GLYPHS.renderTools) },
+  { value: '/render-tools', label: 'nav.renderTools', shortKey: 'nav.short.renderTools', icon: glyph(NAV_GLYPHS.renderTools), tour: 'nav-render-tools' },
   { value: '/open-platform', label: 'nav.openPlatform', shortKey: 'nav.short.openPlatform', icon: glyph(NAV_GLYPHS.openPlatform), tour: 'nav-open-platform' },
   { value: '/ai', label: 'nav.ai', shortKey: 'nav.short.ai', icon: glyph(NAV_GLYPHS.ai), tour: 'nav-ai' },
   { value: '/simulate', label: 'nav.simulate', shortKey: 'nav.short.simulate', icon: glyph(NAV_GLYPHS.simulate), tour: 'nav-simulate' },
   { value: '/logs', label: 'nav.logs', shortKey: 'nav.short.logs', icon: glyph(NAV_GLYPHS.logs), tour: 'nav-logs' },
   // 接口代理：默认序列在系统设置之前，且默认隐藏（编辑模式可打开），
   // 与 nav-layout.ts 的 NAV_HREFS / NAV_HIDABLE / DEFAULT_HIDDEN 三处保持一致
-  { value: '/proxy-api', label: 'nav.proxyApi', shortKey: 'nav.short.proxyApi', icon: glyph(NAV_GLYPHS.proxyApi) },
+  { value: '/proxy-api', label: 'nav.proxyApi', shortKey: 'nav.short.proxyApi', icon: glyph(NAV_GLYPHS.proxyApi), tour: 'nav-proxy-api' },
   { value: '/settings', label: 'nav.settings', shortKey: 'nav.short.settings', icon: glyph(NAV_GLYPHS.settings), tour: 'nav-settings' },
 ].filter((item) => !(ANDROID_WEBVIEW && item.value === '/render-tools'));
 
@@ -861,7 +862,8 @@ function ConsoleShellInner({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!sidebarOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSidebarOpen(false);
+      // 导览关弹层 / 下拉菜单时派发的合成 Esc 不应该连带收起侧栏
+      if (e.key === 'Escape' && !isSyntheticTourEscape(e)) setSidebarOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

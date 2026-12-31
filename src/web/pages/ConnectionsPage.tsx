@@ -497,6 +497,7 @@ export default function ConnectionsPage() {
             disabled={loading}
             title={t('connections.refresh')}
             aria-label={t('connections.refresh')}
+            data-tour="connections-refresh"
             onClick={() => void load({ notify: true })}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />

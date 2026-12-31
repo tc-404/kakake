@@ -1224,6 +1224,7 @@ export default function AIPage() {
               className="h-8 w-8 shrink-0 text-slate-600 hover:bg-white/35"
               title={t('ai.backToChatList')}
               aria-label={t('ai.backToChatList')}
+              data-tour="ai-back"
               onClick={backToList}
             >
               <ArrowLeft className="h-4 w-4" />

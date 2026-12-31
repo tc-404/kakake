@@ -16,11 +16,14 @@ export function DashboardWidget({
   id,
   className,
   contentClassName,
+  tourId,
   children,
 }: {
   id: string;
   className?: string;
   contentClassName?: string;
+  /** 产品导览锚点：把整个组件外壳交给导览高亮 */
+  tourId?: string;
   children: ReactNode;
 }) {
   const t = useT();
@@ -37,7 +40,7 @@ export function DashboardWidget({
      * 叉号 / 恢复按钮会浮在顶栏上面）；隔离后按钮只压得住本卡内容，
      * 整个组件的层级仍由外壳自身决定（如插件页吸顶筛选栏的 z-10）。
      */
-    <div data-dashboard-widget={id} className={cn('relative isolate', className)}>
+    <div data-dashboard-widget={id} data-tour={tourId} className={cn('relative isolate', className)}>
       <div
         className={cn(
           'h-full transition-[opacity,filter] duration-200',

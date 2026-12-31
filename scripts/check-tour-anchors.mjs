@@ -60,21 +60,28 @@ function componentCarriesProps(tag, files) {
   return false;
 }
 
+const SKIP_DIRS = new Set(['node_modules', 'dist', '__probe__']);
+
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) walk(p, out);
+    if (e.isDirectory()) {
+      // src/web/node_modules 装着整套前端依赖（十多万个文件），它不可能挂 data-tour，
+      // 以前把这里一起遍历会让锚点体检看起来像卡死。构建产物、探针页同样不是产品源码。
+      if (!SKIP_DIRS.has(e.name)) walk(p, out);
+    }
     else if (/\.tsx?$/.test(e.name)) out.push(p);
   }
   return out;
 }
 
 const files = walk(WEB).filter((f) => f !== TOUR && f !== TOUR_STEPS && f !== TOUR_DOM);
+const sources = new Map(files.map((file) => [file, fs.readFileSync(file, 'utf8')]));
 
 /** 动态锚点的模板前缀：data-tour={`tool-${tool.id}`} → 'tool-' */
 const TEMPLATE_PREFIXES = [];
 for (const file of files) {
-  const src = fs.readFileSync(file, 'utf8');
+  const src = sources.get(file);
   for (const m of src.matchAll(/data-tour=\{\s*[`'"]([^`'$"]*)\$\{/g)) {
     TEMPLATE_PREFIXES.push(m[1]);
   }
@@ -93,7 +100,7 @@ const report = [];
 for (const [anchor, stepId] of used) {
   let found = null;
   for (const file of files) {
-    const src = fs.readFileSync(file, 'utf8');
+    const src = sources.get(file);
     // 必须按「属性名="锚点"」定位，不能只搜 `"锚点"`：
     // AppMenu 用 triggerTour/contentTour 传值，裸搜会命中它，再往前找最近开标签时
     // 会把 trigger 里的图标（<Tags>/<ArrowUpDown>）误认成挂载组件。
@@ -120,7 +127,7 @@ for (const [anchor, stepId] of used) {
   if (!found) {
     // 没找到 `data-tour="xxx"` 字面量，可能是动态生成的（tool-${id} / ap-row-${key}）
     // 或来自映射表（nav-* 出自 console-shell 的 NAV_TOUR_ID）。宽松扫一遍确认它至少出现过。
-    const anywhere = files.some((f) => fs.readFileSync(f, 'utf8').includes(anchor));
+    const anywhere = files.some((f) => sources.get(f).includes(anchor));
     report.push({
       anchor,
       stepId,

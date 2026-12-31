@@ -3,6 +3,7 @@
  */
 import { getNavLayoutSnapshot } from '@/lib/nav-layout';
 import {
+  type TourSurface,
   closeAiProfile,
   closeColorDialog,
   closeConnAdd,
@@ -26,6 +27,7 @@ import {
   openConnQqGroup,
   openConnTypeModal,
   openOpDetail,
+  openProxyDetail,
   openSimConfig,
   openStoreCategoryMenu,
   openStoreDetail,
@@ -58,6 +60,8 @@ export type TourStep = {
    * 省略 = 收起（手机端侧栏是带遮罩的抽屉，展开会盖住内容区与顶栏）。
    */
   sidebar?: 'open' | 'close';
+  /** 本步需要保留的导览浮层；切换场景时其余浮层统一收起 */
+  surface?: TourSurface;
   /** 高亮描边的内边距（px） */
   padding?: number;
   /**
@@ -66,6 +70,11 @@ export type TourStep = {
    * 高亮框会跟着撑到几百像素高、框住一大片空白。设了它，框就只从顶部往下量这么多。
    */
   maxHeight?: number;
+  /**
+   * 说明卡片宽度（px，仍受视口宽度限制）。
+   * 宽弹窗左右只剩窄边时，用较窄的卡片贴边显示，避免盖住正在介绍的整个弹窗。
+   */
+  cardWidth?: number;
 };
 
 /** 导航项被用户自己隐藏了：对应的导览步骤无从高亮，跳过（编号不变） */
@@ -75,10 +84,12 @@ const NAV_TOUR_HREF: Record<string, string> = {
   'nav-plugins': '/plugins',
   'nav-plugin-store': '/plugin-store',
   'nav-tools': '/tools',
+  'nav-render-tools': '/render-tools',
   'nav-open-platform': '/open-platform',
   'nav-ai': '/ai',
   'nav-simulate': '/simulate',
   'nav-logs': '/logs',
+  'nav-proxy-api': '/proxy-api',
   'nav-settings': '/settings',
 };
 
@@ -221,6 +232,40 @@ export const STEPS: TourStep[] = [
     skipIf: () => dashboardWidgetHidden('stat.loaded'),
   },
   {
+    id: 'dashboard-connections',
+    route: '/',
+    target: '[data-tour="dashboard-connections"]',
+    maxHeight: 320,
+    title: 'tour.dashboardConnectionsTitle',
+    body: [
+      'tour.dashboardConnectionsBody1',
+      'tour.dashboardConnectionsBody2',
+      'tour.dashboardConnectionsBody3',
+    ],
+    callout: { tone: 'tip', text: 'tour.dashboardConnectionsCallout' },
+    skipIf: () => dashboardWidgetHidden('connections'),
+  },
+  {
+    id: 'dashboard-monitor',
+    route: '/',
+    target: '[data-tour="dashboard-monitor"]',
+    maxHeight: 320,
+    title: 'tour.dashboardMonitorTitle',
+    body: [
+      'tour.dashboardMonitorBody1',
+      'tour.dashboardMonitorBody2',
+    ],
+    skipIf: () => (
+      dashboardWidgetHidden('monitor.cpu')
+      && dashboardWidgetHidden('monitor.mem')
+      && dashboardWidgetHidden('monitor.disk')
+      && dashboardWidgetHidden('info.os')
+      && dashboardWidgetHidden('info.cpu')
+      && dashboardWidgetHidden('info.sysUptime')
+      && dashboardWidgetHidden('info.runtime')
+    ),
+  },
+  {
     id: 'nav-connections',
     route: '/',
     target: '[data-tour="nav-connections"]',
@@ -232,6 +277,20 @@ export const STEPS: TourStep[] = [
       'tour.navConnectionsBody1',
       'tour.navConnectionsBody2',
     ],
+  },
+  {
+    id: 'connections-refresh',
+    route: '/connections',
+    target: '[data-tour="connections-refresh"]',
+    title: 'tour.connectionsRefreshTitle',
+    body: [
+      'tour.connectionsRefreshBody1',
+      'tour.connectionsRefreshBody2',
+    ],
+    enter: () => {
+      closeConnAdd();
+      closeConnDialog();
+    },
   },
   {
     id: 'connections-add',
@@ -250,6 +309,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-type-modal',
+    surface: 'conn-add',
     route: '/connections',
     target: '[data-tour="conn-type-list"]',
     title: 'tour.connTypeModalTitle',
@@ -262,6 +322,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-group-qq',
+    surface: 'conn-add',
     route: '/connections',
     target: '[data-tour="conn-group-qq"]',
     title: 'tour.connGroupQqTitle',
@@ -274,6 +335,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-form',
+    surface: 'conn-add',
     route: '/connections',
     target: '[data-tour="conn-form"]',
     title: 'tour.connFormTitle',
@@ -285,6 +347,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-form-name',
+    surface: 'conn-add',
     route: '/connections',
     target: '[data-tour="conn-form-appid"]',
     title: 'tour.connFormAppIdTitle',
@@ -296,6 +359,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-form-token',
+    surface: 'conn-add',
     route: '/connections',
     target: '[data-tour="conn-form-appsecret"]',
     title: 'tour.connFormAppSecretTitle',
@@ -307,6 +371,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-form-submit',
+    surface: 'conn-add',
     route: '/connections',
     target: '[data-tour="conn-form-submit"]',
     title: 'tour.connFormSubmitTitle',
@@ -335,6 +400,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-dialog-enable',
+    surface: 'conn-dialog',
     route: '/connections',
     target: '[data-tour="conn-dialog-enable"]',
     title: 'tour.connDialogEnableTitle',
@@ -347,6 +413,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'conn-dialog-plugins',
+    surface: 'conn-dialog',
     route: '/connections',
     target: '[data-tour="conn-dialog-plugins"]',
     title: 'tour.connDialogPluginsTitle',
@@ -355,6 +422,19 @@ export const STEPS: TourStep[] = [
       'tour.connDialogPluginsBody2',
     ],
     callout: { tone: 'warn', text: 'tour.connDialogPluginsCallout' },
+    enter: openConnDialog,
+    skipIf: () => !hasConnCards(),
+  },
+  {
+    id: 'conn-dialog-actions',
+    surface: 'conn-dialog',
+    route: '/connections',
+    target: '[data-tour="conn-dialog-actions"]',
+    title: 'tour.connDialogActionsTitle',
+    body: [
+      'tour.connDialogActionsBody1',
+      'tour.connDialogActionsBody2',
+    ],
     enter: openConnDialog,
     skipIf: () => !hasConnCards(),
   },
@@ -429,6 +509,7 @@ export const STEPS: TourStep[] = [
       'tour.pluginsFilterBody1',
       'tour.pluginsFilterBody2',
       'tour.pluginsFilterBody3',
+      'tour.pluginsFilterBody4',
     ],
     skipIf: () => pluginsWidgetHidden('plugins.filter'),
   },
@@ -455,6 +536,18 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
+    id: 'plugins-import-link',
+    route: '/plugins',
+    target: '[data-tour="plugins-import-link"]',
+    title: 'tour.pluginsImportLinkTitle',
+    body: [
+      'tour.pluginsImportLinkBody1',
+      'tour.pluginsImportLinkBody2',
+    ],
+    callout: { tone: 'tip', text: 'tour.pluginsImportLinkCallout' },
+    skipIf: () => !hasVisibleAnchor('plugins-import-link'),
+  },
+  {
     id: 'plugins-refresh',
     route: '/plugins',
     target: '[data-tour="plugins-refresh"]',
@@ -474,6 +567,19 @@ export const STEPS: TourStep[] = [
       'tour.pluginsCardBody2',
     ],
     skipIf: () => !hasPluginCards(),
+  },
+  {
+    id: 'plugin-kind',
+    route: '/plugins',
+    target: '[data-tour="plugin-kind-badge"]',
+    title: 'tour.pluginKindTitle',
+    body: [
+      'tour.pluginKindBody1',
+      'tour.pluginKindBody2',
+      'tour.pluginKindBody3',
+    ],
+    callout: { tone: 'tip', text: 'tour.pluginKindCallout' },
+    skipIf: () => !hasVisibleAnchor('plugin-kind-badge'),
   },
   {
     id: 'plugin-master-switch',
@@ -497,6 +603,17 @@ export const STEPS: TourStep[] = [
       'tour.pluginsCardActionsBody2',
     ],
     skipIf: () => !hasPluginCards(),
+  },
+  {
+    id: 'plugin-share',
+    route: '/plugins',
+    target: '[data-tour="plugin-share"]',
+    title: 'tour.pluginShareTitle',
+    body: [
+      'tour.pluginShareBody1',
+      'tour.pluginShareBody2',
+    ],
+    skipIf: () => !hasVisibleAnchor('plugin-share'),
   },
   {
     id: 'nav-plugin-store',
@@ -574,8 +691,12 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'store-category-menu',
+    surface: 'store-category',
     route: '/plugin-store',
-    target: '[data-tour="store-category-menu"]',
+    // 完整特效档的 data-tour 挂在 glisse .lg-menu 根上（宽度只有触发按钮那么大），
+    // 真正展开的菜单卡片是它内部的 .lg-menu-card；低配档 Radix 内容区则直接带 data-tour。
+    // 只选根会让高亮框缩在按钮位置，必须按具体弹层容器选。
+    target: '[data-tour="store-category-menu"] .lg-menu-card, [data-tour="store-category-menu"][data-state="open"]',
     title: 'tour.storeCategoryMenuTitle',
     body: [
       'tour.storeCategoryMenuBody1',
@@ -592,6 +713,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'store-category-picked',
+    surface: 'store-category',
     route: '/plugin-store',
     target: '[data-tour="store-category"]',
     title: 'tour.storeCategoryPickedTitle',
@@ -610,6 +732,8 @@ export const STEPS: TourStep[] = [
     id: 'store-grid',
     route: '/plugin-store',
     target: '[data-tour="store-grid"]',
+    // 资源多时网格会一直排到视口以外；只描第一排卡片，具体说明交给下一步的一张卡片。
+    maxHeight: 220,
     title: 'tour.storeGridTitle',
     body: [
       'tour.storeGridBody1',
@@ -655,6 +779,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'store-detail',
+    surface: 'store-detail',
     route: '/plugin-store',
     target: '[data-tour="store-detail-head"]',
     title: 'tour.storeDetailTitle',
@@ -667,6 +792,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'store-detail-intro',
+    surface: 'store-detail',
     route: '/plugin-store',
     target: '[data-tour="store-detail-intro"]',
     title: 'tour.storeDetailIntroTitle',
@@ -679,8 +805,11 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'store-detail-info',
+    surface: 'store-detail',
     route: '/plugin-store',
     target: '[data-tour="store-detail"]',
+    // 插件详情弹窗几乎占满屏幕宽度，收窄卡片后才放得进左右任一侧的留白。
+    cardWidth: 280,
     title: 'tour.storeDetailInfoTitle',
     body: [
       'tour.storeDetailInfoBody1',
@@ -692,6 +821,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'store-detail-install',
+    surface: 'store-detail',
     route: '/plugin-store',
     target: '[data-tour="store-detail-install"]',
     title: 'tour.storeDetailInstallTitle',
@@ -749,6 +879,21 @@ export const STEPS: TourStep[] = [
     },
   },
   {
+    id: 'store-upload-guide',
+    route: '/plugin-store',
+    target: '[data-tour="store-upload-guide"]',
+    title: 'tour.storeUploadGuideTitle',
+    body: [
+      'tour.storeUploadGuideBody1',
+      'tour.storeUploadGuideBody2',
+    ],
+    enter: () => {
+      closeStoreDetail();
+      clearStoreCategory();
+    },
+    skipIf: () => !hasVisibleAnchor('store-upload-guide'),
+  },
+  {
     id: 'nav-tools',
     route: '/plugin-store',
     target: '[data-tour="nav-tools"]',
@@ -773,6 +918,7 @@ export const STEPS: TourStep[] = [
     body: [
       'tour.toolsBody1',
       'tour.toolsBody2',
+      'tour.toolsBody3',
     ],
   },
   {
@@ -847,7 +993,53 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
+    id: 'nav-render-tools',
+    route: '/tools',
+    target: '[data-tour="nav-render-tools"]',
+    sidebar: 'open',
+    // 用户在侧边栏里把它隐藏了：没有可高亮的入口，这一步整步跳过（编号不变）
+    skipIf: () => navEntryHidden('nav-render-tools'),
+    title: 'tour.navRenderToolsTitle',
+    body: [
+      'tour.navRenderToolsBody1',
+      'tour.navRenderToolsBody2',
+    ],
+  },
+  {
+    id: 'render-tools',
+    route: '/render-tools',
+    target: '[data-tour="render-tools"]',
+    // 锚点是随内容自动伸缩的内层容器，图片引擎、浏览器环境及全部卡片一起高亮。
+    title: 'tour.renderToolsTitle',
+    body: [
+      'tour.renderToolsBody1',
+      'tour.renderToolsBody2',
+    ],
+  },
+  {
+    id: 'render-image-engine',
+    route: '/render-tools',
+    target: '[data-tour="render-image-engine"]',
+    title: 'tour.renderImageEngineTitle',
+    body: [
+      'tour.renderImageEngineBody1',
+      'tour.renderImageEngineBody2',
+    ],
+  },
+  {
+    id: 'render-browser-env',
+    route: '/render-tools',
+    target: '[data-tour="render-browser-env"]',
+    maxHeight: 300,
+    title: 'tour.renderBrowserEnvTitle',
+    body: [
+      'tour.renderBrowserEnvBody1',
+      'tour.renderBrowserEnvBody2',
+    ],
+  },
+  {
     id: 'nav-open-platform',
+    route: '/render-tools',
     route: '/tools',
     target: '[data-tour="nav-open-platform"]',
     sidebar: 'open',
@@ -913,6 +1105,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'op-detail',
+    surface: 'op-detail',
     route: '/open-platform',
     target: '[data-tour="op-detail"]',
     title: 'tour.opDetailTitle',
@@ -925,6 +1118,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'op-detail-dau',
+    surface: 'op-detail',
     route: '/open-platform',
     target: '[data-tour="op-detail-dau"]',
     title: 'tour.opDetailDauTitle',
@@ -937,9 +1131,10 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'op-detail-insight',
+    surface: 'op-detail',
     route: '/open-platform',
+    target: '[data-tour="op-detail-insight"]',
     title: 'tour.opDetailInsightTitle',
-    center: true,
     body: [
       'tour.opDetailInsightBody1',
       'tour.opDetailInsightBody2',
@@ -949,7 +1144,21 @@ export const STEPS: TourStep[] = [
     enter: openOpDetail,
   },
   {
+    id: 'op-detail-interactive',
+    surface: 'op-detail',
+    route: '/open-platform',
+    target: '[data-tour="op-detail-interactive"]',
+    title: 'tour.opDetailInteractiveTitle',
+    body: [
+      'tour.opDetailInteractiveBody1',
+      'tour.opDetailInteractiveBody2',
+    ],
+    skipIf: () => !document.querySelector('[data-tour="op-detail-interactive"]'),
+    enter: openOpDetail,
+  },
+  {
     id: 'op-detail-actions',
+    surface: 'op-detail',
     route: '/open-platform',
     target: '[data-tour="op-detail-actions"]',
     title: 'tour.opDetailActionsTitle',
@@ -991,11 +1200,14 @@ export const STEPS: TourStep[] = [
   {
     id: 'ai-list',
     route: '/ai',
-    target: '[data-tour="ai-list"]',
+    // 列表外框始终撑满整列；直接描实际会话行，只有一条记录时也不会框进一片空白。
+    target: '[data-tour="ai-list"] [data-tour="ai-session"]',
+    skipIf: () => !hasAiSessions(),
     title: 'tour.aiListTitle',
     body: [
       'tour.aiListBody1',
       'tour.aiListBody2',
+      'tour.aiListBody3',
     ],
     enter: closeAiProfile,
   },
@@ -1012,6 +1224,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'ai-profile',
+    surface: 'ai-profile',
     route: '/ai',
     target: '[data-tour="ai-profile"]',
     title: 'tour.aiProfileTitle',
@@ -1023,9 +1236,23 @@ export const STEPS: TourStep[] = [
     enter: openAiProfile,
   },
   {
-    id: 'ai-profile-edit',
+    id: 'ai-profile-add',
+    surface: 'ai-profile',
     route: '/ai',
-    target: '[data-tour="ai-profile-edit"]',
+    target: '[data-tour="ai-profile-add"]',
+    title: 'tour.aiProfileAddTitle',
+    body: [
+      'tour.aiProfileAddBody1',
+      'tour.aiProfileAddBody2',
+    ],
+    enter: openAiProfile,
+  },
+  {
+    id: 'ai-profile-edit',
+    surface: 'ai-profile',
+    route: '/ai',
+    // 编辑态表单比弹窗高、需要内部滚动；描边落在完整的弹窗容器上，而不是被截断的表单。
+    target: '[data-tour="ai-profile"]',
     title: 'tour.aiProfileEditTitle',
     body: [
       'tour.aiProfileEditBody1',
@@ -1037,7 +1264,20 @@ export const STEPS: TourStep[] = [
     enter: openAiProfileEdit,
   },
   {
+    id: 'ai-profile-preset',
+    surface: 'ai-profile',
+    route: '/ai',
+    target: '[data-tour="ai-profile-preset"]',
+    title: 'tour.aiProfilePresetTitle',
+    body: [
+      'tour.aiProfilePresetBody1',
+      'tour.aiProfilePresetBody2',
+    ],
+    enter: openAiProfileEdit,
+  },
+  {
     id: 'ai-profile-vision',
+    surface: 'ai-profile',
     route: '/ai',
     target: '[data-tour="ai-profile-vision"]',
     title: 'tour.aiProfileVisionTitle',
@@ -1050,6 +1290,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'ai-composer',
+    surface: 'ai-chat',
     route: '/ai',
     target: '[data-tour="ai-composer"]',
     title: 'tour.aiComposerTitle',
@@ -1065,7 +1306,41 @@ export const STEPS: TourStep[] = [
     },
   },
   {
+    id: 'ai-back',
+    surface: 'ai-chat',
+    route: '/ai',
+    target: '[data-tour="ai-back"]',
+    title: 'tour.aiBackTitle',
+    body: [
+      'tour.aiBackBody1',
+      'tour.aiBackBody2',
+    ],
+    skipIf: () => !hasAiSessions(),
+    enter: () => {
+      closeAiProfile();
+      openAiSession();
+    },
+  },
+  {
+    id: 'ai-writes-ledger',
+    surface: 'ai-chat',
+    route: '/ai',
+    target: '[data-tour="ai-writes-ledger"]',
+    title: 'tour.aiWritesLedgerTitle',
+    body: [
+      'tour.aiWritesLedgerBody1',
+      'tour.aiWritesLedgerBody2',
+    ],
+    callout: { tone: 'tip', text: 'tour.aiWritesLedgerCallout' },
+    skipIf: () => !hasAiSessions(),
+    enter: () => {
+      closeAiProfile();
+      openAiSession();
+    },
+  },
+  {
     id: 'ai-model',
+    surface: 'ai-chat',
     route: '/ai',
     target: '[data-tour="ai-model"]',
     title: 'tour.aiModelTitle',
@@ -1082,6 +1357,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'ai-file',
+    surface: 'ai-chat',
     route: '/ai',
     target: '[data-tour="ai-file"]',
     title: 'tour.aiFileTitle',
@@ -1098,6 +1374,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'ai-send',
+    surface: 'ai-chat',
     route: '/ai',
     target: '[data-tour="ai-send"]',
     title: 'tour.aiSendTitle',
@@ -1139,7 +1416,20 @@ export const STEPS: TourStep[] = [
     enter: closeSimConfig,
   },
   {
+    id: 'simulate-attach',
+    route: '/simulate',
+    target: '[data-tour="simulate-attach"]',
+    title: 'tour.simulateAttachTitle',
+    body: [
+      'tour.simulateAttachBody1',
+      'tour.simulateAttachBody2',
+    ],
+    callout: { tone: 'tip', text: 'tour.simulateAttachCallout' },
+    enter: closeSimConfig,
+  },
+  {
     id: 'sim-config-account',
+    surface: 'sim-config',
     route: '/simulate',
     target: '[data-tour="sim-config-account"]',
     title: 'tour.simConfigAccountTitle',
@@ -1151,6 +1441,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'sim-config-identity',
+    surface: 'sim-config',
     route: '/simulate',
     target: '[data-tour="sim-config-identity"]',
     title: 'tour.simConfigIdentityTitle',
@@ -1162,6 +1453,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'sim-config-event',
+    surface: 'sim-config',
     route: '/simulate',
     target: '[data-tour="sim-config-event"]',
     title: 'tour.simConfigEventTitle',
@@ -1170,6 +1462,18 @@ export const STEPS: TourStep[] = [
       'tour.simConfigEventBody2',
     ],
     callout: { tone: 'tip', text: 'tour.simConfigEventCallout' },
+    enter: openSimConfig,
+  },
+  {
+    id: 'sim-config-footer',
+    surface: 'sim-config',
+    route: '/simulate',
+    target: '[data-tour="sim-config-footer"]',
+    title: 'tour.simConfigFooterTitle',
+    body: [
+      'tour.simConfigFooterBody1',
+      'tour.simConfigFooterBody2',
+    ],
     enter: openSimConfig,
   },
   {
@@ -1248,9 +1552,8 @@ export const STEPS: TourStep[] = [
     id: 'logs-stream',
     route: '/logs',
     target: '[data-tour="logs-stream"]',
-    // 日志区是 flex-1，会一路撑到屏幕底部；不设上限的话高亮框比里面的日志行高出一大截，
-    // 看着像框错了地方。这里只从日志区顶部往下框一段，正好盖住最前面几行。
-    maxHeight: 240,
+    // 日志区本身就是从筛选栏下沿到工具栏上沿的完整可视区域；不截断高度，
+    // 让高亮框与整片日志视口对齐（之前 maxHeight:240 只框住顶部一条，看着像错位）。
     title: 'tour.logsStreamTitle',
     body: [
       'tour.logsStreamBody1',
@@ -1330,8 +1633,66 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
-    id: 'nav-settings',
+    id: 'nav-proxy-api',
     route: '/logs',
+    target: '[data-tour="nav-proxy-api"]',
+    sidebar: 'open',
+    // 用户在侧边栏里把它隐藏了：没有可高亮的入口，这一步整步跳过（编号不变）
+    skipIf: () => navEntryHidden('nav-proxy-api'),
+    title: 'tour.navProxyApiTitle',
+    body: [
+      'tour.navProxyApiBody1',
+      'tour.navProxyApiBody2',
+    ],
+  },
+  {
+    id: 'proxy-api',
+    route: '/proxy-api',
+    target: '[data-tour="proxy-api-search"]',
+    title: 'tour.proxyApiTitle',
+    body: [
+      'tour.proxyApiBody1',
+      'tour.proxyApiBody2',
+    ],
+  },
+  {
+    id: 'proxy-api-filter',
+    route: '/proxy-api',
+    target: '[data-tour="proxy-api-filter"]',
+    title: 'tour.proxyApiFilterTitle',
+    body: [
+      'tour.proxyApiFilterBody1',
+      'tour.proxyApiFilterBody2',
+    ],
+    skipIf: () => !hasVisibleAnchor('proxy-api-filter'),
+  },
+  {
+    id: 'proxy-api-list',
+    route: '/proxy-api',
+    target: '[data-tour="proxy-api-list"]',
+    maxHeight: 300,
+    title: 'tour.proxyApiListTitle',
+    body: [
+      'tour.proxyApiListBody1',
+      'tour.proxyApiListBody2',
+    ],
+  },
+  {
+    id: 'proxy-api-detail',
+    surface: 'proxy-detail',
+    route: '/proxy-api',
+    target: '[data-tour="proxy-api-detail"]',
+    cardWidth: 280,
+    title: 'tour.proxyApiDetailTitle',
+    body: [
+      'tour.proxyApiDetailBody1',
+      'tour.proxyApiDetailBody2',
+    ],
+    enter: openProxyDetail,
+  },
+  {
+    id: 'nav-settings',
+    route: '/proxy-api',
     target: '[data-tour="nav-settings"]',
     sidebar: 'open',
     // 用户在侧边栏里把它隐藏了：没有可高亮的入口，这一步整步跳过（编号不变）
@@ -1453,6 +1814,16 @@ export const STEPS: TourStep[] = [
     skipIf: () => settingsWidgetHidden('settings.logToFile') || !hasVisibleAnchor('settings-log-file'),
   },
   {
+    id: 'settings-login-guard',
+    route: '/settings',
+    target: '[data-tour="settings-login-guard"]',
+    title: 'tour.settingsLoginGuardTitle',
+    skipIf: () => settingsWidgetHidden('settings.loginGuard') || !hasVisibleAnchor('settings-login-guard'),
+    body: [
+      'tour.settingsLoginGuardBody1',
+    ],
+  },
+  {
     id: 'settings-title',
     route: '/settings',
     target: '[data-tour="settings-title"]',
@@ -1511,6 +1882,28 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
+    id: 'ap-bgFit',
+    route: '/settings',
+    target: '[data-tour="ap-bg-fit"]',
+    title: 'tour.apBgFitTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
+    body: [
+      'tour.apBgFitBody1',
+      'tour.apBgFitBody2',
+    ],
+  },
+  {
+    id: 'ap-bgTune',
+    route: '/settings',
+    target: '[data-tour="ap-bg-tune"]',
+    title: 'tour.apBgTuneTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
+    body: [
+      'tour.apBgTuneBody1',
+      'tour.apBgTuneBody2',
+    ],
+  },
+  {
     id: 'ap-uiSpeed',
     route: '/settings',
     target: '[data-tour="ap-row-uiSpeed"]',
@@ -1562,6 +1955,17 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
+    id: 'ap-cardShadow',
+    route: '/settings',
+    target: '[data-tour="ap-row-cardShadow"]',
+    title: 'tour.apCardShadowTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
+    body: [
+      'tour.apCardShadowBody1',
+      'tour.apCardShadowBody2',
+    ],
+  },
+  {
     id: 'ap-backgroundBlur',
     route: '/settings',
     target: '[data-tour="ap-row-backgroundBlur"]',
@@ -1570,6 +1974,36 @@ export const STEPS: TourStep[] = [
     body: [
       'tour.apBackgroundBlurBody1',
       'tour.apBackgroundBlurBody2',
+    ],
+  },
+  {
+    id: 'ap-pluginBgOpacity',
+    route: '/settings',
+    target: '[data-tour="ap-row-pluginBgOpacity"]',
+    title: 'tour.apPluginBgOpacityTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
+    body: [
+      'tour.apPluginBgOpacityBody1',
+    ],
+  },
+  {
+    id: 'ap-pluginBgShadeOpacity',
+    route: '/settings',
+    target: '[data-tour="ap-row-pluginBgShadeOpacity"]',
+    title: 'tour.apPluginBgShadeOpacityTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
+    body: [
+      'tour.apPluginBgShadeOpacityBody1',
+    ],
+  },
+  {
+    id: 'ap-pluginBgBlur',
+    route: '/settings',
+    target: '[data-tour="ap-row-pluginBgBlur"]',
+    title: 'tour.apPluginBgBlurTitle',
+    skipIf: () => settingsWidgetHidden('settings.appearance'),
+    body: [
+      'tour.apPluginBgBlurBody1',
     ],
   },
   {
@@ -1607,6 +2041,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'color-panel',
+    surface: 'color-picker',
     route: '/settings',
     target: '[data-tour="color-panel"]',
     title: 'tour.colorPanelTitle',
@@ -1619,6 +2054,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'color-gradient',
+    surface: 'color-picker',
     route: '/settings',
     target: '[data-tour="color-panel"]',
     title: 'tour.colorGradientTitle',
@@ -1691,6 +2127,27 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
+    id: 'bg-preset-toggle',
+    route: '/settings',
+    target: '[data-tour="bg-preset-toggle"]',
+    title: 'tour.bgPresetToggleTitle',
+    skipIf: () => settingsWidgetHidden('settings.backgroundPreset') || !hasVisibleAnchor('bg-preset-toggle'),
+    body: [
+      'tour.bgPresetToggleBody1',
+      'tour.bgPresetToggleBody2',
+    ],
+  },
+  {
+    id: 'settings-resource',
+    route: '/settings',
+    target: '[data-tour="settings-resource"]',
+    title: 'tour.settingsResourceTitle',
+    skipIf: () => settingsWidgetHidden('settings.resourceWebsite'),
+    body: [
+      'tour.settingsResourceBody1',
+    ],
+  },
+  {
     id: 'settings-store-origin',
     route: '/settings',
     target: '[data-tour="settings-store-origin"]',
@@ -1702,16 +2159,6 @@ export const STEPS: TourStep[] = [
     ],
     callout: { tone: 'warn', text: 'tour.settingsStoreOriginCallout' },
     enter: closeColorDialog,
-  },
-  {
-    id: 'settings-resource',
-    route: '/settings',
-    target: '[data-tour="settings-resource"]',
-    title: 'tour.settingsResourceTitle',
-    skipIf: () => settingsWidgetHidden('settings.resourceWebsite'),
-    body: [
-      'tour.settingsResourceBody1',
-    ],
   },
   {
     id: 'settings-github',
@@ -1734,16 +2181,6 @@ export const STEPS: TourStep[] = [
     ],
   },
   {
-    id: 'settings-login-guard',
-    route: '/settings',
-    target: '[data-tour="settings-login-guard"]',
-    title: 'tour.settingsLoginGuardTitle',
-    skipIf: () => settingsWidgetHidden('settings.loginGuard'),
-    body: [
-      'tour.settingsLoginGuardBody1',
-    ],
-  },
-  {
     id: 'update-center',
     route: '/settings',
     target: '[data-tour="update-center"]',
@@ -1757,6 +2194,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'uc-header',
+    surface: 'update-center',
     route: '/settings',
     sidebar: 'open',
     target: '[data-tour="uc-header"]',
@@ -1769,6 +2207,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'uc-actions',
+    surface: 'update-center',
     route: '/settings',
     sidebar: 'open',
     target: '[data-tour="uc-actions"]',
@@ -1781,6 +2220,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'uc-version',
+    surface: 'update-center',
     route: '/settings',
     sidebar: 'open',
     target: '[data-tour="uc-version"]',
@@ -1792,6 +2232,7 @@ export const STEPS: TourStep[] = [
   },
   {
     id: 'uc-mirror',
+    surface: 'update-center',
     route: '/settings',
     sidebar: 'open',
     target: '[data-tour="uc-mirror"]',
