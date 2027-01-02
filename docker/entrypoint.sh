@@ -9,19 +9,11 @@ cd /app
 # 首次启动时目录可能不存在；挂载为空卷时也确保存在。
 mkdir -p data log plugins plugins_two config
 
-# 应用内「一键更新」在套用更新后会以退出码 86 请求重启；
-# 容器里照便携版的逻辑循环一次，避免进程直接退出。
-while :; do
-  set +e
-  node packages/server/main.mjs
-  status=$?
-  set -e
-  if [ "$status" = "86" ]; then
-    echo "[kakake] 应用暂存的在线更新..."
-    if [ -f scripts/apply-update.mjs ]; then
-      node scripts/apply-update.mjs || true
-    fi
-    continue
-  fi
-  exit "$status"
-done
+# 标记运行形态：launch-mode.ts 据此识别为 docker 版并关闭应用内在线更新
+# （镜像里没有 bootstrap / 便携 runtime，不标记会被误判成源码版）。
+export KAKAKE_DOCKER=1
+
+# 直接 exec，让 node 成为 PID 1（带 --init 时为 init 的直接子进程）：
+# - docker stop / restart 的 SIGTERM 能送达 node，触发优雅清理与插件 plugin_cleanup；
+# - Docker 版的升级方式是拉新镜像重建容器，不在这里做退出码 86 的应用内更新循环。
+exec node packages/server/main.mjs

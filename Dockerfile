@@ -50,6 +50,7 @@ LABEL org.opencontainers.image.title="kakake" \
 
 ENV NODE_ENV=production \
     KAKAKE_DATA_ROOT=/app \
+    KAKAKE_DOCKER=1 \
     KAKAKE_NPM_REGISTRY=https://registry.npmjs.org \
     SHARP_RANGE=${SHARP_RANGE}
 
@@ -58,8 +59,9 @@ COPY --from=build /app/packages/server ./packages/server
 COPY --from=build /app/packages/web/dist ./packages/web/dist
 COPY --from=build /app/packages/web/package.json ./packages/web/package.json
 COPY --from=build /app/使用教程 ./使用教程
+# AI 知识源的公开部分（README）；更新记录/ 是维护者本地记忆目录，不随仓库发布，也不进镜像
+COPY README.md README.en-US.md ./
 COPY package.json ./
-COPY scripts/apply-update.mjs ./scripts/apply-update.mjs
 COPY docker/entrypoint.sh /usr/local/bin/kakake-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/kakake-entrypoint.sh \

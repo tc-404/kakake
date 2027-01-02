@@ -10,6 +10,8 @@ services:
         SHARP_RANGE: ^0.35.5
     # 不写死 container_name，避免与 docker run --name kakake 或其它 compose 项目冲突
     restart: unless-stopped
+    # 由 tini 当 PID 1：转发 SIGTERM 给 node 并回收插件派生的孤儿进程
+    init: true
     # 自动发布 Web 控制台端口：宿主机 KAKAKE_HOST_PORT（默认 8787）→ 容器 8787
     ports:
       - "${KAKAKE_HOST_PORT:-8787}:8787"

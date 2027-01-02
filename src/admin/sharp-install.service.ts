@@ -574,7 +574,8 @@ export async function getSharpEnvView(mirrorId?: string | null): Promise<SharpEn
   const platformPackages = installedPlatformPackages(installDir);
   const registry = resolveNpmRegistry(mirrorId);
 
-  const canInstall = npm.available && job?.phase !== 'running';
+  // 桌面 exe 与 Docker 镜像都已内置 sharp：不允许在控制台往容器层 / exe 目录里再装一份。
+  const canInstall = edition !== 'docker' && npm.available && job?.phase !== 'running';
   let note = '';
   if (edition === 'desktop') {
     // 单文件 exe 已内置 sharp：这里不再引导用户装系统 npm（普通用户机器上没有，
@@ -582,6 +583,11 @@ export async function getSharpEnvView(mirrorId?: string | null): Promise<SharpEn
     note = probe.ok
       ? '桌面版已内置图片引擎，无需安装，也不需要系统 Node 或 npm。'
       : '内置图片引擎加载失败；请到 GitHub 重新下载最新版 exe 覆盖当前文件。';
+  } else if (edition === 'docker') {
+    // Docker 镜像已预置 sharp：手动再装一份只会落进容器层，重建容器就丢。
+    note = probe.ok
+      ? 'Docker 版已内置图片引擎，无需安装。'
+      : '内置图片引擎加载失败；请拉取最新镜像并重建容器。';
   } else if (!npm.available) {
     note = edition === 'portable'
       ? '便携版内置的 Node 不带 npm，无法在控制台安装；请改用带 npm 的 Node 环境执行 npm install。'
@@ -698,6 +704,10 @@ export async function startSharpInstall(mirrorId?: string | null): Promise<{ ok:
   // 桌面 exe 的 sharp 随 exe 一起发布；没有系统 npm 可装，也不该让用户去装。
   if (detectEdition() === 'desktop') {
     return { ok: false, message: '桌面版已内置图片引擎，无需安装；若引擎不可用请重新下载最新版 exe。' };
+  }
+  // Docker 镜像已预置 sharp；手动安装只会落进容器层，重建容器即丢。
+  if (detectEdition() === 'docker') {
+    return { ok: false, message: 'Docker 版已内置图片引擎，无需安装；若引擎不可用请拉取最新镜像并重建容器。' };
   }
   if (job?.phase === 'running' || running) return { ok: false, message: '已有安装任务进行中' };
 

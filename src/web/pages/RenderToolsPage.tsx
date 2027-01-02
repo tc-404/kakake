@@ -173,8 +173,8 @@ function SharpCard() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
-        {/* Android 纯 JS 引擎 / Windows exe 内置 sharp：都不需要 npm 安装 */}
-        {env?.vips !== 'pure-js' && env?.edition !== 'desktop' ? (
+        {/* Android 纯 JS 引擎 / Windows exe 与 Docker 镜像内置 sharp：都不需要 npm 安装 */}
+        {env?.vips !== 'pure-js' && env?.edition !== 'desktop' && env?.edition !== 'docker' ? (
           <>
             <Button size="sm" disabled={!env?.canInstall || starting || running} onClick={install}>
               {starting || running
@@ -195,10 +195,10 @@ function SharpCard() {
             </Button>
           </>
         ) : null}
-        {env?.edition === 'desktop' ? (
+        {env?.edition === 'desktop' || env?.edition === 'docker' ? (
           <span className="text-[11px] text-slate-500">{t('render.sharp.exeBuiltin')}</span>
         ) : null}
-        {!env?.canInstall && env?.note && env?.vips !== 'pure-js' && env?.edition !== 'desktop' ? (
+        {!env?.canInstall && env?.note && env?.vips !== 'pure-js' && env?.edition !== 'desktop' && env?.edition !== 'docker' ? (
           <span className="text-[11px] text-slate-500">{env.note}</span>
         ) : null}
         {env?.loadable ? (

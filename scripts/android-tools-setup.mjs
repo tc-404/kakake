@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { LIBNODE_APK_URL, LIBNODE_APK_SHA256, LIBNODE_SO_SHA256, sha256File } from './android-pins.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // MK15 根目录 = kakake/ 的上一级；工具链固定放在 MK15/Android-build-tools
@@ -31,9 +32,8 @@ const JDK_VERSION = '17.0.13+11';
 const JDK_URL = `https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.13%2B11/OpenJDK17U-jdk_x64_windows_hotspot_17.0.13_11.zip`;
 const CMDLINE_URL = 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip';
 const NODE_VERSION = '24.22.1';
-// AtFlun 的预编译包只到 24.19.0，达不到 24.22.1。这里从 DSH-Android 的公开
-// release APK 里取 arm64 的 libnode.so（内含 v24.22.1），头文件用 Node 官方包。
-const LIBNODE_APK_URL = 'https://github.com/jackwener/DSH-Android/releases/download/v0.3.7/DSH-Android-v0.3.7-arm64.apk';
+// DSH-Android 公开 release APK 里的 arm64 libnode.so（内含 v24.22.1）；
+// 头文件用 Node 官方包。固定哈希见 android-pins.mjs，下载后必须校验。
 const NODE_HEADERS_URL = `https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-headers.tar.gz`;
 
 // Android SDK 许可证 hash：从本机已接受过的 licenses/ 目录抄录。
@@ -147,13 +147,25 @@ function installLibnode() {
   const toolInclude = path.join(libRoot, 'include', 'node');
   const marker = path.join(libRoot, 'version.txt');
   const versionOk = fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() === NODE_VERSION;
-  if (versionOk && fs.existsSync(toolSo) && fs.statSync(toolSo).size > 1_000_000 && fs.existsSync(toolInclude)) {
+  // 已就位也必须哈希吻合才算数；不吻合（旧缓存/被替换）就重新从已校验 APK 提取
+  const soOk = fs.existsSync(toolSo) && sha256File(toolSo) === LIBNODE_SO_SHA256;
+  if (versionOk && soOk && fs.existsSync(toolInclude)) {
     log(`libnode.so / headers ${NODE_VERSION} 已在工具链目录就位`);
     return;
   }
 
   const apk = path.join(CACHE, 'DSH-Android-v0.3.7-arm64.apk');
+  // 固定 SHA-256：与上游 Release 资产 digest 一致，缓存命中也要复验；不符删掉重下一次
+  if (fs.existsSync(apk) && sha256File(apk) !== LIBNODE_APK_SHA256) {
+    log('缓存的 libnode 来源 APK 哈希不符，删除后重新下载');
+    fs.rmSync(apk, { force: true });
+  }
   download(LIBNODE_APK_URL, apk);
+  if (sha256File(apk) !== LIBNODE_APK_SHA256) {
+    fs.rmSync(apk, { force: true });
+    fail(`libnode 来源 APK 的 SHA-256 与固定值不符（可能上游资产被替换或下载被篡改）：${LIBNODE_APK_URL}`);
+  }
+  log('libnode 来源 APK SHA-256 校验通过');
   // Expand-Archive 不认 .apk 后缀，复制成 .zip 再解
   const apkZip = path.join(CACHE, 'DSH-Android-v0.3.7.zip');
   fs.copyFileSync(apk, apkZip);
@@ -185,6 +197,11 @@ function installLibnode() {
   mkdirp(toolInclude);
   fs.copyFileSync(srcSo, toolSo);
   fs.cpSync(srcInclude, toolInclude, { recursive: true, force: true });
+  // 来源 APK 已通过固定哈希校验；这里再核对解出的 .so 是否与预期一致，
+  // 不一致只告警不阻断（以防未来换版本时忘记更新 LIBNODE_SO_SHA256）
+  if (sha256File(toolSo) !== LIBNODE_SO_SHA256) {
+    log('提示：解压出的 libnode.so 哈希与预期常量不同（APK 本身已校验通过，继续使用）');
+  }
   fs.writeFileSync(marker, `${NODE_VERSION}\n`);
   log(`libnode.so (Node ${NODE_VERSION}) → ${toolSo}`);
   log(`headers → ${toolInclude}`);

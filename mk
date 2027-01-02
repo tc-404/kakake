@@ -10,6 +10,7 @@ MK_ORIG_ARGS=("$@")
 # 2.24.0：咔咔珂安装新增 [3] Docker 版（GHCR 镜像，内置 Node 24 + sharp），并兼容启动/停止/状态/登录信息/卸载
 # 2.24.1：咔咔珂 Docker 版支持 KAKAKE_INITIAL_PASSWORD 指定首次初始密码（已有数据卷时由服务端忽略）
 # 2.24.2：咔咔珂 Docker 版透传 KAKAKE_TRUSTED_PROXIES，反代部署可按真实客户端 IP 限速/封禁
+# 2.24.3：咔咔珂 Docker 版加 --init（SIGTERM 能送达 node、回收孤儿进程），并适配 rootless Docker（跳过 chown、容器以映射 root 运行）
 # 2.23.12：修正 NRM 后台 worker 在 set -e 下失败退出码丢失的问题，安装结果可靠写回日志
 # 2.23.11：咔咔珂 / NotRainMeow / SnowLuma 虚拟屏与桥接全部接入独立会话 + PID 归属校验，按进程组收尾
 # 2.23.10：NapCat / SnowLuma 的 QQ 实例打标记隔离，停止服务不再互相误杀；systemd unit 修正引号与停止语义
@@ -35,7 +36,7 @@ MK_ORIG_ARGS=("$@")
 # 2.20.2：主菜单按应用/环境/检测/维护分组并补齐编号宽度；支持 mk <序号> 直达子菜单
 # 2.20.1：镜像测速结果改为原地回写到列表对应行，不再在下方新开一张结果表
 # 2.20.0：新增主菜单 [14] NotRainMeow 操作（原生 zip / Docker），并让更新流程继续以本常量为准
-readonly MK_VERSION="2.24.2"
+readonly MK_VERSION="2.24.3"
 
 # ==================== 运行平台 ====================
 # Termux 里没有 root、没有 systemd，/usr/local 与 /var/log 都不可写，
@@ -8559,6 +8560,14 @@ kakake_docker_engine_installed() {
     command -v docker >/dev/null 2>&1
 }
 
+# 是否为 rootless Docker：容器内 uid 0 映射到当前宿主用户，uid 1000 映射到宿主 subuid，
+# bind mount 的宿主目录（属主是当前用户）在容器里显示为 root 所有，node(1000) 写不进。
+kakake_docker_rootless() {
+    local opts=""
+    opts="$(docker info --format '{{.SecurityOptions}}' 2>/dev/null || true)"
+    [[ "$opts" == *rootless* ]]
+}
+
 kakake_docker_exists() {
     kakake_docker_engine_installed || return 1
     docker inspect "$KAKAKE_DOCKER_NAME" >/dev/null 2>&1
@@ -8660,14 +8669,21 @@ kakake_docker_migrate_data_to_host() {
 # 端口两头保持一致：config.json 是共享挂载的，容器内就监听同一个 port。
 kakake_docker_run_container() {
     local home="$1" image="$2" name="$3" port="$4"
-    local -a extra_env=()
+    local -a extra_env=() extra_run=()
     if [[ -n "${KAKAKE_INITIAL_PASSWORD:-}" ]]; then
         extra_env=(-e "KAKAKE_INITIAL_PASSWORD=${KAKAKE_INITIAL_PASSWORD}")
     fi
     if [[ -n "${KAKAKE_TRUSTED_PROXIES:-}" ]]; then
         extra_env+=(-e "KAKAKE_TRUSTED_PROXIES=${KAKAKE_TRUSTED_PROXIES}")
     fi
+    # rootless Docker：bind mount 的宿主目录在容器里归 root（映射到宿主当前用户），
+    # 用 --user 0:0 运行才能写进数据目录；rootless 下容器 root 仍受 user namespace 约束。
+    if kakake_docker_rootless; then
+        extra_run+=(--user "0:0")
+    fi
+    # --init：tini 当 PID 1，转发 SIGTERM 给 node 并回收插件派生的孤儿进程
     docker run -d \
+        --init \
         --name "$name" \
         --restart unless-stopped \
         --label "mk.kakake=1" \
@@ -8680,6 +8696,7 @@ kakake_docker_run_container() {
         -v "${home}/plugins_two:/app/plugins_two" \
         -v "${home}/config:/app/config" \
         -v "${home}/log:/app/log" \
+        ${extra_run[@]+"${extra_run[@]}"} \
         ${extra_env[@]+"${extra_env[@]}"} \
         "$image" >/dev/null
 }
@@ -10953,10 +10970,16 @@ kakake_do_install_docker() {
             return 1
         fi
     fi
-    # 容器内以 node(1000:1000) 运行，bind mount 目录需要对应属主
-    chown -R 1000:1000 "$KAKAKE_HOME/data" "$KAKAKE_HOME/plugins" "$KAKAKE_HOME/plugins_two" \
-        "$KAKAKE_HOME/config" "$KAKAKE_HOME/log" 2>/dev/null \
-        || warn "设置数据目录属主为 1000:1000 失败，容器内 node 用户可能写不进数据目录 喵"
+    # 容器内以 node(1000:1000) 运行，bind mount 目录需要对应属主。
+    # rootless Docker 下容器内 uid 1000 映射到宿主 subuid，chown 到 1000 反而写不进；
+    # 这种情况跳过 chown，容器改以 --user 0:0 运行（见 kakake_docker_run_container）。
+    if kakake_docker_rootless; then
+        info "检测到 rootless Docker：跳过 chown，容器将以映射到当前用户的 root 运行 喵"
+    else
+        chown -R 1000:1000 "$KAKAKE_HOME/data" "$KAKAKE_HOME/plugins" "$KAKAKE_HOME/plugins_two" \
+            "$KAKAKE_HOME/config" "$KAKAKE_HOME/log" 2>/dev/null \
+            || warn "设置数据目录属主为 1000:1000 失败，容器内 node 用户可能写不进数据目录 喵"
+    fi
 
     port="$(kakake_get_admin_port)"
     : > "$KAKAKE_INSTALL_LOG"

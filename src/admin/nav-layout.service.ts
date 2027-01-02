@@ -119,6 +119,8 @@ export const SETTINGS_WIDGET_IDS: readonly string[] = [
   'settings.multiThread',
   'settings.customMirrors',
   'settings.testFeature',
+  'settings.androidZone',
+  'settings.androidStealth',
   'settings.maintenanceReport',
 ];
 

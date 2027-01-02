@@ -447,6 +447,15 @@ export function banGate() {
       next();
       return;
     }
+    // Android 版是本机独占：Node 直接跑在 App 进程里、页面由内置 WebView 从 127.0.0.1 加载，
+    // 不存在"外部来源爆破登录"的场景（authMiddleware 本身也整体旁路）。这里若仍按来源封禁，
+    // 一旦限速状态被触发（例如旧版本遗留配置、插件请求打错密钥、同机其它程序请求），
+    // 非 API 页面就会被 denyBanned 返回 404 纯文本 "Not Found" —— WebView 全白屏一行字，
+    // 且重启/清缓存/重装都未必能恢复。与 authMiddleware 保持一致：Android 直接放行。
+    if (process.platform === 'android') {
+      next();
+      return;
+    }
     const from = clientAddressOf(req);
     if (isBannedSource(from, req.headers)) {
       logBanOnce(from);

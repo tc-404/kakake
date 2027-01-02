@@ -38,7 +38,7 @@ Windows 可直接双击 `start.bat`；`start.bat force` 强制重建 Web 控制�
 
 ### Docker 部署
 
-服务端镜像为 `ghcr.io/tc-404/kakake`（`linux/amd64`），内置 Node 24 与 sharp，仅包含服务端与 Web 控制台（不含桌面 EXE / Android APK）。首次启动会自动创建数据目录，容器内默认监听 `0.0.0.0:8787`。
+服务端镜像为 `ghcr.io/tc-404/kakake`（`linux/amd64` / `linux/arm64`），内置 Node 24 与 sharp，仅包含服务端与 Web 控制台（不含桌面 EXE / Android APK）。首次启动会自动创建数据目录，容器内默认监听 `0.0.0.0:8787`。Docker 版在控制台内不提供应用内在线更新，升级方式见下方[更新](#更新)：拉取新镜像并重建容器。
 
 直接拉取运行（数据保存在 Docker 命名卷）：
 
@@ -133,6 +133,8 @@ Docker 版可选环境变量：
 
 **mk Docker 版的数据说明**：重装或升级 Docker 版会用新镜像重建容器，数据目录保持不变，业务数据不会丢失。如果现有容器是手工 `docker run` / compose 创建的命名卷容器或挂载在其他目录，mk 会先把旧容器中的数据迁移到安装目录，再切换新容器（旧卷作为备份保留）。卸载默认只删除容器并保留数据目录，只有第二次确认选择删除时才会清理数据。
 
+**rootless Docker**：mk 会检测 rootless Docker 并跳过把数据目录 `chown` 到 1000:1000，改为以 `--user 0:0`（容器内 root 映射到当前宿主用户）运行容器，避免容器内 `node` 写不进 bind mount 的宿主目录。容器同时带 `--init`，由 tini 转发 `SIGTERM` 并回收插件派生的孤儿进程；`docker stop` / `docker restart` 会让服务端走完整优雅清理。
+
 没有使用 mk 时，`kakake` 命令自带「服务管理 / 开机自启」独立方案；已经使用 mk 时，建议统一用 mk 的菜单，两套自启不要同时开启。`kakake` 的开机自启只管理咔咔珂自身的 `kakake.service`（Linux）或 Termux:Boot 脚本，适用于源码版和便携版，关闭时会同时停止当前服务。
 
 ## 配置与数据
@@ -155,7 +157,7 @@ Docker 部署时，上述目录位于容器内 `/app/` 下的同名挂载卷（�
 
 ## 更新
 
-源码版和便携版支持应用内更新；Linux 安装也可用 `kakake.sh --update`。单文件 EXE 和 Android APK 需下载新版覆盖安装；Docker 版拉取新镜像并重建容器即可，mk 用户可在咔咔珂菜单 `[2]` 中重新选择 Docker 版。更新会保留 `data/`、`log/`、`plugins/`、`plugins_two/`（Docker 版保留对应的挂载卷或宿主目录）。
+源码版和便携版支持应用内更新；Linux 安装也可用 `kakake.sh --update`。单文件 EXE 和 Android APK 需下载新版覆盖安装；Docker 版不支持应用内在线更新（控制台只提示新版本），需在宿主机拉取新镜像并重建容器即可，mk 用户可在咔咔珂菜单 `[2]` 中重新选择 Docker 版。更新会保留 `data/`、`log/`、`plugins/`、`plugins_two/`（Docker 版保留对应的挂载卷或宿主目录）。
 
 ## 连接
 

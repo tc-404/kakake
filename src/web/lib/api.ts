@@ -288,7 +288,7 @@ export type UpdateInstallJob = {  phase: 'idle' | 'resolving' | 'downloading' | 
 export type UpdateInstallState = {
   ok: boolean;
   currentVersion: string;
-  edition: 'source' | 'portable' | 'desktop';
+  edition: 'source' | 'portable' | 'desktop' | 'docker';
   platform: 'win' | 'linux' | 'other';
   /** 当前启动方式是否支持网页触发的自动重启 */
   canRestart: boolean;
@@ -298,7 +298,7 @@ export type UpdateInstallState = {
   launchNote: string;
   inflight: boolean;
   job: UpdateInstallJob | null;
-  pending: { tag: string; version: string; edition: 'source' | 'portable' | 'desktop'; format?: string; publicPath?: string } | null;
+  pending: { tag: string; version: string; edition: 'source' | 'portable' | 'desktop' | 'docker'; format?: string; publicPath?: string } | null;
   /** Android APK 已复制到公共下载目录的绝对路径 */
   apkPath?: string;
   /** 无签名、已下载完成等待用户确认的包；确认后直接复用，不会重新下载 */
@@ -340,7 +340,7 @@ export type SharpEnvState = {
   installDir: string;
   /** 当前实际用的那一份在哪（共享目录 / 项目内置副本 / null） */
   loadedDir: string | null;
-  edition: 'source' | 'portable' | 'desktop';
+  edition: 'source' | 'portable' | 'desktop' | 'docker';
   platform: 'win' | 'linux' | 'other';
   arch: string;
   nodeVersion: string;

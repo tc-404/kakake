@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { LIBNODE_SO_SHA256, sha256File } from './android-pins.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MK15 = path.dirname(ROOT);
@@ -107,6 +108,7 @@ function libnodeOk() {
   } catch { /* 旧工具链没有版本标记，视为不合格，让安装器升级 */ }
   return versionOk
     && fileMin(path.join(LIBNODE, 'arm64-v8a', 'libnode.so'), 1_000_000)
+    && sha256File(path.join(LIBNODE, 'arm64-v8a', 'libnode.so')) === LIBNODE_SO_SHA256
     && dirHas(path.join(LIBNODE, 'include', 'node'));
 }
 
@@ -159,7 +161,12 @@ function generateKeystore() {
   if (r.error || r.status !== 0) fail('keystore 生成失败');
   // 生成后立即留一份备份，后续修补可恢复同一签名身份
   try { fs.copyFileSync(KEYSTORE, path.join(CACHE, 'keystore-backup.jks')); } catch { /* 备份失败不影响本次 */ }
+  // 留给 android-build.mjs 的标记：本次打包用的是全新签名身份，收尾时要醒目警告
+  try { fs.writeFileSync(path.join(path.dirname(KEYSTORE), '.freshly-generated'), new Date().toISOString()); } catch { /* 标记失败不影响打包 */ }
   log(`keystore 已生成：${KEYSTORE}`);
+  log('⚠ 注意：这是全新的签名密钥，与线上正式版不是同一身份。');
+  log('  用它可以正常打包自用/测试，但签名出的 APK 无法覆盖安装到已装正式版的设备（只能卸载重装）；');
+  log('  要发布正式版请用线上那份 Android_kakake-release.jks（并保持 keystore-backup.jks 的离线备份）。');
 }
 
 function main() {
@@ -179,9 +186,16 @@ function main() {
     Gradle: gradleOk(),
     keystore: keystoreOk(),
   };
+  // 只打一次逐项状态；修补完只在结尾给一句结论，避免同一份清单刷两遍
   for (const [name, ok] of Object.entries(before)) {
-    log(`${name}：${ok ? '完整' : '缺失/不完整'}`);
+    log(`  ${ok ? '正常' : '需要修补'}  ${name}`);
   }
+  const missingBefore = Object.entries(before).filter(([, ok]) => !ok).map(([name]) => name);
+  if (missingBefore.length === 0) {
+    log('工具链全部校验通过（5/5），可以打包');
+    return;
+  }
+  log(`需要修补的项目：${missingBefore.join('、')}`);
 
   // 1) JDK / SDK / libnode 由同一个安装器负责，它是幂等的（已装好的会跳过）
   if (!before.JDK || !before['Android SDK'] || !before['libnode.so']) {
@@ -213,10 +227,7 @@ function main() {
   const broken = Object.entries(after).filter(([, ok]) => !ok).map(([name]) => name);
   if (broken.length) fail(`修补后仍不完整：${broken.join('、')}`);
 
-  log('工具链全部校验通过，可以打包');
-  for (const [name, ok] of Object.entries(after)) {
-    log(`  ${ok ? '[OK]' : '[FAIL]'} ${name}`);
-  }
+  log('工具链已修补并全部校验通过，可以打包');
 }
 
 try {

@@ -63,6 +63,76 @@ class Android_RuntimeBridge(
     }
 
     /** 只清应用缓存，绝不碰 /storage/emulated/0/kakake（用户数据独立软链在那里） */
+    /**
+     * 悬浮窗保活状态（JSON）：{"enabled":是否勾选,"granted":是否已授予悬浮窗权限}。
+     * 设置页开关按它渲染；granted 为 false 时开关显示为关。
+     */
+    @JavascriptInterface
+    fun floatingBallState(): String {
+        val ctx = activity.applicationContext
+        return try {
+            org.json.JSONObject()
+                .put("enabled", Android_FloatingBall.isEnabled(ctx))
+                .put("stealth", Android_FloatingBall.isStealthEnabled(ctx))
+                .put("granted", Android_FloatingBall.hasPermission(ctx))
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "读取悬浮窗状态失败", e)
+            "{\"enabled\":false,\"stealth\":false,\"granted\":false}"
+        }
+    }
+
+    /**
+     * 开关悬浮窗保活：返回 "OK" / "NEED_PERMISSION" / "ERROR: …"。
+     * 未授权时不落盘、不改状态，由网页提示并调用 openOverlaySettings() 引导授权。
+     */
+    @JavascriptInterface
+    fun setFloatingBall(enabled: Boolean): String {
+        val ctx = activity.applicationContext
+        if (enabled && !Android_FloatingBall.hasPermission(ctx)) {
+            Android_FloatingBall.markPending(ctx, "ball")
+            return "NEED_PERMISSION"
+        }
+        if (!enabled) Android_FloatingBall.clearPending(ctx)
+        return if (Android_FloatingBall.setEnabled(ctx, enabled)) "OK" else "ERROR: 无法保存悬浮窗设置"
+    }
+
+    /**
+     * 开关隐形悬浮窗保活（1×1 透明、不可触摸）：返回 "OK" / "NEED_PERMISSION" / "ERROR: …"。
+     * 与悬浮球共用「显示在其他应用上层」权限。
+     */
+    @JavascriptInterface
+    fun setStealthOverlay(enabled: Boolean): String {
+        val ctx = activity.applicationContext
+        if (enabled && !Android_FloatingBall.hasPermission(ctx)) {
+            Android_FloatingBall.markPending(ctx, "stealth")
+            return "NEED_PERMISSION"
+        }
+        if (!enabled) Android_FloatingBall.clearPending(ctx)
+        return if (Android_FloatingBall.setStealthEnabled(ctx, enabled)) "OK" else "ERROR: 无法保存悬浮窗设置"
+    }
+
+    /**
+     * 打开系统「显示在其他应用上层」授权页。
+     * 在 JS 桥线程里不能阻塞等结果，因此用 post 到主线程发起；打不开时用原生 Toast 明确告知，
+     * 避免网页只弹一句提示却什么都没发生。
+     */
+    @JavascriptInterface
+    fun openOverlaySettings(): String {
+        val ctx = activity.applicationContext
+        webView.post {
+            val ok = Android_FloatingBall.openPermissionSettings(activity)
+            if (!ok) {
+                Toast.makeText(
+                    ctx,
+                    "无法打开系统授权页，请手动前往：系统设置 → 应用 → 显示在其他应用上层 → ${Android_Brand.title()}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        return "OK"
+    }
+
     private fun androidClearAppCache() {
         try {
             listOfNotNull(activity.cacheDir, activity.codeCacheDir, activity.externalCacheDir)

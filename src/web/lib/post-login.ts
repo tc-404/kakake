@@ -1,5 +1,12 @@
 import { api } from './api';
 
+/**
+ * Android APK 没有登录/设密页面（路由在 App.tsx 里按这个开关不注册）：
+ * 服务端若因凭据文件被重建而返回 needsPasswordSetup=true，继续跳 /setup-password
+ * 只会命中通配路由再弹回 /，形成无限重定向。这一端也兜一层。
+ */
+const ANDROID_NO_LOGIN = import.meta.env.VITE_KAKAKE_ANDROID_NO_LOGIN === true;
+
 export type PostLoginTarget = '/announcement' | '/setup-password' | '/';
 export const SETUP_PASSWORD_ROUTE: PostLoginTarget = '/setup-password';
 
@@ -22,6 +29,6 @@ export async function resolvePostLoginTarget(): Promise<PostLoginTarget> {
   }
 
   if (!agreed) return '/announcement';
-  if (auth.needsPasswordSetup) return '/setup-password';
+  if (auth.needsPasswordSetup && !ANDROID_NO_LOGIN) return '/setup-password';
   return '/';
 }

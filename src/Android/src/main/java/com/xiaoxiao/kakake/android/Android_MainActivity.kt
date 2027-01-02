@@ -69,6 +69,9 @@ class Android_MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // 软件启动即处于前台：先登记，避免保活服务启动时把悬浮球闪现在自己界面上
+        Android_FloatingBall.setAppInForeground(this, true)
+
         // 与 splash.html 的底色一致，WebView 首帧接管时不会闪一下白
         val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(244, 250, 247)) }
 
@@ -151,7 +154,7 @@ class Android_MainActivity : Activity() {
             val ready = withContext(Dispatchers.IO) { androidBootstrap() }
             if (!ready) {
                 androidBootStarted = false
-                androidUpdateSplash(0, "启动失败：资源校验或 Node 服务启动失败，请重启应用")
+                androidUpdateSplash(0, "启动失败：本地服务未就绪（8787 端口可能被其它应用占用，或数据目录异常），请重试")
                 return@launch
             }
             withContext(Dispatchers.IO) { androidAutoLogin() }
@@ -338,6 +341,25 @@ class Android_MainActivity : Activity() {
             ) {
                 Log.e(TAG, "WebView error $errorCode: $description")
             }
+
+            /**
+             * Android 8+：WebView 渲染进程崩溃 / 被系统回收（老设备内存紧张时常见），
+             * 不接管的话系统会直接把整个 App 进程杀掉 —— 用户看到的就是"闪退"。
+             * 返回 true 表示已接管：重建 Activity，Node 线程仍在，重建后会直接重新加载控制台。
+             */
+            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                Log.e(TAG, "WebView 渲染进程异常退出 didCrash=${detail?.didCrash()}")
+                if (!isFinishing && !isDestroyed) {
+                    runOnUiThread {
+                        try {
+                            recreate()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "重建 Activity 失败", e)
+                        }
+                    }
+                }
+                return true
+            }
         }
         // 保持 WebView 在应用内，不跳外部浏览器
         androidWebView.setBackgroundColor(Color.WHITE)
@@ -427,7 +449,30 @@ class Android_MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 回到前台：恢复 WebView 渲染与页面定时器（后台期间在 onPause 里暂停）
+        if (::androidWebView.isInitialized) {
+            try { androidWebView.resumeTimers() } catch (_: Exception) { }
+            androidWebView.onResume()
+        }
+        // 悬浮窗保活：在前台不显示；从系统授权页返回后按最新权限同步（若已授权则仍保持隐藏）
+        Android_FloatingBall.setAppInForeground(this, true)
         androidEnsureAndStart()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 离开软件（切到桌面/其它应用/熄屏）才显示保活悬浮窗，实现「软件内不出现」
+        Android_FloatingBall.setAppInForeground(this, false)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 退后台时暂停 WebView 渲染与页面定时器：控制台页面的动画/轮询不再占用 CPU/GPU，
+        // 避免保活期间切去玩游戏等场景时和前台应用抢资源导致掉帧（Node 服务端不受影响，仍在保活）。
+        if (::androidWebView.isInitialized) {
+            try { androidWebView.onPause() } catch (_: Exception) { }
+            try { androidWebView.pauseTimers() } catch (_: Exception) { }
+        }
     }
 
     override fun onBackPressed() {

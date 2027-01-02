@@ -16,6 +16,7 @@ import { PATHS } from '../paths.js';
 import { clientAddressOf } from '../core/net-address.js';
 import { eventBus } from '../event/event-bus.js';
 import { isDesktopTrustedRequest, isRequestAuthed } from './auth.middleware.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { globalBlockedMs } from './login-throttle.js';
 import { isInitialAuthKey } from './auth-key.js';
 import { getAgreementState, markAgreementAccepted, getFrameworkVersion } from './agreement.service.js';
@@ -208,8 +209,10 @@ export class ApiController {
       idleRemainingMs: rec ? Math.max(0, SESSION_IDLE_MS - (now - rec.lastActiveAt)) : 0,
       absoluteRemainingMs: rec ? Math.max(0, SESSION_ABSOLUTE_MS - (now - rec.createdAt)) : 0,
       /** 初始密钥时需进入设密页；桌面 exe 免登录且本机独占，不弹设密页 */
-      needsPasswordSetup: authed && !desktop ? isInitialAuthKey() : false,
-      authKeyKind: authed && !desktop ? (isInitialAuthKey() ? 'initial' : 'custom') : undefined,
+      // Android 版没有设密页（免登录、路由未注册）：auth-key.json 一旦被重建为 initial，
+      // 这里若返回 true，前端会被导向不存在的 /setup-password 并在路由兜底间来回跳 → 白屏。
+      needsPasswordSetup: authed && !desktop && !IS_ANDROID ? isInitialAuthKey() : false,
+      authKeyKind: authed && !desktop && !IS_ANDROID ? (isInitialAuthKey() ? 'initial' : 'custom') : undefined,
       retryAfterMs: globalBlockedMs(),
     };
   }

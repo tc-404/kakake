@@ -261,6 +261,40 @@ registerMessages({
   'settings.sectionAppearance': { zh: '外观与主题', en: 'Appearance & Theme' },
   'settings.sectionStore': { zh: '资源与商店', en: 'Resources & Store' },
   'settings.sectionSystem': { zh: '环境与帮助', en: 'Environment & Help' },
+  'settings.sectionAndroid': { zh: 'Android 版专区', en: 'Android Zone' },
+
+  'settings.androidFloatingBall': { zh: '悬浮窗保活', en: 'Floating Ball Keep-alive' },
+  'settings.androidFloatingBallDesc': {
+    zh: '退出 App 后在屏幕上保留一个可拖动的悬浮球，让系统把本应用视为「有可见窗口」而降低被清理的概率；点击悬浮球可直接回到控制台，拖动可停靠到任意位置。与隐形悬浮窗互斥，开启后隐形悬浮窗会自动关闭。',
+    en: 'Keeps a draggable floating ball on screen after you leave the app, so the system treats it as having a visible window and is less likely to kill it; tap the ball to return to the console, drag it anywhere.',
+  },
+  'settings.androidFloatingBallGranted': {
+    zh: '已授予「显示在其他应用上层」权限，开关仅需授权一次。',
+    en: 'Overlay permission granted; you only need to grant it once.',
+  },
+  'settings.androidFloatingBallUngranted': {
+    zh: '开启时需先授予「显示在其他应用上层」权限，授权返回后会自动开启。',
+    en: 'Turning this on asks for the "Display over other apps" permission first; it turns on automatically after you return.',
+  },
+  'settings.androidOverlayHint': {
+    zh: '请在系统设置中允许「显示在其他应用上层」，返回后自动开启悬浮球',
+    en: 'Allow "Display over other apps" in system settings; the floating ball turns on once you return',
+  },
+  'settings.androidFloatingBallOn': { zh: '悬浮窗保活已开启', en: 'Floating ball keep-alive enabled' },
+  'settings.androidFloatingBallOff': { zh: '悬浮窗保活已关闭', en: 'Floating ball keep-alive disabled' },
+  'settings.androidFloatingBallFailed': { zh: '悬浮窗保活设置失败', en: 'Failed to update floating ball keep-alive' },
+  'settings.androidNoBridge': { zh: '未检测到 Android 原生桥接，无法设置悬浮窗', en: 'Android native bridge not found; cannot change the floating ball setting' },
+  'settings.androidStealth': { zh: '隐形悬浮窗保活', en: 'Stealth Overlay Keep-alive' },
+  'settings.androidStealthDesc': {
+    zh: '离开软件后在后台放置一个 1×1 像素、完全透明、点不到也拖不动的系统悬浮窗：肉眼看不见，但系统仍把它当作「可见窗口」，保活效果与悬浮球相同，适合不想看到任何悬浮球的情况。在软件内不占用窗口；与悬浮球互斥，开启后可见悬浮球会自动关闭。',
+    en: 'Places a 1×1 pixel, fully transparent, untouchable overlay window on screen: invisible to the eye, yet the system still counts it as a visible window — the same keep-alive effect as the ball, without showing anything.',
+  },
+  'settings.androidStealthGranted': {
+    zh: '已授予「显示在其他应用上层」权限，与悬浮球共用同一项授权。',
+    en: 'Overlay permission granted; shares the same permission with the floating ball.',
+  },
+  'settings.androidStealthOn': { zh: '隐形悬浮窗保活已开启', en: 'Stealth overlay keep-alive enabled' },
+  'settings.androidStealthOff': { zh: '隐形悬浮窗保活已关闭', en: 'Stealth overlay keep-alive disabled' },
 
   'settings.hostInvalid': {
     zh: '监听地址需为 IP 或主机名，例如 0.0.0.0 / 192.168.1.10 / myhost.local',

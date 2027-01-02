@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getPortalRoot } from '@/lib/portal-root';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, FlaskConical, Loader2, RotateCw, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FlaskConical, Loader2, RotateCw, ShieldAlert } from 'lucide-react';
 import { api, type UpdateChannel, type UpdateInstallState } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useT } from '@/lib/i18n';
 import { errText, resText } from '@/lib/server-error';
-import { androidTaskDone, androidTaskProgress, getKakakeDownloadBridge } from '@/lib/android-download';
+import { androidTaskDone, androidTaskProgress, getKakakeDownloadBridge, isKakakeAndroid } from '@/lib/android-download';
 import {
   isOnlineStatus,
   waitForRestartComplete,
@@ -109,12 +109,15 @@ export async function refreshInstall(): Promise<UpdateInstallState | null> {
       );
       lastUpdateTaskTag = '';
     }
-    // Android APK：后端验签并复制到公共下载目录后，发一条「点击安装」通知。
-    // 只发一次，安装权限在用户点通知时才由系统流程索取。
+    // Android APK：后端验签并复制到公共下载目录后，发一条「点击安装」通知，并直接尝试拉起系统安装器
+    // （此刻应用在前台，允许启动安装界面；已授权安装未知应用才会拉起，未授权时由就绪弹窗的「立即安装」引导）。
+    // 只发一次，安装权限在用户点通知 / 弹窗按钮时才由系统流程索取。
     if (s.job?.phase === 'staged' && s.apkPath && s.pending?.format === 'apk'
       && lastPublishedApkTag !== s.job.tag) {
       lastPublishedApkTag = s.job.tag;
-      try { getKakakeDownloadBridge()?.apkReady?.(s.apkPath, s.job.version); } catch { /* 桌面端无桥接 */ }
+      const bridge = getKakakeDownloadBridge();
+      try { bridge?.apkReady?.(s.apkPath, s.job.version); } catch { /* 桌面端无桥接 */ }
+      try { bridge?.installApk?.(s.apkPath, s.job.version, false); } catch { /* 未授权/非 Android 时静默，交给弹窗 */ }
     }
     // 源码包缺签名 → 拦下并弹「自担风险」确认（同一 tag 只弹一次，用户关掉就停在错误态）
     if (
@@ -564,6 +567,34 @@ function StagedDialog() {
   if (!show || !pending) return null;
 
   const canRestart = !!state?.canRestart;
+  // Android 版：APK 是「安装即生效」，没有重启这一步。就绪弹窗改为「立即安装 / 忽略此版本」，
+  // 不再沿用桌面端的重启/手动重启文案。
+  const isAndroid = isKakakeAndroid();
+  const isAndroidApk = isAndroid && pending.format === 'apk';
+  const androidApkPath = isAndroidApk ? (state?.apkPath || '') : '';
+
+  const doAndroidInstall = () => {
+    const bridge = getKakakeDownloadBridge();
+    if (!bridge?.installApk) {
+      toast.error(t('uc.androidNoBridge'));
+      return;
+    }
+    if (!androidApkPath) {
+      toast.error(t('uc.androidApkMissing'));
+      return;
+    }
+    try {
+      // requestPermission=true：未授权「安装未知应用」时由原生侧跳系统授权页，返回后再点一次即可
+      const res = bridge.installApk(androidApkPath, pending.version, true);
+      if (res === 'OK') {
+        hideStaged();
+      } else {
+        toast.error(res === 'NEED_PERMISSION' ? t('uc.androidInstallPermissionHint') : (res || t('uc.androidInstallFailed')));
+      }
+    } catch {
+      toast.error(t('uc.androidInstallFailed'));
+    }
+  };
 
   const doRestart = async () => {
     try {
@@ -596,16 +627,38 @@ function StagedDialog() {
             <CheckCircle2 className="h-8 w-8 text-emerald-500" />
           </div>
           <h2 className="text-base font-bold text-slate-800">
-            {t('uc.stagedTitle', { v: pending.version })}
+            {t(isAndroidApk ? 'uc.androidStagedTitle' : 'uc.stagedTitle', { v: pending.version })}
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            {canRestart
-              ? t('uc.stagedBody')
-              : state?.launchNote || t('uc.restartManual')}
+            {isAndroidApk
+              ? t('uc.androidStagedBody')
+              : (canRestart
+                ? t('uc.stagedBody')
+                : state?.launchNote || t('uc.restartManual'))}
           </p>
         </div>
 
-        {canRestart ? (
+        {isAndroidApk ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void cancelInstall()}
+              disabled={busy}
+              className="inline-flex h-10 flex-1 items-center justify-center rounded-xl border border-white/40 bg-white/25 text-sm font-medium text-slate-600 transition-colors hover:bg-white/40 active:scale-[0.98] disabled:opacity-60"
+            >
+              {t('uc.androidIgnore')}
+            </button>
+            <button
+              type="button"
+              onClick={doAndroidInstall}
+              disabled={busy}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 text-sm font-semibold text-white shadow-lg kk-glow-emerald transition-all hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.97] disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {t('uc.androidInstallNow')}
+            </button>
+          </div>
+        ) : canRestart ? (
           <div className="flex items-center gap-2">
             <button
               type="button"

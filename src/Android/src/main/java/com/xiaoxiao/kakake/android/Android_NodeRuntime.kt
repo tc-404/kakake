@@ -102,29 +102,43 @@ object Android_NodeRuntime {
         thread.start()
     }
 
-    /** 轮询本机 8787，直到返回任意 HTTP 响应即视为就绪 */
+    /** 轮询本机 8787，直到「本应用自己的服务」就绪；Node 线程提前退出则立即失败不再空等 */
     private fun androidWaitForServer(timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (androidProbePort()) return true
+            val thread = androidNodeThread
+            if (thread != null && !thread.isAlive) {
+                Log.e(TAG, "Node 线程已退出（启动报错或 8787 被占用），放弃等待")
+                return false
+            }
             try {
                 Thread.sleep(300)
             } catch (_: InterruptedException) {
                 return false
             }
         }
-        Log.e(TAG, "等待 8787 超时")
+        Log.e(TAG, "等待 8787 超时（端口可能被其它应用占用，或 Node 启动异常）")
         return false
     }
 
+    /**
+     * 探测 /api/version：必须 200 且返回 JSON 带 bootId，才算「本应用的本地服务就绪」。
+     *
+     * 以前只要拿到任意 HTTP 响应就算就绪——8787 若被其它应用占用（对方通常对 / 返回
+     * 404 Not Found），会被误判为就绪：WebView 打开的是别人的 404 白屏，而本应用 Node
+     * 又因 EADDRINUSE 启动失败退出，表现为"进去 Not Found 然后秒退"。
+     */
     private fun androidProbePort(): Boolean {
         var conn: HttpURLConnection? = null
         return try {
-            conn = URL("http://127.0.0.1:$androidPort/").openConnection() as HttpURLConnection
+            conn = URL("http://127.0.0.1:$androidPort/api/version").openConnection() as HttpURLConnection
             conn.connectTimeout = 1000
             conn.readTimeout = 1000
             conn.requestMethod = "GET"
-            conn.responseCode > 0
+            if (conn.responseCode != 200) return false
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            body.contains("\"bootId\"")
         } catch (_: Exception) {
             false
         } finally {

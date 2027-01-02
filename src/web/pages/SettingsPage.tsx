@@ -59,6 +59,7 @@ import { loadSettings, readSettingsCache, rememberSettings } from '@/lib/setting
 import { useLayoutEdit } from '@/lib/layout-edit';
 import { DashboardWidget } from '@/components/dashboard-widget';
 import { CustomMirrorsCard } from '@/components/custom-mirrors-card';
+import { getKakakeRuntimeBridge } from '@/lib/android-runtime';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select-menu';
@@ -515,7 +516,9 @@ function RuntimeSection() {
 
   const showWidget = useSettingsWidgetVisible();
   const android = isKakakeAndroid();
-  const runtimeVisible = showWidget('settings.listenAddress')
+  // Android 版：服务端固定监听 127.0.0.1:8787（App 壳写死连这个地址），这里不给改，
+  // 否则改完端口 App 永远连不上自己的服务，且配置在公共目录，重装/升级也清不掉。
+  const runtimeVisible = (!android && showWidget('settings.listenAddress'))
     || showWidget('settings.runtimeParams')
     || showWidget('settings.logToFile')
     || (!android && (
@@ -529,6 +532,7 @@ function RuntimeSection() {
   return (
     <div className={pending ? 'pointer-events-none' : undefined} aria-busy={pending}>
     <SettingsSection id="kk-sec-runtime" labelKey="settings.sectionRuntime">
+      {android ? null : (
       <SettingsCard
         widgetId="settings.listenAddress"
         className="kk-stagger-item kk-stagger-slow-2"
@@ -582,6 +586,7 @@ function RuntimeSection() {
           </FormRow>
         </div>
       </SettingsCard>
+      )}
 
       <SettingsCard
         widgetId="settings.runtimeParams"
@@ -2007,6 +2012,176 @@ function SystemSection() {
   );
 }
 
+/* ══════════════════════ 分区：Android 版专区 ══════════════════════ */
+
+type OverlayTarget = 'ball' | 'stealth';
+
+/**
+ * Android 版专区：只在内置 WebView（UA 带 KakakeAndroid）里出现，浏览器与桌面端完全不可见。
+ * 两种形态的悬浮窗保活（二选一、互斥，共用同一个「显示在其他应用上层」授权）：
+ *  - 悬浮球：屏幕上可见、可拖动的圆形悬浮窗，点一下回到控制台；
+ *  - 隐形悬浮窗：1×1 透明、不可点不可拖的悬浮窗，肉眼完全看不见，同样被系统当作可见覆盖层。
+ * 开启其中一个会自动关闭并移除另一个，屏幕上不会同时出现两个窗口。
+ * 开关状态与权限都在原生侧（SharedPreferences + SYSTEM_ALERT_WINDOW），这里只经 KakakeRuntime 桥读写。
+ */
+function AndroidSection() {
+  const t = useT();
+  const showWidget = useSettingsWidgetVisible();
+  const [granted, setGranted] = useState(false);
+  const [ball, setBall] = useState(false);
+  const [stealth, setStealth] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // 点了开关但还没授权：从系统设置返回并已授权时自动把对应那个开关打开
+  const pendingRef = useRef<OverlayTarget | null>(null);
+
+  const sync = useCallback(() => {
+    const bridge = getKakakeRuntimeBridge();
+    const raw = bridge?.floatingBallState?.();
+    if (!raw) return;
+    try {
+      const state = JSON.parse(raw) as { enabled?: boolean; stealth?: boolean; granted?: boolean };
+      const ok = Boolean(state.granted);
+      setGranted(ok);
+      const pending = pendingRef.current;
+      if (pending && ok) {
+        pendingRef.current = null;
+        if (pending === 'ball') {
+          bridge?.setFloatingBall?.(true);
+          setBall(true);
+          toast.success(t('settings.androidFloatingBallOn'));
+        } else {
+          bridge?.setStealthOverlay?.(true);
+          setStealth(true);
+          toast.success(t('settings.androidStealthOn'));
+        }
+        return;
+      }
+      setBall(Boolean(state.enabled) && ok);
+      setStealth(Boolean(state.stealth) && ok);
+    } catch { /* 桥接返回异常时维持现状 */ }
+  }, [t]);
+
+  useEffect(() => {
+    if (!isKakakeAndroid()) return;
+    sync();
+    const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', sync);
+    };
+  }, [sync]);
+
+  const toggleOverlay = (target: OverlayTarget, next: boolean) => {
+    const bridge = getKakakeRuntimeBridge();
+    if (!bridge) {
+      toast.error(t('settings.androidNoBridge'));
+      return;
+    }
+    setBusy(true);
+    try {
+      // 直接以 bridge.xxx() 调用：WebView 注入的 Java 对象方法依赖正确的 this，
+      // 先把方法取到变量再调会抛 Illegal invocation，表现为只弹「设置失败」且不跳授权页。
+      const res = target === 'ball'
+        ? bridge.setFloatingBall?.(next)
+        : bridge.setStealthOverlay?.(next);
+      if (res === undefined) {
+        toast.error(t('settings.androidNoBridge'));
+        return;
+      }
+      if (res === 'NEED_PERMISSION') {
+        pendingRef.current = target;
+        toast.message(t('settings.androidOverlayHint'));
+        bridge.openOverlaySettings?.();
+        return;
+      }
+      if (res === 'OK') {
+        pendingRef.current = null;
+        if (target === 'ball') {
+          setBall(next);
+          if (next) setStealth(false);
+          if (next) toast.success(t('settings.androidFloatingBallOn'));
+          else toast.message(t('settings.androidFloatingBallOff'));
+        } else {
+          setStealth(next);
+          if (next) setBall(false);
+          if (next) toast.success(t('settings.androidStealthOn'));
+          else toast.message(t('settings.androidStealthOff'));
+        }
+        // 以原生侧状态为准（两种形态互斥，另一个开关会自动复位）
+        sync();
+      } else {
+        toast.error(res || t('settings.androidFloatingBallFailed'));
+      }
+    } catch {
+      toast.error(t('settings.androidFloatingBallFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const showBall = showWidget('settings.androidZone');
+  const showStealth = showWidget('settings.androidStealth');
+  if (!isKakakeAndroid() || (!showBall && !showStealth)) return null;
+
+  return (
+    <SettingsSection id="kk-sec-android" labelKey="settings.sectionAndroid">
+      {showBall ? (
+      <SettingsCard
+        widgetId="settings.androidZone"
+        className="kk-stagger-item kk-stagger-slow-6"
+        title={t('settings.androidFloatingBall')}
+        description={t('settings.androidFloatingBallDesc')}
+        tourId="settings-android-floating-ball"
+        inlineExtra
+        extra={
+          <Switch
+            checked={ball}
+            disabled={busy}
+            onCheckedChange={(v) => toggleOverlay('ball', v)}
+            aria-label={t('settings.androidFloatingBall')}
+            className="shrink-0"
+          />
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-500">
+          {granted
+            ? t('settings.androidFloatingBallGranted')
+            : t('settings.androidFloatingBallUngranted')}
+        </p>
+      </SettingsCard>
+      ) : null}
+
+      {showStealth ? (
+        <SettingsCard
+          widgetId="settings.androidStealth"
+          className="kk-stagger-item kk-stagger-slow-6"
+          title={t('settings.androidStealth')}
+          description={t('settings.androidStealthDesc')}
+          tourId="settings-android-stealth"
+          inlineExtra
+          extra={
+            <Switch
+              checked={stealth}
+              disabled={busy}
+              onCheckedChange={(v) => toggleOverlay('stealth', v)}
+              aria-label={t('settings.androidStealth')}
+              className="shrink-0"
+            />
+          }
+        >
+          <p className="text-xs leading-relaxed text-slate-500">
+            {granted
+              ? t('settings.androidStealthGranted')
+              : t('settings.androidFloatingBallUngranted')}
+          </p>
+        </SettingsCard>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
 /* ══════════════════════ 页面入口 ══════════════════════ */
 
 export default function SettingsPage() {
@@ -2044,6 +2219,7 @@ export default function SettingsPage() {
       {/* 「系统设置」标题已由顶栏显示，这里直接从分区开始，不再占用顶栏下方空间 */}
       <div className="relative flex flex-col gap-6 md:pb-0 lg:gap-8">
         <RuntimeSection />
+        <AndroidSection />
         <AppearanceSection />
         <StoreSection />
         <SystemSection />

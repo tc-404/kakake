@@ -53,6 +53,7 @@ docker() { printf '%s\\n' "$@" >> "$LOG"; }
         + "\n"
         + src
         + """
+kakake_docker_rootless() { return 1; }
 kakake_docker_run_container "/srv/kakake" "ghcr.io/tc-404/kakake:latest" "kakake" 8787
 cat "$LOG"
 """
@@ -61,6 +62,8 @@ cat "$LOG"
     assert proc.returncode == 0, proc.stderr
     args = out.splitlines()
     assert args[0] == "run" and "-d" in args
+    assert "--init" in args, f"容器应由 --init 做 PID 1: {args}"
+    assert "--user" not in args, f"非 rootless 不应覆盖镜像内 node 用户: {args}"
     for token in [
         "--name",
         "kakake",
@@ -136,6 +139,7 @@ docker() { printf '%s\\n' "$@" >> "$LOG"; }
         + "\n"
         + src
         + """
+kakake_docker_rootless() { return 1; }
 KAKAKE_INITIAL_PASSWORD='InitPass#2026'
 KAKAKE_TRUSTED_PROXIES='127.0.0.1,::1'
 kakake_docker_run_container "/srv/kakake" "ghcr.io/tc-404/kakake:latest" "kakake" 8787
@@ -274,3 +278,45 @@ cat "$LOG"
     assert any(line.endswith("/plugins_two/.") for line in copied), copied
     assert any(line.endswith("/config/.") for line in copied), copied
     assert any(line.endswith("/log/.") for line in copied), copied
+
+
+def test_rootless_docker_detection() -> None:
+    src = extract_function("kakake_docker_rootless")
+    proc = run(
+        """
+set -uo pipefail
+"""
+        + "\n"
+        + src
+        + """
+docker() { [[ "$*" == *SecurityOptions* ]] && printf '%s\\n' "$FAKE_OPTS"; }
+FAKE_OPTS='[name=seccomp,profile=builtin name=rootless]'; kakake_docker_rootless && echo R || echo N
+FAKE_OPTS='[name=seccomp,profile=builtin]'; kakake_docker_rootless && echo R2 || echo N2
+"""
+    )
+    assert proc.returncode == 0, proc.stderr
+    lines = proc.stdout.splitlines()
+    assert lines == ["R", "N2"], lines
+
+
+def test_docker_run_rootless_uses_mapped_root() -> None:
+    src = extract_function("kakake_docker_run_container")
+    proc = run(
+        """
+set -uo pipefail
+LOG="$(mktemp)"; trap 'rm -f "$LOG"' EXIT
+docker() { printf '%s\\n' "$@" >> "$LOG"; }
+"""
+        + "\n"
+        + src
+        + """
+kakake_docker_rootless() { return 0; }
+kakake_docker_run_container "/srv/kakake" "kakake:local" "kakake" 8787
+cat "$LOG"
+"""
+    )
+    assert proc.returncode == 0, proc.stderr
+    args = proc.stdout.splitlines()
+    assert "--user" in args, args
+    assert args[args.index("--user") + 1] == "0:0", args
+    assert "--init" in args, args

@@ -733,6 +733,9 @@ function UpdatePopover({
   const onlineSupported = install ? install.onlineUpdateSupported : true;
   // 单文件 exe：后端禁止在线安装，这里只引导用户去 GitHub 手动下载新 exe 覆盖旧文件。
   const isDesktopExe = install?.edition === 'desktop';
+  // Docker 版：代码在镜像层，更新方式是拉取新镜像重建容器；在线下载与镜像源入口全部隐藏。
+  const isDocker = install?.edition === 'docker';
+  const manualUpdate = isDesktopExe || isDocker;
 
   const pingAll = async () => {
     if (pingMode) return;
@@ -970,9 +973,9 @@ function UpdatePopover({
 
         {/* 主操作：单文件 exe 只引导去 GitHub 手动下载；其余形态保留在线安装 */}
         <div data-tour="uc-actions" className="mt-1 flex flex-col gap-2">
-          {isDesktopExe ? (
+          {manualUpdate ? (
             <>
-              {showInstall ? (
+              {isDesktopExe && showInstall ? (
                 <button
                   type="button"
                   onClick={() => openExternalUrl(releaseHref || state?.releaseUrl || '')}
@@ -1000,7 +1003,7 @@ function UpdatePopover({
                 </button>
               )}
               <p className="rounded-lg border border-white/40 bg-white/25 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600">
-                {t('uc.desktopManualHint')}
+                {isDocker ? (install?.launchNote || t('uc.dockerManualHint')) : t('uc.desktopManualHint')}
               </p>
             </>
           ) : (
@@ -1107,8 +1110,8 @@ function UpdatePopover({
             </div>
           </div>
 
-          {/* 在线安装进度 / 出错 / 环境说明（单文件 exe 不在线下载，不展示） */}
-          {!isDesktopExe && installActive && installJob ? (
+          {/* 在线安装进度 / 出错 / 环境说明（单文件 exe / Docker 版不在线下载，不展示） */}
+          {!manualUpdate && installActive && installJob ? (
             <div className="rounded-lg border border-white/40 bg-white/25 p-2.5">
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px] font-medium text-slate-600">
                 <span className="truncate">{svcText(installJob.message) || t('uc.processing')}</span>
@@ -1140,19 +1143,19 @@ function UpdatePopover({
             </div>
           ) : null}
 
-          {!isDesktopExe && installJob?.phase === 'error' && !installActive ? (
+          {!manualUpdate && installJob?.phase === 'error' && !installActive ? (
             <div className="rounded-lg border border-rose-300/50 bg-rose-500/10 p-2.5 text-[12px] font-medium text-rose-700">
               {svcText(installJob.message) || t('uc.installFailed')}
             </div>
           ) : null}
 
-          {!isDesktopExe && !staged && !installActive && install && install.launchNote && (!onlineSupported || !install.canRestart) ? (
+          {!manualUpdate && !staged && !installActive && install && install.launchNote && (!onlineSupported || !install.canRestart) ? (
             <p className="text-[11px] leading-relaxed text-amber-700">{install.launchNote}</p>
           ) : null}
         </div>
 
-        {/* 高级：镜像源 / 测速，默认收起；单文件 exe 不在线下载，无需镜像 */}
-        {!isDesktopExe ? (
+        {/* 高级：镜像源 / 测速，默认收起；单文件 exe / Docker 版不在线下载，无需镜像 */}
+        {!manualUpdate ? (
         <div className="mt-3 border-t border-white/50 pt-2">
           <button
             type="button"

@@ -86,6 +86,7 @@ registerMessages({
   'uc.downloadFromGithub': { zh: '去 GitHub 下载新版 exe', en: 'Download new exe from GitHub' },
   'uc.downloadFromGithubHint': { zh: '打开 GitHub 发布页手动下载，覆盖当前 exe 后重新启动', en: 'Open GitHub releases, download manually, replace the current exe and restart' },
   'uc.desktopManualHint': { zh: '单文件 exe 不支持在线更新。下载新版 exe 放到当前目录覆盖旧文件后重新启动即可，data / plugins / plugins_two / log / config 等数据会原样保留。', en: 'The single-file exe has no in-app update. Download the new exe from GitHub, replace the old file in this folder, then restart. data / plugins / plugins_two / log / config are preserved.' },
+  'uc.dockerManualHint': { zh: 'Docker 版不支持应用内在线更新。请在宿主机拉取新镜像（docker pull ghcr.io/tc-404/kakake:latest）后重建容器，或使用 mk 菜单 [2] 重新选择「Docker 版」；data / plugins / plugins_two / config / log 挂在卷上会原样保留。', en: 'The Docker edition has no in-app update. Pull the new image (docker pull ghcr.io/tc-404/kakake:latest) and recreate the container on the host, or re-select "Docker" from the mk menu [2]. data / plugins / plugins_two / config / log live on volumes and are preserved.' },
 
   // ───────── 安装进度 / 结果 ─────────
   'uc.processing': { zh: '处理中…', en: 'Processing…' },
@@ -129,6 +130,15 @@ registerMessages({
   'uc.restarting': { zh: '正在重启…', en: 'Restarting…' },
   'uc.undoInstall': { zh: '撤销安装', en: 'Undo install' },
   'uc.iSee': { zh: '我知道了', en: 'Got it' },
+  // ───────── Android 版：安装即生效，没有重启 ─────────
+  'uc.androidStagedTitle': { zh: '新版本 v{v} 已下载', en: 'New version v{v} downloaded' },
+  'uc.androidStagedBody': { zh: '安装包已保存到 /storage/emulated/0/kakake/downloads，点击「立即安装」拉起系统安装器。Android 版安装完成即生效，无需重启；若未开启「安装未知应用」权限，会先跳到授权页，返回后再点一次即可。', en: 'The APK is saved under /storage/emulated/0/kakake/downloads. Tap "Install now" to open the system installer. On Android the new version takes effect right after installing — no restart needed. If "Install unknown apps" is not allowed, you will be taken to the permission page first; come back and tap again.' },
+  'uc.androidInstallNow': { zh: '立即安装', en: 'Install now' },
+  'uc.androidIgnore': { zh: '忽略此版本', en: 'Skip this version' },
+  'uc.androidInstallPermissionHint': { zh: '请先允许安装未知应用，返回后再点一次「立即安装」', en: 'Allow "Install unknown apps" first, then tap "Install now" again' },
+  'uc.androidInstallFailed': { zh: '无法拉起系统安装器', en: 'Failed to open the system installer' },
+  'uc.androidNoBridge': { zh: '未检测到 Android 原生桥接，无法安装', en: 'Android native bridge not found; cannot install' },
+  'uc.androidApkMissing': { zh: '安装包文件不存在，请忽略此版本后重新下载', en: 'APK file is missing; skip this version and download again' },
 
   // ───────── 重启等待遮罩 ─────────
   'uc.restartingTitle': { zh: '正在重启并应用更新…', en: 'Restarting and applying the update…' },

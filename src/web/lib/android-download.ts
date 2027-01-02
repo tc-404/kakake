@@ -15,6 +15,12 @@ export type KakakeDownloadBridge = {
   taskProgress?: (key: string, title: string, percent: number, detail: string) => string;
   taskDone?: (key: string, title: string, ok: boolean, detail: string) => string;
   apkReady?: (path: string, version: string) => string;
+  /**
+   * 拉起系统安装器安装已下载的新版 APK。
+   * requestPermission=false 时未授权「安装未知应用」只返回 NEED_PERMISSION（无副作用）；
+   * true 时未授权会打开系统授权页。返回 "OK" / "NEED_PERMISSION" / "ERROR: …"。
+   */
+  installApk?: (path: string, version: string, requestPermission: boolean) => string;
   downloadsDir?: () => string;
 };
 

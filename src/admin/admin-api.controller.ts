@@ -23,6 +23,7 @@ import { validateCustomPassword } from './password-rules.js';
 import { promotePendingOnLogin, checkRemoteAnnouncementInBackground } from './announcement-update.service.js';
 import { DEFAULT_CONFIG, normalizeApiTimeoutMs, normalizeAiMaxSteps, parseConnectionMode, isReconnectableOnebotMode, type KakakeConfig, type ConnectionMode } from '../core/types.js';
 import { normalizeListenHost, normalizeListenPort } from '../core/listen-address.js';
+import { IS_ANDROID } from '../core/runtime-env.js';
 import { isOnebotConnection } from '../core/types.js';
 import { fetchQqOfficialBotProfile, appendQqOfficialAuthHint } from '../connection/qq-official-api.js';
 import { buildPluginListPayload } from '../plugin/plugin-list.service.js';
@@ -113,12 +114,16 @@ export class AdminApiController {
     const current = configService.getConfig();
     // host/port 在这里收口（规则见 core/listen-address.ts）：host 未提供保留现值、
     // 非法回退 0.0.0.0；port 非法沿用现值（与前端 lastGoodPort 兜底语义一致）
+    // Android 版：App 壳写死连 127.0.0.1:8787。设置页已隐藏监听地址/端口输入，
+    // 这里再收口一次，避免旧客户端/接口把 host、port 改坏后让 App 永远连不上自己的服务。
     const hostRaw = typeof body.host === 'string' ? body.host : undefined;
     const next: KakakeConfig = {
-      host: hostRaw === undefined
-        ? current.host
-        : normalizeListenHost(hostRaw, '0.0.0.0'),
-      port: normalizeListenPort(body.port, current.port),
+      host: IS_ANDROID
+        ? '127.0.0.1'
+        : (hostRaw === undefined
+          ? current.host
+          : normalizeListenHost(hostRaw, '0.0.0.0')),
+      port: IS_ANDROID ? 8787 : normalizeListenPort(body.port, current.port),
       token: '',
       logLevel: body.logLevel || current.logLevel,
       apiTimeoutMs: normalizeApiTimeoutMs(body.apiTimeoutMs ?? current.apiTimeoutMs),

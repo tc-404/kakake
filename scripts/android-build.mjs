@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { acquireBuildLock } from './build-lock.mjs';
 import { copyTreeIncremental, ensureDownloaded, pruneOrphans, readDevTopLevel } from './android-fs-utils.mjs';
 import { generateAssetManifest } from './android-asset-manifest.mjs';
-import { renderProgressBar, GradleStreamParser, formatDuration } from './android-build-ui.mjs';
+import { renderProgressBar, GradleStreamParser, formatDuration, formatClock, shortenGradleText } from './android-build-ui.mjs';
+import { FONT_SHA256, sha256File } from './android-pins.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -42,17 +43,33 @@ const C = isTTY ? {
 } : { dim: '', bold: '', cyan: '', green: '', yellow: '', red: '', reset: '' };
 
 const phaseStart = Date.now();
-function log(msg) { console.log(`[Android打包] ${msg}`); }
+/** 每行日志都带「启动以来已用时」，长时间不输出时也能一眼看出停在哪一步多久了 */
+function log(msg) { console.log(`${C.dim}[${formatClock(Date.now() - phaseStart)}]${C.reset} ${msg}`); }
 function phase(n, total, title) {
-  console.log(`\n${C.cyan}${C.bold}[${n}/${total}] ${title}${C.reset}`);
-  console.log(`${C.dim}${'─'.repeat(46)}${C.reset}`);
+  console.log(`\n${C.cyan}${C.bold}[${n}/${total}] ${title}${C.reset} ${C.dim}(累计用时 ${formatClock(Date.now() - phaseStart)})${C.reset}`);
+  console.log(`${C.dim}${'─'.repeat(52)}${C.reset}`);
 }
 function phaseDone(label, startedAt) {
-  console.log(`${C.green}  ✓ ${label}${C.reset} ${C.dim}(${formatDuration(Date.now() - startedAt)})${C.reset}`);
+  console.log(`${C.green}  ✓ ${label}${C.reset} ${C.dim}(用时 ${formatDuration(Date.now() - startedAt)})${C.reset}`);
 }
-function warn(msg) { console.log(`${C.yellow}  ! ${msg}${C.reset}`); }
 
-/** 流式跑 Gradle：把富控制台噪音转成中文进度，错误/警告原样透传。 */
+/** Gradle 的非致命提示汇总展示：去重、缩短路径，明确标注「不影响打包结果」 */
+function printGradleTips(warnings) {
+  const seen = new Set();
+  const items = [];
+  for (const raw of warnings) {
+    const text = shortenGradleText(raw).trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    items.push(text);
+  }
+  if (items.length === 0) return;
+  console.log(`\n${C.dim}  构建提示（${items.length} 条，均为非致命告警，不影响打包结果）：${C.reset}`);
+  for (const item of items.slice(0, 15)) console.log(`${C.dim}    · ${item}${C.reset}`);
+  if (items.length > 15) console.log(`${C.dim}    · …另有 ${items.length - 15} 条已省略${C.reset}`);
+}
+
+/** 流式跑 Gradle：任务进度 + 计时刷新；错误原文立即展示，非致命提示收尾汇总。 */
 function runGradle(env, cwd) {
   return new Promise((resolve, reject) => {
     // shell:true 必须保留：GRADLE_BIN 带空格与引号，shell:false 会把引号当字面量
@@ -63,56 +80,140 @@ function runGradle(env, cwd) {
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     const parser = new GradleStreamParser();
-    let lastLine = '';
+    const started = Date.now();
+    // 仅用于进度条比例。实测任务数随 AGP 版本变化（51~58），进度条饱和即满，
+    // 不显示假分母；真实进度用「已执行 N 个任务」表达。
+    const EST_TOTAL = 51;
+
     let stdout = '';
     let stderr = '';
-    const started = Date.now();
-    // 已知任务总数（assembleRelease 常见 51 个），仅用于进度条比例，
-    // 实际数量以解析到的任务行推进，不依赖硬编码的准确性。
-    const EST_TOTAL = 51;
+    let taskCount = 0;
+    let currentLabel = '启动 Gradle 进程';
+    let currentStatus = 'running';
+    let lineOpen = false;
+    let lastOutputAt = Date.now();
+    const warnings = [];
+    const errors = [];
+    let tipsPrinted = false;
+
+    const progressText = () => {
+      const bar = renderProgressBar(taskCount, EST_TOTAL, { width: 12 });
+      const state = currentStatus !== 'running' ? ` (${currentStatus})` : '';
+      const clock = formatClock(Date.now() - started);
+      return taskCount === 0
+        ? `${C.cyan}  ${bar}${C.reset} 正在启动 Gradle… ${C.dim}已运行 ${clock}${C.reset}`
+        : `${C.cyan}  ${bar}${C.reset} 已执行 ${String(taskCount).padStart(2)} 个任务 · 当前：${currentLabel}${state} ${C.dim}· 已运行 ${clock}${C.reset}`;
+    };
+    const writeProgress = () => {
+      if (!isTTY) return;
+      process.stdout.write(`\r\x1b[2K${progressText()}`);
+      lineOpen = true;
+    };
+    const closeProgressLine = () => {
+      if (isTTY && lineOpen) { process.stdout.write('\n'); lineOpen = false; }
+    };
+    const flushTips = () => {
+      if (tipsPrinted) return;
+      tipsPrinted = true;
+      printGradleTips(warnings);
+    };
 
     function render(ev) {
       if (ev.type === 'noise') return;
+
       if (ev.type === 'task') {
-        // 分母不硬编码：实测任务数随 AGP 版本变化（51~58），显示假分母会出现 57/51。
-        // 进度条按预估总量饱和显示，计数用真实值，两者都不撒谎。
-        const bar = renderProgressBar(ev.count, EST_TOTAL, { width: 16 });
-        const state = ev.status === 'running' ? '' : ` ${C.dim}(${ev.status})${C.reset}`;
-        const text = `${C.cyan}  ${bar} ${String(ev.count).padStart(2)} 个任务${C.reset}  ${ev.label}${state}`;
+        taskCount = ev.count;
+        currentLabel = ev.label;
+        currentStatus = ev.status;
+        if (ev.status === 'FAILED') errors.push(`任务执行失败：${ev.label}（${ev.task}）`);
         if (isTTY) {
-          process.stdout.write(`\r\x1b[2K${text}`);
-        } else {
-          // 非 TTY 每 5 个任务打一行，日志文件不至于爆炸
-          if (ev.count % 5 === 1 || ev.count >= EST_TOTAL) console.log(text);
+          // TTY 下同一行原地刷新，由心跳定时器补上已运行时间，长任务也能看出没卡死
+          writeProgress();
+        } else if (ev.count === 1 || ev.count % 5 === 0 || ev.status !== 'running') {
+          lastOutputAt = Date.now();
+          console.log(progressText());
         }
-        lastLine = text;
         return;
       }
+
+      lastOutputAt = Date.now();
+
       if (ev.type === 'result') {
-        if (isTTY && lastLine) process.stdout.write('\n');
-        console.log(`${ev.success ? C.green : C.red}  ${ev.success ? '✓' : '✗'} ${ev.success ? '构建成功' : '构建失败'}${ev.detail ? ` in ${ev.detail}` : ''}${C.reset}`);
+        closeProgressLine();
+        if (ev.success) {
+          console.log(`${C.green}  ✓ 构建成功${ev.detail ? ` in ${ev.detail}` : ''}${C.reset}`);
+          flushTips();
+        } else {
+          console.log(`${C.red}  ✗ 构建失败${ev.detail ? ` in ${ev.detail}` : ''}${C.reset}`);
+        }
         return;
       }
-      // passthrough：错误、警告、异常原文，绝不吞
-      if (isTTY && lastLine) { process.stdout.write('\n'); lastLine = ''; }
-      console.log(`    ${ev.raw}`);
+
+      if (ev.type === 'warning') {
+        // 非致命告警：不打断进度，收尾统一汇总
+        warnings.push(ev.raw);
+        return;
+      }
+
+      if (ev.type === 'error') {
+        closeProgressLine();
+        console.log(`${C.red}  ✗ ${ev.raw}${C.reset}`);
+        errors.push(ev.raw);
+        return;
+      }
+
+      // 其余未知输出原样展示，绝不吞
+      closeProgressLine();
+      console.log(`${C.dim}    ${ev.raw}${C.reset}`);
     }
 
-    child.stdout.on('data', (buf) => {
-      const s = buf.toString('utf8');
-      stdout += s;
-      for (const line of s.split(/\r?\n/)) render(parser.feed(line));
-    });
-    child.stderr.on('data', (buf) => {
-      const s = buf.toString('utf8');
-      stderr += s;
-      for (const line of s.split(/\r?\n/)) render(parser.feed(line));
-    });
-    child.on('error', reject);
+    // 按行缓冲：网络/管道分块可能把一行劈成两段，直接逐块 parse 会吐出半截「乱码行」
+    const makeReader = (onLine) => {
+      let rest = '';
+      return {
+        push(buf) {
+          rest += buf.toString('utf8');
+          const parts = rest.split(/\r?\n/);
+          rest = parts.pop() || '';
+          for (const part of parts) onLine(part);
+        },
+        flush() {
+          if (rest !== '') onLine(rest);
+          rest = '';
+        },
+      };
+    };
+    const outReader = makeReader((line) => render(parser.feed(line)));
+    const errReader = makeReader((line) => render(parser.feed(line)));
+
+    // 心跳：每秒刷新一次已运行时间；非 TTY（日志重定向）静默 30 秒才补一行，避免刷屏
+    const heartbeat = setInterval(() => {
+      const now = Date.now();
+      if (isTTY) {
+        writeProgress();
+      } else if (now - lastOutputAt >= 30000) {
+        lastOutputAt = now;
+        console.log(progressText());
+      }
+    }, 1000);
+
+    child.stdout.on('data', (buf) => { stdout += buf.toString('utf8'); outReader.push(buf); });
+    child.stderr.on('data', (buf) => { stderr += buf.toString('utf8'); errReader.push(buf); });
+    child.on('error', (e) => { clearInterval(heartbeat); reject(e); });
     child.on('close', (code) => {
-      if (isTTY && lastLine) process.stdout.write('\n');
-      if (code === 0) resolve({ code, ms: Date.now() - started, stdout, stderr });
-      else reject(new Error(`Gradle 退出码 ${code}\n${stderr.slice(-2000)}`));
+      clearInterval(heartbeat);
+      outReader.flush();
+      errReader.flush();
+      closeProgressLine();
+      const ms = Date.now() - started;
+      if (code === 0) {
+        flushTips();
+        resolve({ code, ms, stdout, stderr });
+      } else {
+        flushTips();
+        const tail = errors.slice(-12).join('\n');
+        reject(new Error(`Gradle 退出码 ${code}${tail ? `\n${tail}` : ''}`));
+      }
     });
   });
 }
@@ -135,19 +236,46 @@ function run(cmd, args, env, cwd = ROOT) {
  * Android 版与桌面版共用同一版本号与 正式/beta/rc 通道，不搞 -android 特殊后缀。
  * 这样升级版本只改 package.json 一处即可，不会漏改 gradle。
  */
+/**
+ * 同步 gradle 版本号：
+ *  - versionName 直接取根 package.json 的 version（Android 与桌面共用版本号与通道）。
+ *  - versionCode 此前靠手改，忘了就与上一版同码。这里按 semver 推导
+ *    major*10000 + minor*100 + patch（0.7.3 → 703），并与 gradle 现有值取较大者：
+ *    只增不减，已有安装（旧版手写 versionCode 4）仍可覆盖升级，之后随 semver 单调上升；
+ *    开发者手工写了更大的值也不会被改小。
+ */
+function deriveVersionCode(version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || '').trim());
+  if (!m) return 0;
+  return Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+}
+
 function syncGradleVersion() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const version = String(pkg.version || '').trim();
   if (!version) fail('package.json 缺少 version');
   const gradle = path.join(ANDROID_SRC, 'build.gradle.kts');
   const text = fs.readFileSync(gradle, 'utf8');
-  const next = text.replace(
+  let next = text.replace(
     /(versionName\s*=\s*)"[^"]*"/,
     (_, prefix) => `${prefix}"${version}"`,
   );
   if (next !== text) {
-    fs.writeFileSync(gradle, next, 'utf8');
     log(`versionName 已同步为 ${version}`);
+  }
+  const derivedCode = deriveVersionCode(version);
+  const curMatch = /(versionCode\s*=\s*)(\d+)/.exec(next);
+  if (derivedCode > 0 && curMatch) {
+    const cur = Number(curMatch[2]);
+    if (derivedCode > cur) {
+      next = next.replace(/(versionCode\s*=\s*)\d+/, `$1${derivedCode}`);
+      log(`versionCode 已自动提升：${cur} → ${derivedCode}（由 ${version} 推导）`);
+    } else {
+      log(`versionCode 保持 ${cur}（≥ 由 ${version} 推导的 ${derivedCode}）`);
+    }
+  }
+  if (next !== text) {
+    fs.writeFileSync(gradle, next, 'utf8');
   }
 }
 
@@ -175,7 +303,17 @@ function ensureRootDeps() {
 
 /** 把桌面端产物 + 生产依赖复制进 Android assets */
 async function prepareAssets() {
-  log('准备 Android assets …');
+  const TOTAL_STEPS = 7;
+  let stepNo = 0;
+  const beginStep = (title) => {
+    stepNo += 1;
+    const at = Date.now();
+    log(`[资源 ${stepNo}/${TOTAL_STEPS}] ${title}`);
+    return at;
+  };
+  const endStep = (at) => console.log(`${C.dim}           用时 ${formatDuration(Date.now() - at)}${C.reset}`);
+
+  let stepAt = beginStep('清理旧产物，重建服务端与 Web 控制台');
   // 只重建「源码产物」目录，保留 node_modules / runtime-deps：
   // 这两处是依赖与预置资源，内容稳定，全量删掉会让增量复制永远失效。
   for (const dir of ['packages', 'sharp-shim.mjs', 'Android_manifest.sha256', 'Android_asset-version.txt']) {
@@ -186,22 +324,71 @@ async function prepareAssets() {
   const serverBundle = path.join(ROOT, 'packages', 'server', 'main.mjs');
   const webDist = path.join(ROOT, 'packages', 'web', 'dist');
 
-  // 每次打包都从源码重建，避免把上一次桌面版 dist / 旧服务端 bundle 混进 APK。
-  // Web 产物强制带 KAKAKE_ANDROID_NO_LOGIN=1，确保 8787 端口无论从哪个浏览器
-  // 打开都是无登录界面版本。
-  const buildForAndroid = (script, args, label, extraEnv = {}) => {
-    log(`重建 ${label} …`);
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', script), ...args], {
-      cwd: ROOT, stdio: 'inherit', env: { ...process.env, ...extraEnv },
-    });
-    if (r.error) throw r.error;
-    if (r.status !== 0) fail(`${label} 失败，已中止 Android 打包`);
-  };
-  buildForAndroid('build-server.mjs', [], 'npm run build:server');
-  buildForAndroid('ensure-web.mjs', ['build', '--force'], 'npm run build:web:npm', {
-    KAKAKE_ANDROID_NO_LOGIN: '1',
-  });
+  /**
+   * 每次打包都从源码重建，避免把上一次桌面版 dist / 旧服务端 bundle 混进 APK。
+   * Web 产物强制带 KAKAKE_ANDROID_NO_LOGIN=1，确保 8787 端口无论从哪个浏览器
+   * 打开都是无登录界面版本。
+   *
+   * capture=true 时接管子进程输出：Vite 会打印带颜色的逐文件体积清单和
+   * 「chunk 超过 500 kB」之类的黄色提示，直接透传会让人误以为打包出错。
+   * 这里改成运行中只显示计时，成功给一行摘要，失败才完整原样输出。
+   */
+  const buildForAndroid = (script, args, label, extraEnv = {}, capture = false) => {
+    log(`  重建 ${label} …`);
+    const startedAt = Date.now();
+    const childArgs = [path.join(ROOT, 'scripts', script), ...args];
+    const childEnv = { ...process.env, ...extraEnv };
+    if (!capture) {
+      const r = spawnSync(process.execPath, childArgs, { cwd: ROOT, stdio: 'inherit', env: childEnv });
+      if (r.error) throw r.error;
+      if (r.status !== 0) fail(`${label} 失败，已中止 Android 打包`);
+      log(`  ${label} 完成（${formatDuration(Date.now() - startedAt)}）`);
+      return Promise.resolve();
+    }
 
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, childArgs, {
+        cwd: ROOT, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      });
+      let raw = '';
+      let lineOpen = false;
+      const paint = () => {
+        const text = `  ${label} 构建中… ${C.dim}已用 ${formatClock(Date.now() - startedAt)}${C.reset}`;
+        if (isTTY) { process.stdout.write(`\r\x1b[2K${text}`); lineOpen = true; }
+      };
+      const heartbeat = setInterval(paint, 1000);
+      const onData = (buf) => { raw += buf.toString('utf8'); };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      child.on('error', (e) => { clearInterval(heartbeat); reject(e); });
+      child.on('close', (code) => {
+        clearInterval(heartbeat);
+        if (lineOpen) { process.stdout.write('\n'); lineOpen = false; }
+        const clean = raw.replace(/\x1b\[[0-9;]*m/g, '');
+        // 完整日志留档，成功时被折叠的细节随时可查
+        try { mkdirp(CACHE); fs.writeFileSync(path.join(CACHE, 'last-web-build.log'), clean, 'utf8'); } catch { /* 留档失败不影响打包 */ }
+        if (code !== 0) {
+          console.log(clean.trimEnd());
+          reject(new Error(`${label} 失败（退出码 ${code}），已中止 Android 打包`));
+          return;
+        }
+        const modules = clean.match(/(\d+)\s+modules transformed/);
+        log(`  ${label} 完成${modules ? `（${modules[1]} 个模块）` : ''}`);
+        const bigChunk = /Some chunks are larger than \d+ kB after minification/.test(clean);
+        if (bigChunk) {
+          console.log(`${C.dim}    提示：Vite 报告个别代码块超过 500 kB（vendor/antd 等大依赖所致，属预期，不影响打包）${C.reset}`);
+        }
+        resolve();
+      });
+    });
+  };
+  await buildForAndroid('build-server.mjs', [], '服务端 bundle');
+  await buildForAndroid('ensure-web.mjs', ['build', '--force'], 'Web 控制台', {
+    KAKAKE_ANDROID_NO_LOGIN: '1',
+  }, true);
+  endStep(stepAt);
+
+  stepAt = beginStep('复制服务端与 Web 产物');
   // server bundle
   mkdirp(path.join(ASSETS_DIR, 'packages/server'));
   fs.copyFileSync(serverBundle, path.join(ASSETS_DIR, 'packages/server/main.mjs'));
@@ -226,8 +413,11 @@ async function prepareAssets() {
   const sharpShim = path.join(ROOT, 'src', 'tools', 'sharp-shim.mjs');
   if (fs.existsSync(sharpShim)) {
     fs.copyFileSync(sharpShim, path.join(ASSETS_DIR, 'sharp-shim.mjs'));
-    log('Android sharp 兼容垫片已注入');
+    log('  Android sharp 兼容垫片已注入');
   }
+  endStep(stepAt);
+
+  stepAt = beginStep('复制运行时依赖（node_modules）');
 
   // 运行时依赖：build-server.mjs 用 --packages=external，main.mjs 里的裸 ESM import
   // （reflect-metadata / @nestjs/* / express / rxjs 等）需要真实 node_modules。
@@ -255,10 +445,16 @@ async function prepareAssets() {
   const removed = pruneOrphans(nmDest, topEntries);
   if (removed.length > 0) log(`已清理源码侧不再存在的依赖包：${removed.join('、')}`);
   const copyStat = { copied: 0, skipped: 0, errors: 0 };
+  let pkgIndex = 0;
   for (const name of topEntries) {
+    pkgIndex += 1;
     const src = path.join(nmSrc, name);
     if (!fs.statSync(src).isDirectory()) continue;
     if (name.startsWith('@') && fs.readdirSync(src).every(s => skipTop.has(`${name}/${s}`))) continue;
+    if (pkgIndex === 1 || pkgIndex % 20 === 0 || pkgIndex === topEntries.length) {
+      // 依赖目录有上万个散文件，长时间静默会让人以为卡死：每 20 个包报一次进度
+      log(`  复制依赖 ${pkgIndex}/${topEntries.length}：${name} …`);
+    }
     const st = copyTreeIncremental(src, path.join(nmDest, name), {
       // 保留 .node/.wasm 等二进制；丢弃文档、source map、类型声明、测试
       filter: (s) => !/\.(md|map|d\.ts)$/.test(s)
@@ -269,7 +465,10 @@ async function prepareAssets() {
     copyStat.errors += st.errors;
     if (st.errors > 0) throw new Error(`复制依赖 ${name} 失败 ${st.errors} 个文件`);
   }
-  log(`运行时依赖已就绪：${topEntries.length} 个顶层包，新增/更新 ${copyStat.copied} 个文件，跳过未变 ${copyStat.skipped} 个`);
+  log(`  运行时依赖已就绪：${topEntries.length} 个顶层包，新增/更新 ${copyStat.copied} 个文件，跳过未变 ${copyStat.skipped} 个`);
+  endStep(stepAt);
+
+  stepAt = beginStep('预置中文字体、图片与 SVG 引擎');
 
   // Android 图片引擎：sharp 原生二进制依赖 glibc（libc.so.6 / ld-linux-aarch64.so.1），
   // Android 是 bionic libc，物理上无法 dlopen，预置进去也是死包（还白占 ~8MB）。
@@ -285,9 +484,14 @@ async function prepareAssets() {
   const fontSrc = path.join(TOOLS, 'fonts', 'android-cjk-subset.ttf');
   const fontDestDir = path.join(rtDeps, 'fonts');
   if (fs.existsSync(fontSrc)) {
-    mkdirp(fontDestDir);
-    fs.copyFileSync(fontSrc, path.join(fontDestDir, 'android-cjk-subset.ttf'));
-    log('Android 中文子集字体已预置（runtime-deps/fonts）');
+    // 字体来自第三方 Release，固定 SHA-256 校验；不符则宁可不预置也不打进 APK（字体本就是可选项）
+    if (sha256File(fontSrc) === FONT_SHA256) {
+      mkdirp(fontDestDir);
+      fs.copyFileSync(fontSrc, path.join(fontDestDir, 'android-cjk-subset.ttf'));
+      log('Android 中文子集字体已预置（runtime-deps/fonts）');
+    } else {
+      log('警告：字体文件 SHA-256 与固定值不符，已跳过预置（不影响 APK 编译，仅不预置中文字体）');
+    }
   }
   const rtPkg = path.join(rtDeps, 'package.json');
   if (!fs.existsSync(rtPkg)) {
@@ -326,7 +530,9 @@ async function prepareAssets() {
     const tgz = path.join(CACHE, `${name.replace(/[@/]/g, '-')}-${ver}.tgz`);
     try {
       if (!fs.existsSync(tgz) || fs.statSync(tgz).size < 1000) {
-        const r = spawnSync('curl', ['-fL', '--retry', '3', '-o', tgz, url], { stdio: 'inherit' });
+        // -sS 静默进度条（curl 的 #### 进度条在打包日志里只是噪音），仅失败时报错
+        log(`  下载 ${name}@${ver} …`);
+        const r = spawnSync('curl', ['-fsSL', '--retry', '3', '-o', tgz, url], { stdio: 'pipe' });
         if (r.status !== 0) throw new Error('download failed');
       }
       // GNU tar 在 Windows 上遇到 D: 盘符会当远程主机。
@@ -337,7 +543,7 @@ async function prepareAssets() {
       fs.rmSync(stage, { recursive: true, force: true });
       mkdirp(stage);
       const r = spawnSync('tar', ['-xzf', localTgz, '-C', '_jsimg_stage', '--strip-components=1'], {
-        cwd: CACHE, stdio: 'inherit',
+        cwd: CACHE, stdio: 'pipe',
       });
       if (r.status !== 0) throw new Error('extract failed');
       mkdirp(path.dirname(dest));
@@ -376,7 +582,7 @@ async function prepareAssets() {
       fs.rmSync(stage, { recursive: true, force: true });
       mkdirp(stage);
       const r = spawnSync('tar', ['-xzf', localTgz, '-C', '_resvgwasm_stage', '--strip-components=1'], {
-        cwd: CACHE, stdio: 'inherit',
+        cwd: CACHE, stdio: 'pipe',
       });
       if (r.status !== 0) throw new Error('解压失败');
       mkdirp(path.dirname(resvgWasmDir));
@@ -388,9 +594,11 @@ async function prepareAssets() {
   } catch (e) {
     log(`警告：resvg-wasm 预置失败：${e.message}`);
   }
+  endStep(stepAt);
 
   // 教程资源：插件开发页 api.tutorials.pluginDev() 要读 使用教程/插件开发/，
   // 缺了它页面就"加载失败"。PATHS.tutorials 指向 <root>/使用教程。
+  stepAt = beginStep('复制使用教程与用户协议');
   const tutorialsSrc = path.join(ROOT, '使用教程');
   if (fs.existsSync(tutorialsSrc)) {
     const tutorialsDest = path.join(ASSETS_DIR, '使用教程');
@@ -414,7 +622,9 @@ async function prepareAssets() {
     }
     log('教程资源已复制（使用教程/）');
   }
+  endStep(stepAt);
 
+  stepAt = beginStep('写入运行配置与登录密钥');
   // config.json：固定本机 8787，关掉需要外部工具的能力
   const config = {
     port: 8787,
@@ -430,10 +640,11 @@ async function prepareAssets() {
   const androidAuthKey = path.join(ANDROID_SRC, 'auth-key.android.json');
   if (!fs.existsSync(androidAuthKey)) fail('缺少 src/Android/auth-key.android.json');
   fs.copyFileSync(androidAuthKey, path.join(ASSETS_DIR, 'data', 'auth-key.json'));
+  endStep(stepAt);
 
+  stepAt = beginStep('生成资源校验清单（全量 SHA256）');
   // 生成 SHA256 清单。全量文件参与（版本戳依赖全部内容），有限并发读取 +
   // 定期进度输出，避免 2 万文件同步哈希时终端数分钟静默、看起来像卡死。
-  log('生成资源清单（全量文件校验）…');
   let lastReport = 0;
   const { lines, versionStamp } = await generateAssetManifest(ASSETS_DIR, {
     onProgress: (done, total) => {
@@ -451,7 +662,8 @@ async function prepareAssets() {
   // 既慢又平白增加一次触碰数据软链的机会。改成内容 hash 后，只有资源真的变了才解压；
   // 同一份资源反复构建版本戳一致，更新时直接跳过解压，用户数据目录完全不被触碰。
   fs.writeFileSync(path.join(ASSETS_DIR, 'Android_asset-version.txt'), versionStamp);
-  log(`assets 就绪：${lines.length} 个文件，清单已生成，版本戳 ${versionStamp}`);
+  log(`  资源就绪：${lines.length} 个文件，版本戳 ${versionStamp}`);
+  endStep(stepAt);
 }
 
 // libnode.so 存在工具链目录（不属于源码）。构建前硬链接到 jniLibs，
@@ -476,6 +688,7 @@ function cleanAndroidSrc() {
 async function buildApk() {
   // 先自愈：上次构建若中途崩溃（旧版 fail() 用 process.exit 会跳过 finally），
   // 可能残留 112MB 硬链接与构建缓存，开build 前先清干净。
+  log('清理上次构建残留（jniLibs / local.properties / .gradle 缓存）…');
   cleanAndroidSrc();
 
   if (!fs.existsSync(path.join(JDK_DIR, 'bin', 'java.exe'))) {
@@ -499,6 +712,7 @@ async function buildApk() {
   // 构建前临时写入项目根，构建后删掉，源码树不残留。
   const escapedSdk = ANDROID_SDK.replace(/\\/g, '\\\\').replace(/:/g, '\\:');
   fs.writeFileSync(localProps, `# 构建时自动生成，SDK 位于工具链目录\nsdk.dir=${escapedSdk}\n`);
+  log('编译环境已就绪（JDK 17 / SDK 36 / Gradle 8.14.3）');
 
   const env = {
     JAVA_HOME: JDK_DIR,
@@ -513,7 +727,9 @@ async function buildApk() {
     // 保留 --no-daemon：实测复用 daemon 会残留 1.3GB 僵死进程，且因 JVM 参数
     // 不兼容无法真正复用，零收益。Profile 数据表明瓶颈在 mergeReleaseAssets /
     // compressReleaseAssets 对 2 万+ 散装文件的逐文件处理，与 daemon 无关。
+    log('启动 Gradle 构建（合并/压缩资源阶段通常较慢，约 1~4 分钟；进度行会持续刷新计时，计时在走就说明没卡死）…');
     await runGradle(env, ANDROID_SRC);
+    log('Gradle 构建结束，正在收集 APK 产物 …');
 
     // AGP 产物名带 rootProject 前缀；签名后是 Android_Kakake-release.apk。
     // 构建目录已重定向到 MK15/Android-build-tools/android-build（不污染 src/）。
@@ -539,14 +755,14 @@ async function buildApk() {
   }
 }
 
-/** 若项目根有私钥，就给 APK 生成同名 .sig；没有则清理旧 sig，避免错配 */
+/** 若项目根有私钥，就给 APK 生成同名 .sig；没有则清理旧 sig，避免错配。返回是否真正执行了签名 */
 function maybeSignApk() {
   if (!fs.existsSync(SIGN_KEY)) {
     if (fs.existsSync(SIG_OUT)) fs.unlinkSync(SIG_OUT);
-    log(`未找到项目根的 ${SIGN_KEY}，跳过 .sig 生成（已清理旧 sig）`);
-    return;
+    log(`未找到项目根的私钥文件，跳过 .sig 生成（APK 可直接使用；如有旧 .sig 已清理）`);
+    return false;
   }
-  log('检测到项目根 kakake-sign.key，正在生成 APK .sig …');
+  log('检测到项目根私钥文件，正在生成 APK .sig …');
   const res = spawnSync(process.execPath, [
     path.join(SCRIPT_DIR, 'sign-release.mjs'), APK_OUT, 'kakake-2026',
   ], {
@@ -558,26 +774,36 @@ function maybeSignApk() {
   if (res.status !== 0) throw new Error('APK .sig 生成失败');
   if (!fs.existsSync(SIG_OUT)) throw new Error('签名脚本未生成 .sig');
   log(`.sig 已输出：${SIG_OUT}`);
+  return true;
 }
 
 async function main() {
   const releaseLock = acquireBuildLock('Android 打包');
   const began = Date.now();
+  let freshKeystore = false;
   try {
     console.log(`\n${C.cyan}${C.bold}╔══════════════════════════════════════════╗`);
     console.log(`║      咔咔珂 · Android APK 打包          ║`);
     console.log(`╚══════════════════════════════════════════╝${C.reset}`);
 
     // 打包前统一校验工具链：缺失/不完整则自动下载修补，核实通过再打包。
-    // 直接双击 bat 时 bat 已跑过一次，这里再跑一次是幂等的（纯检查很快）。
+    // bat 只负责启动本脚本，工具链校验统一在这里做一次，避免重复刷屏。
     let t = Date.now();
-    phase(1, 4, '校验工具链');
-    log('校验工具链完整性 …');
+    phase(1, 4, '校验工具链并补齐依赖');
     const ensure = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'android-ensure-tools.mjs')], {
       cwd: ROOT, stdio: 'inherit',
     });
     if (ensure.error) throw ensure.error;
     if (ensure.status !== 0) throw new Error('工具链完整性校验未通过，已中止打包');
+    // 本次校验阶段若刚生成了全新 keystore（本机/CI 都没恢复出历史密钥），
+    // 打出来的 APK 签名身份与线上版本不同，收尾时必须明确警告，避免被当正式包分发。
+    const freshMarker = path.join(TOOLS, 'keystore', '.freshly-generated');
+    try {
+      if (fs.existsSync(freshMarker)) {
+        freshKeystore = true;
+        fs.rmSync(freshMarker, { force: true });
+      }
+    } catch { /* 标记读取失败不影响打包 */ }
     syncGradleVersion();
     ensureRootDeps();
     phaseDone('工具链就绪', t);
@@ -593,13 +819,19 @@ async function main() {
     phaseDone('编译完成', t);
 
     t = Date.now();
-    phase(4, 4, '生成签名');
-    maybeSignApk();
-    phaseDone('签名完成', t);
+    phase(4, 4, '生成发布签名（可选）');
+    const signed = maybeSignApk();
+    phaseDone(signed ? '签名完成' : '无签名私钥，已跳过', t);
 
     console.log(`\n${C.green}${C.bold}✓ 全部完成${C.reset}  ${C.dim}总耗时 ${formatDuration(Date.now() - began)}${C.reset}`);
     console.log(`  APK  ${APK_OUT}`);
     console.log(`  大小 ${(fs.statSync(APK_OUT).size / 1048576).toFixed(1)} MB\n`);
+    if (freshKeystore) {
+      console.log(`${C.yellow}${C.bold}⚠ 注意：本次使用的签名 keystore 是刚刚自动生成的全新密钥${C.reset}`);
+      console.log(`${C.yellow}  这份 APK 只适合本机自用/测试：签名身份与线上正式版不同，`);
+      console.log(`  已安装正式版的设备无法覆盖升级（只能卸载重装），也不要上传到 Release 分发。${C.reset}`);
+      console.log(`${C.yellow}  要用正式签名打包，请把线上 Android_kakake-release.jks 放回 ${path.join(TOOLS, 'keystore')} 后重新打包。${C.reset}\n`);
+    }
   } finally {
     releaseLock();
   }

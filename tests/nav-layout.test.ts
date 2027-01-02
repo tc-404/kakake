@@ -40,7 +40,9 @@ test('系统设置页组件隐藏配置：白名单过滤、去重并保留合�
   for (const id of normalized.settingsHidden) {
     assert.ok(SETTINGS_WIDGET_IDS.includes(id));
   }
-  assert.equal(SETTINGS_WIDGET_IDS.length, 24);
+  assert.equal(SETTINGS_WIDGET_IDS.length, 26);
+  assert.ok(SETTINGS_WIDGET_IDS.includes('settings.androidStealth'));
+  assert.ok(SETTINGS_WIDGET_IDS.includes('settings.androidZone'));
   assert.ok(SETTINGS_WIDGET_IDS.includes('settings.customMirrors'));
 });
 

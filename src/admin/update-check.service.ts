@@ -15,10 +15,27 @@ import { CustomMirrorsService, customMirrorUrl, type CustomMirror } from './cust
  * Android 版更新规则：只认带 kakake-android-arm64.apk 的 release。
  * 忽略 win/linux 便携包与开发版数据，避免 Android 用户看到错误的版本号。
  */
+/** Android APK 资产的精确文件名；更新检查与安装选包共用同一规则，避免 Release 里多出其它 APK 时选错包 */
+export const ANDROID_APK_ASSET_RE = /^kakake-android-arm64\.apk$/i;
+
+/**
+ * 按可信度依次挑选 Android APK 资产：
+ *   1. 精确名 kakake-android-arm64.apk（正式发布唯一合法名字）
+ *   2. 名字含 android 的 .apk（兼容旧命名）
+ *   3. 任意 .apk（兜底，保持历史行为）
+ */
+export function pickAndroidApkAsset<T extends { name?: string }>(assets: T[] | undefined | null): T | undefined {
+  const list = Array.isArray(assets) ? assets : [];
+  const nameOf = (a: T) => String(a.name || '').trim();
+  return list.find((a) => ANDROID_APK_ASSET_RE.test(nameOf(a)))
+    || list.find((a) => /android/i.test(nameOf(a)) && /\.apk$/i.test(nameOf(a)))
+    || list.find((a) => /\.apk$/i.test(nameOf(a)));
+}
+
 function androidReleaseOk(r: { assets?: Array<{ name?: string }> }): boolean {
   if (process.platform !== 'android') return true;
   const assets = Array.isArray(r.assets) ? r.assets : [];
-  return assets.some((a) => /^kakake-android-arm64\.apk$/i.test(String(a.name || '').trim()));
+  return assets.some((a) => ANDROID_APK_ASSET_RE.test(String(a.name || '').trim()));
 }
 
 /** 目标仓库 owner/name */

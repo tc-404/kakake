@@ -1,6 +1,6 @@
 name: Docker Image
 
-# 只负责服务端 Docker 镜像：构建 → 推送到 GHCR → 拉取镜像冒烟测试（Node 24 / sharp / HTTP）。
+# 只负责服务端 Docker 镜像：构建 → 推送到 GHCR → 拉取镜像冒烟测试（Node 24 / sharp / HTTP / 健康检查 / 登录）。
 # 桌面 exe、Android APK、便携包等分发版由 release-sign.yml 负责，这里不碰。
 on:
   push:
@@ -27,7 +27,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
   NODE_IMAGE: node:24-bookworm-slim
   SHARP_RANGE: ^0.35.5
 
@@ -40,6 +39,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      # GHCR 镜像名只接受小写；github.repository 可能含大写 owner/repo，先归一化
+      - name: Normalize image name
+        id: image
+        run: |
+          set -euo pipefail
+          name="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+          echo "image=${REGISTRY}/${name}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -59,7 +67,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ steps.image.outputs.image }}
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -73,7 +81,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64
+          # amd64 + arm64 单 manifest 列表（QEMU 已启用；sharp 两个平台都有预编译包）
+          platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -89,6 +98,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "${{ steps.meta.outputs.tags }}" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "platforms: linux/amd64,linux/arm64" >> "$GITHUB_STEP_SUMMARY"
           echo "digest: ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
 
   smoke:
@@ -130,7 +140,9 @@ jobs:
       - name: Start container and verify HTTP (port 8787)
         run: |
           set -euo pipefail
-          docker run -d --name kakake-smoke -p 8787:8787 "$IMAGE"
+          docker run -d --init --name kakake-smoke -p 8787:8787 \
+            -e KAKAKE_INITIAL_PASSWORD='SmokePass-2026x' \
+            "$IMAGE"
           ok=0
           for i in $(seq 1 45); do
             code="$(curl -s -o /tmp/kakake-index.html -w '%{http_code}' http://127.0.0.1:8787/ || true)"
@@ -149,6 +161,35 @@ jobs:
           echo
           docker ps --filter name=kakake-smoke
 
+      - name: Wait for HEALTHCHECK healthy
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' kakake-smoke)"
+            echo "health check $i: ${status:-none}"
+            if [ "$status" = "healthy" ]; then exit 0; fi
+            if [ "$status" = "unhealthy" ]; then break; fi
+            sleep 5
+          done
+          echo '--- health detail ---'
+          docker inspect -f '{{json .State.Health}}' kakake-smoke || true
+          echo '::error::kakake container did not become healthy'
+          exit 1
+
+      - name: Verify login with KAKAKE_INITIAL_PASSWORD
+        run: |
+          set -euo pipefail
+          body="$(curl -sS -D /tmp/kakake-login.headers -X POST http://127.0.0.1:8787/api/auth/login \
+            -H 'Content-Type: application/json' \
+            --data '{"token":"SmokePass-2026x"}')"
+          echo "$body"
+          echo "$body" | grep -q '"ok":true'
+          grep -qi '^set-cookie:' /tmp/kakake-login.headers
+
       - name: Dump logs on failure
         if: failure()
         run: docker logs kakake-smoke 2>&1 | tail -n 200 || true
+
+      - name: Cleanup smoke container
+        if: always()
+        run: docker rm -f kakake-smoke || true

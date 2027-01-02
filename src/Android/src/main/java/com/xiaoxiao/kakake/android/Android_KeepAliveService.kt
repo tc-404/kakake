@@ -53,6 +53,8 @@ class Android_KeepAliveService : Service() {
         androidCreateChannel()
         startForeground(NOTIF_ID, androidBuildNotification())
         androidAcquireWakeLock()
+        // 进程被回收后由 START_STICKY 重建时，把用户开启的悬浮球一并恢复
+        Android_FloatingBall.sync(applicationContext)
         Log.i(TAG, "保活服务已启动，进程提升为前台优先级")
     }
 

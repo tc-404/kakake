@@ -6,18 +6,18 @@ title Kakake Android APK Build
 
 REM ============================================================
 REM  Kakake Android APK build script
-REM  ASCII ONLY in this file: cmd.exe misparses UTF-8 literals
-REM  under CJK code pages. All Chinese output comes from Node.
-REM  Separate from pack-portable.mjs (desktop win/linux packages).
+REM
+REM  ASCII ONLY in this file: cmd.exe misparses UTF-8 literals under
+REM  CJK code pages. All Chinese progress output comes from Node,
+REM  which also owns step numbering, timings and warning summaries.
+REM
 REM  Toolchain: ..\Android-build-tools\ (never C:).
 REM  Output:    dist\kakake-android-arm64.apk
+REM
+REM  Usage:
+REM    double-click / no args : verify toolchain + build APK
+REM    pass "tools" argument  : install / repair toolchain only
 REM ============================================================
-
-echo.
-echo  ==========================================================
-echo   KAKAKE  ^|  ANDROID APK BUILDER
-echo  ==========================================================
-echo.
 
 where node >nul 2>&1
 if errorlevel 1 goto no_node
@@ -35,31 +35,29 @@ if "%~1"=="tools" goto install_tools
 goto build_apk
 
 :install_tools
-echo  [STEP 1/2] Installing toolchain (JDK / SDK / libnode.so)
-echo  ----------------------------------------------------------
+echo.
+echo  Installing / repairing Android toolchain (JDK / SDK / Gradle / libnode)
+echo  -------------------------------------------------------------------
 node scripts\android-tools-setup.mjs
 if errorlevel 1 goto fail
 
 echo.
-echo  [STEP 2/2] Initializing Gradle Wrapper
-echo  ----------------------------------------------------------
+echo  -------------------------------------------------------------------
 node scripts\android-gradle-init.mjs
 if errorlevel 1 goto fail
 
 echo.
-echo  Toolchain ready. Next: Android_build.bat apk
+echo  Toolchain ready. Run this script again with no arguments to build the APK.
+echo.
 pause
 exit /b 0
 
 :build_apk
-echo  [STEP 1/2] Checking toolchain
-echo  ----------------------------------------------------------
-node scripts\android-ensure-tools.mjs
-if errorlevel 1 goto fail
-
 echo.
-echo  [STEP 2/2] Building APK
-echo  ----------------------------------------------------------
+echo  Kakake Android APK build
+echo  Steps: [1/4] toolchain  [2/4] resources  [3/4] APK  [4/4] signature
+echo  Every line is prefixed with elapsed time. Current step also shows a live timer.
+echo.
 node scripts\android-build.mjs
 if errorlevel 1 goto fail
 
@@ -67,17 +65,20 @@ echo.
 echo  ==========================================================
 echo   BUILD COMPLETE
 echo  ==========================================================
+echo   Output: dist\kakake-android-arm64.apk
+echo.
 pause
 exit /b 0
 
 :no_node
-echo  [ERROR] Node.js 20+ is required but not found in PATH.
+echo  [ERROR] Node.js 20+ was not found in PATH. Install Node and reopen this window.
 goto fail
 
 :fail
 echo.
 echo  ==========================================================
-echo   BUILD FAILED - see error above
+echo   BUILD FAILED - see the error message above
 echo  ==========================================================
+echo.
 pause
 exit /b 1

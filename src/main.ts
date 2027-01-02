@@ -195,7 +195,18 @@ function mountSpa(expressApp: express.Application): void {
       return;
     }
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(indexHtml);
+    // 必须带回调：不带回调时 sendFile 失败会落到 Express 默认错误页（生产模式只有一行
+    // "Not Found"、开发模式是 ENOENT 堆栈），WebView 里就是全白屏一行字。
+    res.sendFile(indexHtml, (err) => {
+      if (!err || res.headersSent) return;
+      rootLogger.error(`[web] 读取控制台入口页失败：${err.message}`);
+      res.status(503).type('html').send(
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + '<body style="font-family:system-ui,sans-serif;padding:32px;color:#222">'
+        + '<h3>控制台页面文件缺失</h3>'
+        + '<p>请完全退出应用后重新打开；仍无法恢复，请覆盖安装新版本或重新安装。</p></body>',
+      );
+    });
   });
 }
 
@@ -430,6 +441,19 @@ async function bootstrap() {
       rootLogger.error(`后台端口 ${config.port} 不合法，本次启动改用 ${safePort}；请在设置页重新填写并保存`);
       config.port = safePort;
     }
+  }
+
+  // Android 版：App 侧（节点运行时、WebView、通知）全部写死连 127.0.0.1:8787。
+  // data/config.json 在公共目录，一旦被设置页改过端口（或旧版本把它存成 0.0.0.0/别的端口），
+  // 服务端改听别的地址 → App 永远连不上 8787；大退/清缓存/卸载重装/版本升级都不会清公共目录，
+  // 表现为"彻底进不去"。这里在 Android 上强制钉死回环 127.0.0.1:8787（只改内存、不写盘），
+  // 顺带避免把本机控制台暴露到局域网。
+  if (IS_ANDROID) {
+    if (config.host !== '127.0.0.1' || config.port !== 8787) {
+      rootLogger.warn(`Android 版固定监听 127.0.0.1:8787（忽略已保存的 ${config.host}:${config.port}）`);
+    }
+    config.host = '127.0.0.1';
+    config.port = 8787;
   }
 
   process.stdout.write(`${dim(rule())}\n`);
@@ -872,5 +896,7 @@ async function bootstrap() {
 
 bootstrap().catch((err) => {
   rootLogger.error('启动失败:', err);
-  process.exit(1);
+  // Android 嵌入式 libnode 里 process.exit() 可能连带整个 App 进程一起结束（用户看到的就是闪退）。
+  // 这里只记日志、让 Node 线程自然退出：Android 侧会检测到线程退出并停在启动页显示失败原因。
+  if (!IS_ANDROID) process.exit(1);
 });

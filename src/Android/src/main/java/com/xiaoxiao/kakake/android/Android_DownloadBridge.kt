@@ -1,6 +1,9 @@
 package com.xiaoxiao.kakake.android
 
 import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
@@ -99,6 +102,39 @@ class Android_DownloadBridge(private val context: Context) {
     fun apkReady(path: String, version: String): String {
         if (!File(path).exists()) return "ERROR: APK 文件不存在"
         Android_DownloadNotifier.androidApkReady(context.applicationContext, path, version)
+        return "OK"
+    }
+
+    /**
+     * 拉起系统安装器安装已下载的新版 APK（下载完成自动拉起 / 就绪弹窗「立即安装」共用）。
+     *
+     * requestPermission=false：未授予「安装未知应用」时只返回 NEED_PERMISSION，不跳任何页面，
+     * 避免下载刚完成就把用户突然甩到系统设置；true 时由 Android_InstallApkActivity 负责
+     * 引导授权（跳「安装未知应用」设置页）后再进入系统安装器。
+     * 返回 "OK" / "NEED_PERMISSION" / "ERROR: …"。
+     */
+    @JavascriptInterface
+    fun installApk(path: String, version: String, requestPermission: Boolean): String {
+        if (path.isBlank() || !File(path).exists()) return "ERROR: 安装包不存在"
+        val app = context.applicationContext
+        val granted = try {
+            app.packageManager.canRequestPackageInstalls()
+        } catch (_: Exception) {
+            false
+        }
+        if (!granted && !requestPermission) return "NEED_PERMISSION"
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val intent = Intent(app, Android_InstallApkActivity::class.java).apply {
+                    putExtra(Android_InstallApkActivity.EXTRA_PATH, path)
+                    putExtra(Android_InstallApkActivity.EXTRA_VERSION, version)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "拉起安装界面失败: ${e.message}")
+            }
+        }
         return "OK"
     }
 

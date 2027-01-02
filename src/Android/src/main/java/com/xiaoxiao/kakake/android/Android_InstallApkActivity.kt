@@ -34,7 +34,7 @@ class Android_InstallApkActivity : Activity() {
         }
 
         if (!packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(this, "请允许${Android_Brand.title()}安装未知应用，然后重新点击通知", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请允许${Android_Brand.title()}安装未知应用，返回后再次点击「安装」", Toast.LENGTH_LONG).show()
             val uri = Uri.parse("package:$packageName")
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, uri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -7,7 +7,7 @@ import { rootLogger } from '../core/logger.js';
 import { githubAuthHeaders } from '../core/github-token.js';
 import { readJsonSafe, writeJsonAtomic } from '../storage/atomic-file.js';
 import { getFrameworkVersion } from './agreement.service.js';
-import { REPO, mirrorPrefixFor } from './update-check.service.js';
+import { compareReleaseVersions, REPO, mirrorPrefixFor, pickAndroidApkAsset } from './update-check.service.js';
 import { detectEdition, currentPlatformToken, getLaunchModeInfo, isAndroidRuntime, type Edition } from './launch-mode.js';
 import { verifyUpdateSignatureDigest } from '../update/verify-keys.js';
 
@@ -154,6 +154,8 @@ async function hashFile(p: string): Promise<string> {
  */
 export function sweepStaleStaging(): void {
   try {
+    // Android 版先清「已安装完成」的待应用记录，否则会被下面的保留逻辑一直留着
+    cleanupAppliedAndroidPending();
     if (!fs.existsSync(PATHS.updateStaging)) return;
     const hasPending = fs.existsSync(PATHS.updatePending);
     const unsigned = readUnsignedPending();
@@ -187,6 +189,28 @@ function writePending(m: PendingManifest): void {
   writeJsonAtomic(PATHS.updatePending, m, { trailingNewline: true });
 }
 
+/**
+ * Android 版「安装即生效」：用户通过系统安装器装完新版 APK 后，data/update-pending.json
+ * 仍留在公共目录（/storage/emulated/0/kakake/data，卸载重装/版本升级都不清），
+ * 导致每次启动都弹「新版本已就绪，请重启」——而 Android 上根本没有重启这一步。
+ * 启动时（以及读取待应用状态时）若待应用版本 <= 当前运行版本，说明已经装上了：
+ * 清掉清单、暂存副本与下载目录里的安装包，后续启动不再弹窗。
+ */
+function cleanupAppliedAndroidPending(): void {
+  if (!isAndroidRuntime()) return;
+  const m = readPending();
+  if (!m) return;
+  const cur = getFrameworkVersion();
+  if (compareReleaseVersions(m.version, cur) > 0) return; // 尚未安装，保留待安装记录
+  rootLogger.info(`[update] Android 当前已运行 v${cur}（待应用记录为 v${m.version}），清理已安装的更新记录`);
+  rmrf(PATHS.updatePending);
+  rmrf(PATHS.updateUnsignedPending);
+  rmrf(PATHS.updateStaging);
+  if (m.publicPath) {
+    try { fs.rmSync(m.publicPath, { force: true }); } catch { /* 删不掉不影响流程 */ }
+  }
+}
+
 function readUnsignedPending(): UnsignedPending | null {
   return readJsonSafe<UnsignedPending | null>(PATHS.updateUnsignedPending, null, {
     label: 'update-unsigned-pending.json',
@@ -210,6 +234,8 @@ export function getPendingUpdate(): {
   tag: string; version: string; edition: Edition;
   format: 'zip' | 'tar.gz' | 'apk'; publicPath?: string;
 } | null {
+  // Android 上已装完的待应用记录在这里顺手清掉（启动清理之外的双保险）
+  cleanupAppliedAndroidPending();
   const m = readPending();
   if (!m) return null;
   return { tag: m.tag, version: m.version, edition: m.edition, format: m.format, publicPath: m.publicPath };
@@ -261,8 +287,8 @@ async function resolveTarget(tag: string, edition: Edition, mirrorId?: string | 
   // 不再下载 source tarball——那个包在 Android 上没有外层启动器可应用。
   if (isAndroidRuntime()) {
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
-    const apk = assets.find((a) => /\.apk$/i.test(String(a.name || '')))
-      || assets.find((a) => /android/i.test(String(a.name || '')) && /\.apk$/i.test(String(a.name || '')));
+    // 与更新检查共用同一套挑选规则：精确名优先，避免 Release 里多出 APK 时选错
+    const apk = pickAndroidApkAsset(assets);
     if (!apk || !apk.browser_download_url) throw new Error('该版本未提供 APK 安装资产');
     if (apk.size && apk.size > MAX_ARCHIVE_BYTES) throw new Error('APK 体积异常');
     const digest = String(apk.digest || '');
